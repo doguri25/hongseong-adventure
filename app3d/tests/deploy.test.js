@@ -54,3 +54,21 @@ test('package.json builds both games and keeps the 2D version', () => {
   assert.equal(typeof pkg.scripts['test:3d'], 'string');
   assert.equal(pkg.version, '1.3.6');
 });
+
+// Phase 2b fix wave M5: the Node versions the build needs, as Vite (8) asks for them in its own engines field (read from
+// the lockfile, so a Vite upgrade that moves them fails here); the lockfile's root entry says the same
+test('package.json names the Node versions the build needs: the range Vite asks for', () => {
+  const lock = JSON.parse(repo('package-lock.json')), vite = lock.packages['node_modules/vite'];
+  assert.equal(vite.version, pkg.devDependencies.vite);
+  assert.equal(pkg.engines?.node, vite.engines.node);
+  assert.equal(lock.packages[''].engines?.node, pkg.engines.node, 'the lockfile root agrees');
+  assert.equal(pkg.version, '1.3.6', 'the version stays the 2D one');
+});
+
+// Phase 2b fix wave M3: the README's version line names the frozen 2D's version, and the release file where it now is
+test('README: the 2D version line and the release file under app2d/', () => {
+  const readme = repo('README.md');
+  assert.match(readme, new RegExp(`^> 2D판 현재 버전: \\*\\*v${pkg.version.replaceAll('.', '\\.')}\\*\\* `, 'm'));
+  assert.ok(!readme.includes('현재 버전: **v1.3.5**'));
+  assert.ok(readme.includes('`app2d/release.js`의 RELEASE') && !readme.includes('`dist/release.js`'));
+});
