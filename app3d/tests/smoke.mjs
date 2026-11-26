@@ -62,6 +62,11 @@
 // the hyphen in hongseong-adventure/) and stays inside its paragraph (checkAddressLine). At the desktop, on the way to
 // the pier (찾아가기 죽도), 배 타고 죽도로 near it opens the ferry dialog, and closing it shows no 배 타러 가는 길을
 // 멈췄어요 note; the desktop also logs the bytes fetched until the 3D is ready (first load, spec §13-1: no gate).
+// Phase 2b fix wave (checkViews): once applied, ?view=3d leaves the page address, and Back from the light 2D to that
+// entry opens the 2D again (M1); a 3D page put in the back/forward cache saves nothing more and, brought back, reloads
+// into the 2D with the 2D's progress intact (I1: its pagehide and pageshow events are dispatched with persisted set,
+// since headless Chromium here never keeps a page in that cache). At all four viewports the address beside 가벼운 2D로
+// 열기 wraps only after the host, as the 열람 line does (checkMenu, M2).
 // Screenshots go to OUT (SMOKE_OUT, default a folder in the system temp directory; SMOKE_ONLY=2d,views,tablet,phone,landscape
 // runs only those passes).
 import http from 'node:http';
@@ -250,7 +255,7 @@ async function checkMenu(page, name, spec, shot) {
     const r = a.getBoundingClientRect(), n = note.getBoundingClientRect(), row = a.parentElement.getBoundingClientRect();
     return { shown: !a.hidden && getComputedStyle(a).display !== 'none' && r.width > 0, text: a.textContent, href: a.href, tag: a.tagName,
       note: note.hidden ? null : note.textContent, addr: document.getElementById('lite-addr')?.textContent, block: a.closest('.opt-links') === note.closest('.opt-links'),
-      // ?view=3d is never split over two lines, in the sentence or in the address (one box each)
+      // ?view=3d is never split over two lines in the sentence, nor the address's host or path (one box each)
       whole: [...note.querySelectorAll('.nowrap')].map((s) => s.getClientRects().length),
       under: n.top >= row.bottom - 0.5 && n.top - row.bottom < 40, inView: r.top >= 0 && r.bottom <= innerHeight };
   });
@@ -258,7 +263,11 @@ async function checkMenu(page, name, spec, shot) {
   check(lite.shown && lite.tag === 'A' && lite.text === '가벼운 2D로 열기' && lite.href === base + '2d/' && lite.inView, `${name}: 설정 › 안내 shows 가벼운 2D로 열기 linking to ${lite.href}`);
   check(!!lite.note && lite.note.includes('선생님') && lite.note.includes('?view=3d') && lite.addr === base + '?view=3d' && lite.block && lite.under,
     `${name}: beside it a note tells a teacher that ?view=3d brings the 3D back, with the address ${lite.addr} ("${(lite.note || '').slice(0, 80)}…")`);
-  check(lite.whole.length === 2 && lite.whole.every((n) => n === 1), `${name}: ?view=3d stays on one line in the note and in the address (line boxes ${lite.whole.join(', ')})`);
+  check(lite.whole.length === 3 && lite.whole.every((n) => n === 1), `${name}: ?view=3d stays on one line in the note, and the address's host and path each on one (line boxes ${lite.whole.join(', ')})`);
+  // fix wave M2: the address wraps only after the host (…/ | hongseong-adventure/?view=3d), never at the hyphen, as the
+  // 선생님 tab's 열람 line does (checkAddressLine)
+  const at = await addressLayout(page, '#lite-note', '', base + '?view=3d');
+  check(wrapsAfterHost(at), `${name}: the address beside 가벼운 2D로 열기 wraps only after the host, inside its ${at?.width} px note (${JSON.stringify(at && { ...at, text: undefined })})`);
   await sleep(300);
   await checkUi(page, name, 'menu settings 가벼운 2D', touch);
   await checkMenuLayout(page, name, 'settings 가벼운 2D');
@@ -1174,13 +1183,12 @@ async function checkPanelLayout(page, name, where, id) {
   check(r.nBad === 0 && r.out.length === 0 && r.wide.length === 0 && r.room >= 72, `${name} ${where}: ${r.parts} parts inside the panel and screen, none overlapping, labels fit, body ${r.room} px${r.nBad ? ' — overlap: ' + r.bad.join(', ') : ''}${r.out.length ? ' — outside: ' + r.out.join(', ') : ''}${r.wide.length ? ' — too wide: ' + r.wide.join(', ') : ''}`);
 }
 
-// The 선생님 tab's 열람 line (help.js TEACHER), the help open at that tab: its text exactly as pinned; the Pages address
-// wraps, if at all, only after github.io/ (https://doguri25.github.io/ and hongseong-adventure/ each on one line, so
-// never hongseong-|adventure/); every line box inside the paragraph, nothing scrolled sideways
-async function checkAddressLine(page, name, shot) {
-  const want = '열람: ' + TEACHER.find(([label]) => label === '열람:')[1];
-  const r = await page.evaluate(({ PAGES_URL }) => {
-    const p = [...document.querySelectorAll('#help-body p')].find((e) => e.textContent.startsWith('열람:'));
+// Where a paragraph draws a web address (Task 5; fix wave M2): the lines the whole address, its host with its slash
+// (https://doguri25.github.io/) and the rest (hongseong-adventure/…) each take, the paragraph's line boxes drawn outside
+// it and how far it scrolls sideways. The paragraph: the first `sel` whose text starts with `starts`
+async function addressLayout(page, sel, starts, address) {
+  return page.evaluate(({ sel, starts, address }) => {
+    const p = [...document.querySelectorAll(sel)].find((e) => e.textContent.startsWith(starts));
     if (!p) return null;
     // the paragraph's text nodes with their offsets, so a run of text is found across the parts it is drawn in
     const nodes = [], walk = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
@@ -1200,10 +1208,20 @@ async function checkAddressLine(page, name, shot) {
     const P = p.getBoundingClientRect(), whole = document.createRange();
     whole.selectNodeContents(p);
     const out = rects(whole).filter((q) => q.left < P.left - 0.5 || q.right > P.right + 0.5).length;
-    const host = PAGES_URL.slice(0, PAGES_URL.indexOf('/', 8) + 1), rest = PAGES_URL.slice(host.length);
-    return { text: p.textContent, address: lines(PAGES_URL), host: lines(host), rest: lines(rest), out, sideways: p.scrollWidth - p.clientWidth, width: Math.round(P.width) };
-  }, { PAGES_URL });
-  check(!!r && r.text === want && r.host === 1 && r.rest === 1 && r.out === 0 && r.sideways <= 1,
+    const host = address.slice(0, address.indexOf('/', 8) + 1), rest = address.slice(host.length);
+    return { text: p.textContent, address: lines(address), host: lines(host), rest: lines(rest), out, sideways: p.scrollWidth - p.clientWidth, width: Math.round(P.width) };
+  }, { sel, starts, address });
+}
+// the address wraps, if at all, only after the host: host and rest on one line each, nothing outside the paragraph
+const wrapsAfterHost = (r) => !!r && r.address >= 1 && r.host === 1 && r.rest === 1 && r.out === 0 && r.sideways <= 1;
+
+// The 선생님 tab's 열람 line (help.js TEACHER), the help open at that tab: its text exactly as pinned; the Pages address
+// wraps, if at all, only after github.io/ (https://doguri25.github.io/ and hongseong-adventure/ each on one line, so
+// never hongseong-|adventure/); every line box inside the paragraph, nothing scrolled sideways
+async function checkAddressLine(page, name, shot) {
+  const want = '열람: ' + TEACHER.find(([label]) => label === '열람:')[1];
+  const r = await addressLayout(page, '#help-body p', '열람:', PAGES_URL);
+  check(wrapsAfterHost(r) && r.text === want,
     `${name}: the 선생님 tab's 열람 line keeps its text and wraps the address only after github.io/, inside its ${r?.width} px paragraph (${JSON.stringify(r && { ...r, text: r.text === want ? 'as pinned' : r.text })})`);
   await page.evaluate(() => [...document.querySelectorAll('#help-body p')].find((e) => e.textContent.startsWith('열람:'))?.scrollIntoView({ block: 'center' }));
   await sleep(300);
@@ -2284,6 +2302,9 @@ async function checkViews(browser, site) {
   let ok = await ready3d(page), got = reqs.slice(from);
   check(ok && new URL(page.url()).pathname === SUB && await stored(page) === null && got.includes(GAME) && got.includes(FEATURES),
     `${name}: ?view=3d opens the 3D with no choice stored, fetching ${game} and data/features.json (${got.length} requests)`);
+  // fix wave M1: once applied, ?view= leaves the address (history.replaceState), so a later reload or Back to this entry
+  // decides by the stored choice instead of applying ?view=3d again (step 8b)
+  check(page.url() === site, `${name}: once applied, ?view=3d leaves the page address (${page.url()})`);
   // progress made in the 3D: two places found on a physical visit, saved at once
   const found = await page.evaluate(() => {
     const W = window.__hs3d.world, got = [];
@@ -2351,15 +2372,49 @@ async function checkViews(browser, site) {
   got = reqs.slice(from);
   check(ok && new URL(page.url()).pathname === SUB && await stored(page) === null && got.includes(GAME), `${name}: the next plain visit stays 3D`);
 
+  // 5b. fix wave I1, the back/forward cache: a 3D page kept in it while the child plays the 2D, then brought back by
+  // Back, holds the game state from before the 2D. Headless Chromium here never keeps a page in that cache, so this
+  // dispatches the page's own events as a browser fires them: pagehide (persisted) as the page goes into the cache, then
+  // the 2D's progress and the remembered choice written meanwhile, a save the old page's game would make, and pageshow
+  // (persisted) as it comes back. From the pagehide on, the page saves nothing (nor does its reload's own pagehide and
+  // visibilitychange), and the pageshow reloads it, which lands on the 2D with the 2D's progress intact. What this
+  // cannot show: that a real browser keeps the page and fires these events in this order (pinned by the spec only).
+  const NOTE_BF = '2D에서 이어서 적었어요.';
+  const kept = await page.evaluate(([SAVE, VIEW, note, places]) => {
+    dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+    // the 2D's progress, saved by the 2D as the whole state: a place found there (its coins with it) and the 수첩 note
+    const s = JSON.parse(localStorage.getItem(SAVE)), [id, coins] = places.find(([id]) => !s.discovered.includes(id));
+    s.discovered.push(id); s.coins += coins; s.note = note;
+    localStorage.setItem(SAVE, JSON.stringify(s));
+    localStorage.setItem(VIEW, '2d');   // as 가벼운 2D로 열기 left it
+    window.__hs3d.applyTime('dusk');   // the old page's game saves here (applyTime then save)
+    const after = JSON.parse(localStorage.getItem(SAVE));
+    return { id, coins: s.coins, note: after.note, found: after.discovered.includes(id), after: after.coins };
+  }, [SAVE_KEY, VIEW_KEY, NOTE_BF, PLACES.map((p) => [p.id, p.coins])]);
+  check(kept.note === NOTE_BF && kept.found && kept.after === kept.coins, `${name}: a 3D page put in the back/forward cache saves nothing more (the 2D's ${kept.id}, note and ${kept.coins} coins stay: ${JSON.stringify(kept)})`);
+  from = reqs.length;
+  await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+  await page.waitForURL(on2d, { waitUntil: 'load', timeout: 30000 }).catch(() => {});
+  ok = on2d(page.url()) && await ready2d(page);
+  got = reqs.slice(from);
+  const bf = await saved(page);
+  check(ok && got.includes(ENTRY) && heavy(got).length === 0 && await stored(page) === '2d' && bf.note === NOTE_BF && bf.discovered?.includes(kept.id) && bf.coins === kept.coins,
+    `${name}: brought back from the cache (pageshow, persisted), the 3D page reloads, the entry runs again and opens the 2D, and the 2D's progress survives (${kept.id} ${bf.discovered?.includes(kept.id) ? 'found' : 'lost'}, note ${JSON.stringify(bf.note)}, ${bf.coins} coins; at ${new URL(page.url()).pathname})`);
+  // the 3D again for step 6: ?view=3d clears the choice (and leaves the address)
+  await page.goto(site + '?view=3d', { waitUntil: 'load' });
+  ok = await ready3d(page);
+  check(ok && page.url() === site && await stored(page) === null, `${name}: ?view=3d opens the 3D again for the next step`);
+
   // 6. 설정 › 가벼운 2D로 열기: remembers the 2D and opens ./2d/ (pressed as a child would); the 3D's progress goes along
   const addr = await page.evaluate(() => { document.getElementById('tab-settings')?.click(); return document.getElementById('lite-addr')?.textContent || ''; });
+  const has = (await saved(page)).discovered?.length;   // step 4's places and the one the 2D found in step 5b
   from = reqs.length;
   await page.click('#open-2d', { timeout: 10000 }).catch(() => {});
   await page.waitForURL(on2d, { waitUntil: 'load', timeout: 30000 }).catch(() => {});
   ok = on2d(page.url()) && await ready2d(page);
   got = reqs.slice(from);
   c = await count2d(page);
-  check(ok && await stored(page) === '2d' && heavy(got).length === 0 && c.badge === String(back.found.length),
+  check(ok && await stored(page) === '2d' && heavy(got).length === 0 && c.badge === String(has),
     `${name}: 설정 › 가벼운 2D로 열기 opens ${c.path} and remembers 2d; the 2D still shows ${c.badge} found`);
 
   // 7. the teacher's way back, the address beside the row: the 3D, the choice cleared
@@ -2381,6 +2436,14 @@ async function checkViews(browser, site) {
   }
   ok = card && on2d(page.url()) && await ready2d(page);
   check(ok && await stored(page) === '2d', `${name}: the low-fps card's 가벼운 2D로 열기 opens the 2D and remembers it (card ${card ? 'shown' : 'never came'})`);
+
+  // 8b. fix wave M1: Back from there returns to step 7's entry, opened as the teacher's ?view=3d address. It loads again
+  // (no back/forward cache here) at the address it was left with, without ?view=3d, so the remembered 2D opens the 2D
+  // instead of being cleared
+  await page.goBack({ waitUntil: 'commit' }).catch(() => {});
+  await page.waitForURL(on2d, { waitUntil: 'load', timeout: 30000 }).catch(() => {});
+  ok = on2d(page.url()) && await ready2d(page);
+  check(ok && await stored(page) === '2d', `${name}: Back from the light 2D to the entry opened with ?view=3d opens the 2D again and keeps the choice (at ${page.url()}, stored ${await stored(page)})`);
   await A.ctx.close();
 
   // 9. no WebGL2 (getContext('webgl2') -> null): the root lands on the 2D, not remembered, nothing of the 3D game fetched

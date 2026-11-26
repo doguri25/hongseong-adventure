@@ -112,8 +112,9 @@ export function addressParts(text) {
   return [text.slice(0, m.index), host, m[0].slice(host.length), text.slice(m.index + m[0].length)];
 }
 // the note on the page: its address wraps only after the host (…github.io/ | hongseong-adventure/), never at the
-// hyphen in the path; each part stays on one line and <wbr> allows the break between them
-function note(text) {
+// hyphen in the path; each part stays on one line and <wbr> allows the break between them. Also the teacher's address
+// beside 가벼운 2D로 열기 in 설정 (ui/menu.js)
+export function addressNote(text) {
   const a = addressParts(text);
   if (!a) return text;
   const [before, host, path, after] = a;
@@ -222,7 +223,7 @@ export function createHelpDialog(doc, ctx) {
       section('화면 움직이기', list(CONTROLS)),
       section('키보드', list(KEYS, true)),
     ] : view === 'settings' ? shortcuts()
-      : view === 'teacher' ? [section('선생님을 위한 안내', ...TEACHER.map(([label, text]) => (label ? P(el('strong', {}, label), ' ', note(text)) : P(text))))]
+      : view === 'teacher' ? [section('선생님을 위한 안내', ...TEACHER.map(([label, text]) => (label ? P(el('strong', {}, label), ' ', addressNote(text)) : P(text))))]
         : sources();
     d.body.replaceChildren(...parts);
   }

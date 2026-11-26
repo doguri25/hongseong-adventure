@@ -14,6 +14,7 @@ import { missionCards } from '../game/missions.js';
 import { SHOP_CATEGORIES } from '#game/wardrobe.js';
 import { koreanVoices } from '#game/audio.js';
 import { backAddress } from '../game/view-choice.js';
+import { addressNote } from './help.js';
 
 const LITE_2D = true;   // 설정 › 가벼운 2D로 열기 (./2d/, phase 2b): the frozen 2D game, built into dist/2d/
 const TABS = ['missions', 'vehicles', 'wardrobe', 'journal', 'settings'];
@@ -199,9 +200,9 @@ export function createMenu(doc, ctx) {
   for (const b of panes.settings.querySelectorAll('[data-open]')) b.onclick = () => ctx.ctl.open(b.dataset.open, b.dataset.section ? { section: b.dataset.section } : {});
   $('open-2d').hidden = $('lite-note').hidden = !LITE_2D;
   $('open-2d').onclick = () => { ctx.lite?.(); };   // no preventDefault: the link opens ./2d/ itself
-  // the address may wrap anywhere on a phone, but never inside ?view=3d (a teacher copies it by eye)
-  const back = backAddress(win.location?.href), cut = back.length - '?view=3d'.length;
-  $('lite-addr').replaceChildren(back.slice(0, cut), el('span', { className: 'nowrap' }, back.slice(cut)));
+  // the address wraps only after the host (…github.io/ | hongseong-adventure/?view=3d), never at the hyphen in the path
+  // nor inside ?view=3d (a teacher copies it by eye), as the 선생님 tab's 열람 line does (help.js addressNote)
+  $('lite-addr').replaceChildren(...[addressNote(backAddress(win.location?.href))].flat());
   const synth = win.speechSynthesis;
   if (synth?.addEventListener) synth.addEventListener('voiceschanged', () => { if (openNow && tab === 'settings') fillVoices(); });
   function fillVoices() {

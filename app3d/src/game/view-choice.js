@@ -8,6 +8,8 @@
 //   5. anything else                  -> the 3D
 // The ?view= value is matched case-insensitively (and trimmed); any other value is ignored. The choice is kept in
 // localStorage[VIEW_KEY] as '2d' or absent; every storage access is wrapped, so blocked storage still boots a game.
+// Once applied on the 3D path, ?view= leaves the page address (addressWithoutView), and a page brought back from the
+// back/forward cache is reloaded (reloadWhenRestored), so both run the stored choice again (phase 2b fix wave I1, M1).
 
 export const VIEW_KEY = 'hongseong-view-v1';
 /** The frozen 2D, relative to the 3D's page (GitHub Pages serves the site under /hongseong-adventure/). */
@@ -56,6 +58,30 @@ export function startView({ search, storage, webgl2 }) {
   const choice = chooseView({ search, stored: readView(storage), webgl2 });
   writeView(storage, choice.store);
   return choice.view;
+}
+
+/**
+ * The address to put in place of this page's once its ?view= has been applied (history.replaceState): the same path,
+ * other parameters and hash, without view; null when there is nothing to change (no ?view=, a value the rules ignore,
+ * not an address). Left in place, ?view=3d would be applied again by a reload or by Back after 가벼운 2D로 열기, and
+ * clear the remembered 2D without anyone asking.
+ */
+export function addressWithoutView(href) {
+  try {
+    const u = new URL(href);
+    if (!viewParam(u.search)) return null;
+    u.searchParams.delete('view');
+    return u.pathname + u.search + u.hash;
+  } catch { return null; }
+}
+
+/**
+ * A page brought back from the back/forward cache (pageshow, persisted) is reloaded. A 3D page left for the light 2D
+ * comes back holding the game state from before the 2D ran, which must not be saved over the 2D's progress; the reload
+ * runs the start choice again (a remembered 2D opens the 2D) and the game reads the save anew. win: the window.
+ */
+export function reloadWhenRestored(win) {
+  win.addEventListener('pageshow', (e) => { if (e.persisted) win.location.reload(); });
 }
 
 /** The teacher's way back from the light 2D: the 3D's own address (this page's folder) with ?view=3d. */

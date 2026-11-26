@@ -559,7 +559,8 @@ html.reduce-motion .mission .dots i.active { animation: none; }
 /* beside 가벼운 2D로 열기: the teacher's way back, the 3D's address with ?view=3d on a line of its own (phase 2b) */
 .menu .opt-links .note { margin-top: 10px; }
 .nowrap { white-space: nowrap; }
-.lite-addr { display: block; margin-top: 2px; color: var(--cyan); font-weight: 700; overflow-wrap: anywhere; -webkit-user-select: all; user-select: all; }
+/* the address breaks only at the <wbr> after its host (help.js addressNote: host and path each .nowrap) */
+.lite-addr { display: block; margin-top: 2px; color: var(--cyan); font-weight: 700; -webkit-user-select: all; user-select: all; }
 .reset-confirm { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 2px solid rgba(255, 84, 104, .55); border-radius: 14px; background: rgba(255, 84, 104, .08); }
 .reset-confirm p { font-size: 15px; line-height: 1.55; }
 .reset-confirm .row { display: flex; flex-wrap: wrap; gap: 8px; }

@@ -323,7 +323,9 @@ async function boot() {
     onRestored: () => { hud.lost(false); applyTime(G.timeKey); start(); },
   });
   document.addEventListener('visibilitychange', () => { sound.visibility(document.hidden, state); if (document.hidden) save(); else if (live()) ctl.dayTick(); });
-  addEventListener('pagehide', save);
+  // a page put in the back/forward cache (persisted) saves its last and then nothing more: the light 2D may run and save
+  // meanwhile, and this state is stale from then on (boot.js reloads the page if it comes back)
+  addEventListener('pagehide', (e) => { save(); if (e.persisted) G.resetting = true; });
 
   await step('첫 화면을 그리는 중');
   hud.loading('첫 화면을 그리는 중', 1);

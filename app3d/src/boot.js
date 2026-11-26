@@ -2,7 +2,11 @@
 // fetched (spec §10, game/view-choice.js). The 2D path replaces the page with ./2d/ and so never asks for the game chunk
 // (main.js with Three.js) or the world data; the 3D path imports main.js, which boots the game. Nothing heavy may be
 // imported here statically: Vite then keeps main.js and everything under it in a chunk of its own.
-import { startView, LITE_URL } from './game/view-choice.js';
+import { startView, addressWithoutView, reloadWhenRestored, LITE_URL } from './game/view-choice.js';
+
+// a page brought back from the back/forward cache (after 가벼운 2D로 열기, say) reloads: the choice runs again, and the
+// game never goes on with, nor saves, the state it had before the 2D ran (main.js saves nothing once it is in the cache)
+reloadWhenRestored(window);
 
 // localStorage can be missing or throw (private mode, blocked site data): then no choice is remembered
 function localStore() {
@@ -22,6 +26,9 @@ function hasWebgl2() {
 if (startView({ search: location.search, storage: localStore(), webgl2: hasWebgl2 }) === '2d') {
   location.replace(LITE_URL);
 } else {
+  // an applied ?view= leaves the address, so a reload or Back to this entry decides by the stored choice
+  const bare = addressWithoutView(location.href);
+  if (bare) { try { history.replaceState(null, '', bare); } catch { /* the address stays as it is */ } }
   import('./main.js').catch((e) => {   // the game chunk did not arrive (offline, a stale cache): say so on the page
     console.error(e);
     const fatal = document.getElementById('fatal'), text = document.getElementById('fatal-text');

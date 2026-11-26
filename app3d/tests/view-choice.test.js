@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { chooseView, startView, readView, writeView, backAddress, VIEW_KEY, LITE_URL } from '../src/game/view-choice.js';
+import { chooseView, startView, readView, writeView, backAddress, addressWithoutView, reloadWhenRestored, VIEW_KEY, LITE_URL } from '../src/game/view-choice.js';
 
 const src = (p) => fs.readFileSync(fileURLToPath(new URL('../' + p, import.meta.url)), 'utf8');
 
@@ -139,4 +139,62 @@ test('the 설정 row 가벼운 2D로 열기 links to ./2d/ and the note beside i
   assert.ok(note, 'the note beside the row');
   assert.ok(note[1].includes('?view=3d') && note[1].includes('선생님'), note[1]);
   assert.match(menu, /const LITE_2D = true\b/);
+});
+
+// Phase 2b fix wave M1: once applied, ?view= leaves the page address, so a later reload or Back on this entry (after
+// 가벼운 2D로 열기) runs the stored choice instead of applying ?view=3d again and clearing the remembered 2D
+test('addressWithoutView: the address to put in place of one whose ?view= was applied, other parameters and the hash kept', () => {
+  const at = (q) => 'https://doguri25.github.io/hongseong-adventure/' + q;
+  assert.equal(addressWithoutView(at('?view=3d')), '/hongseong-adventure/');
+  assert.equal(addressWithoutView(at('?view=3D')), '/hongseong-adventure/');
+  assert.equal(addressWithoutView(at('?view=%203d%20')), '/hongseong-adventure/');
+  assert.equal(addressWithoutView(at('?view=3d#menu')), '/hongseong-adventure/#menu');
+  assert.equal(addressWithoutView(at('?a=1&view=3d&b=2')), '/hongseong-adventure/?a=1&b=2');
+  assert.equal(addressWithoutView(at('index.html?view=2d&a=1')), '/hongseong-adventure/index.html?a=1');
+  assert.equal(addressWithoutView('https://preview.vercel.app/?view=3d'), '/');
+  // nothing applied, nothing to change: no ?view=, a value the rules ignore, the hash only, not an address
+  for (const href of [at(''), at('?a=1'), at('?view='), at('?view=4d'), at('?views=3d'), at('#view=3d'), 'not a url', undefined]) {
+    assert.equal(addressWithoutView(href), null, String(href));
+  }
+});
+
+// a window stand-in for the page-transition events: listeners by type, a reload counter
+function fakeWindow() {
+  const on = {}, win = { reloads: 0, location: { reload: () => { win.reloads++; } } };
+  win.addEventListener = (type, fn) => { (on[type] ||= []).push(fn); };
+  win.fire = (type, init) => { for (const fn of on[type] || []) fn({ type, ...init }); };
+  return win;
+}
+
+// Phase 2b fix wave I1: a 3D page brought back from the back/forward cache holds the game state from before the light
+// 2D ran; it is reloaded, so the start choice runs again (a remembered 2D opens the 2D) and the game reads the save anew.
+// What this pins is the rule on the events; real bfcache restores cannot be produced in headless Chromium (the smoke
+// dispatches the same events in a real page instead).
+test('reloadWhenRestored: a page restored from the back/forward cache reloads; a first show does not', () => {
+  const win = fakeWindow();
+  reloadWhenRestored(win);
+  win.fire('pageshow', { persisted: false });
+  assert.equal(win.reloads, 0, 'the first show of a page that loaded normally');
+  win.fire('pagehide', { persisted: true });
+  assert.equal(win.reloads, 0, 'kept in the cache: nothing yet');
+  win.fire('pageshow', { persisted: true });
+  assert.equal(win.reloads, 1, 'restored from the cache: reloaded');
+});
+
+test('boot.js reloads a restored page before anything else and drops an applied ?view= on the 3D path', () => {
+  const boot = src('src/boot.js');
+  const restore = boot.search(/^reloadWhenRestored\(window\);/m), choose = boot.indexOf('startView(');
+  assert.ok(restore > 0 && restore < choose, 'reloadWhenRestored(window) runs before the choice');
+  const three = boot.slice(boot.indexOf('} else {', choose));
+  assert.match(three, /addressWithoutView\(location\.href\)/);
+  assert.match(three, /history\.replaceState\(/);
+  assert.ok(three.indexOf('history.replaceState(') < three.indexOf("import('./main.js')"), 'the address is cleaned before the game loads');
+});
+
+test('main.js saves nothing more once its page is kept in the back/forward cache (its state is stale from then on)', () => {
+  const main = src('src/main.js');
+  const hide = main.match(/addEventListener\('pagehide', \((\w+)\) => \{([^\n]*)\}\);/);
+  assert.ok(hide, 'one pagehide listener taking the event');
+  assert.match(hide[2], new RegExp(`save\\(\\);\\s*if \\(${hide[1]}\\.persisted\\) G\\.resetting = true;`));
+  assert.match(main, /function save\(\) \{\n\s+if \(!G \|\| G\.resetting\) return;/);
 });
