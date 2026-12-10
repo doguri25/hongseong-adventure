@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { MAX_PARTICLES, KIND, GRAVITY, SPARKLE, createPool, emit, stepPool, burst, EffectsLayer } from '../src/world/effects.js';
+import { MAX_PARTICLES, KIND, GRAVITY, SPARKLE, DUST, TRAIL, EMITTER, createPool, emit, stepPool, burst, dustRate, trailRate, EffectsLayer } from '../src/world/effects.js';
 import { PlaceLayer, TYPE_COLOR } from '../src/world/places.js';
+import { speedMax } from '../src/sim/player.js';
+import { toRender } from '../src/frame.js';
 
 // A 2D-canvas stand-in: the layer paints its particle texture (and PlaceLayer its pins) on canvases (no DOM in Node).
 const ctx2d = new Proxy({}, { get: (t, k) => (k in t ? t[k] : () => ({ addColorStop() {}, width: 10 })), set: (t, k, v) => { t[k] = v; return true; } });
@@ -273,4 +275,164 @@ test('the layer steps by real frame time, so a sparkle lasts 1.2 s behind a dial
   assert.ok(Math.abs(fx.pool.age[0] - 0.5) < 1e-5, `age ${fx.pool.age[0]} after a 60 s gap`);
   fx.update(player, 0.05, 65);
   assert.ok(Math.abs(fx.pool.age[0] - 0.55) < 1e-5, `age ${fx.pool.age[0]} after a repeated clock`);
+});
+
+// ---------- car dust and plane cloud trails (phase 3b task 2)
+// a player in `mode` at `ratio` of its top speed, facing `heading` (sim: 0 = north, clockwise), at height 20
+function rider(mode, ratio, heading = 0, extra = {}) {
+  const p = { x: 5000, y: 3000, h: 20, mode, speedSetting: 1, speed: 0, heading, bank: 0, ...extra };
+  p.speed = ratio * speedMax(p);
+  return p;
+}
+// drive p for `secs` s of frames `gap` s apart, as main.js does: the sim moves the player by the clamped dt (0.05 s at
+// most), the layer steps by the real gap. The first frame only shows the layer where the vehicle is.
+function drive(fx, p, gap, secs, t = 100) {
+  fx.update(p, Math.min(gap, 0.05), t);
+  for (let k = 0, n = Math.round(secs / gap); k < n; k++) {
+    const dt = Math.min(gap, 0.05);
+    p.x += Math.sin(p.heading) * p.speed * dt; p.y -= Math.cos(p.heading) * p.speed * dt;
+    fx.update(p, dt, (t += gap));
+  }
+  return t;
+}
+const count = (pool, kind) => { let n = 0; for (let i = 0; i < pool.live; i++) if (pool.kind[i] === kind) n++; return n; };
+const NO_PLACES = { item: () => null };
+
+test('dustRate is 0 for walk, bike, boat, a slow car and a flying plane, and grows with speed for car and supercar', () => {
+  assert.deepEqual({ rate: DUST.rate, from: DUST.from, life: DUST.life, size: DUST.size, alpha: DUST.alpha, color: DUST.color }, { rate: 30, from: 0.35, life: 0.9, size: [3, 9], alpha: 0.35, color: '#cbbd9f' });
+  for (const m of ['walk', 'bike', 'boat', 'slowplane', 'plane']) assert.equal(dustRate(rider(m, 1)), 0, `${m}: no dust`);
+  assert.equal(dustRate(null), 0);
+  for (const m of ['car', 'supercar']) {
+    assert.equal(dustRate(rider(m, 0)), 0, `${m} standing`);
+    assert.equal(dustRate(rider(m, 0.3)), 0, `${m} slow`);
+    assert.equal(dustRate(rider(m, 0.35)), 0, `${m} at 0.35 x vmax: not above it`);
+    const r = [0.4, 0.6, 0.8, 1].map((k) => dustRate(rider(m, k)));
+    for (let k = 1; k < r.length; k++) assert.ok(r[k] > r[k - 1], `${m}: grows with speed ${r}`);
+    assert.ok(Math.abs(r[3] - 30) < 1e-9 && Math.abs(r[1] - 18) < 1e-9, `${m}: 30/s x the speed ratio (${r})`);
+    assert.equal(dustRate(rider(m, 1.5)), 30, 'never more than 30/s');
+    assert.ok(dustRate(rider(m, 0.6, 0, { speedSetting: 2 })) > 0 && dustRate(rider(m, 0.3, 0, { speedSetting: 2 })) === 0, 'by the speed setting\'s vmax');
+  }
+});
+
+test('trailRate is 0 on the ground and below half speed', () => {
+  assert.deepEqual({ rate: TRAIL.rate, from: TRAIL.from, life: TRAIL.life, size: TRAIL.size, alpha: TRAIL.alpha }, { rate: 20, from: 0.5, life: 1.6, size: [2, 5], alpha: 0.55 });
+  for (const m of ['walk', 'bike', 'car', 'supercar', 'boat']) assert.equal(trailRate(rider(m, 1)), 0, `${m}: on the ground`);
+  assert.equal(trailRate(null), 0);
+  for (const m of ['slowplane', 'plane']) {
+    assert.equal(trailRate(rider(m, 0.3)), 0, `${m} slow`);
+    assert.equal(trailRate(rider(m, 0.5)), 0, `${m} at half speed: not above it`);
+    assert.equal(trailRate(rider(m, 0.55)), 20, `${m}: 20/s per wingtip`);
+    assert.equal(trailRate(rider(m, 1)), 20);
+  }
+});
+
+test('emission by accumulated time: 1 s at dt 1/120 and at dt 1/10 emits the same count (±1)', () => {
+  const runs = [1 / 120, 1 / 30, 1 / 10].map((gap) => {
+    const plane = rider('plane', 0.9, 0.7), car = rider('supercar', 0.8, -2.1);
+    const fp = new EffectsLayer(new THREE.Scene(), { places: NO_PLACES, rng: seeded(5) });
+    const fc = new EffectsLayer(new THREE.Scene(), { places: NO_PLACES, rng: seeded(5) });
+    drive(fp, plane, gap, 1); drive(fc, car, gap, 1);
+    return { gap, cloud: count(fp.pool, KIND.cloud), others: fp.live - count(fp.pool, KIND.cloud), dust: count(fc.pool, KIND.dust), dustY: meanY(fc.pool), plane, fp };
+  });
+  // the trail lives 1.6 s, so all of 1 s is still there: 20/s from each of the two wingtips
+  for (const r of runs) {
+    assert.ok(Math.abs(r.cloud - 40) <= 1, `${r.gap}: ${r.cloud} cloud particles after 1 s`);
+    assert.equal(r.others, 0, 'only cloud from a plane');
+    // the dust lives 0.9 s: what was raised in the last 0.9 s of 24/s (0.8 x 30)
+    assert.ok(Math.abs(r.dust - 0.9 * 24) <= 1, `${r.gap}: ${r.dust} dust puffs`);
+    assert.ok(Math.abs(r.dust - runs[0].dust) <= 1 && Math.abs(r.cloud - runs[0].cloud) <= 1, `${r.gap}: the same count as at 1/120`);
+    assert.ok(Math.abs(r.dustY - runs[0].dustY) <= 1, `${r.gap}: mean dust height ${r.dustY} vs ${runs[0].dustY}`);
+  }
+  // the trail leaves the two wingtips: either side of the plane's track, at the wing's height
+  const { plane, fp } = runs[0], P = fp.pool, h = plane.heading, E = EMITTER.plane;
+  const [X, Z] = toRender(plane.x, plane.y);
+  let left = 0, right = 0;
+  for (let i = 0; i < P.live; i++) {
+    const dx = P.pos[i * 3] - X, dz = P.pos[i * 3 + 2] - Z, lat = dx * Math.cos(h) + dz * Math.sin(h);
+    assert.ok(Math.abs(Math.abs(lat) - E.side) < 0.5, `${lat.toFixed(1)} m from the track: a wingtip`);
+    assert.ok(Math.abs(P.pos[i * 3 + 1] - (plane.h + E.up)) < 0.5, 'at the wing\'s height');
+    if (lat > 0) right++; else left++;
+  }
+  assert.equal(left, right, 'both wingtips');
+  // and nothing is allocated: the pool and draw buffers are the same arrays after 1000 frames of dust and trails
+  const fx = new EffectsLayer(new THREE.Scene(), { places: NO_PLACES });
+  const arrays = Object.entries(fx.pool).filter(([, v]) => ArrayBuffer.isView(v));
+  const bufs = [fx.points.add, fx.points.soft].flatMap((p) => Object.values(p.geometry.attributes).map((a) => [a, a.array]));
+  drive(fx, rider('car', 1), 1 / 60, 8); drive(fx, rider('plane', 1), 1 / 60, 8, 200);
+  for (const [k, v] of arrays) assert.equal(fx.pool[k], v);
+  for (const [a, arr] of bufs) assert.equal(a.array, arr);
+  assert.ok(fx.live <= MAX_PARTICLES);
+});
+
+test('dust puffs spawn behind the car (in the half-space opposite its heading)', () => {
+  for (const mode of ['car', 'supercar']) {
+    for (const heading of [0, Math.PI / 2, 2.3, -1, Math.PI]) {
+      const car = rider(mode, 1, heading), fx = new EffectsLayer(new THREE.Scene(), { places: NO_PLACES, rng: seeded(9) });
+      drive(fx, car, 1 / 60, 0.6);
+      const P = fx.pool, E = EMITTER[mode], [X, Z] = toRender(car.x, car.y);
+      const fwd = [Math.sin(heading), -Math.cos(heading)], right = [Math.cos(heading), Math.sin(heading)];
+      assert.ok(count(P, KIND.dust) >= 15 && count(P, KIND.dust) === P.live, `${mode} ${heading}: ${P.live} puffs`);
+      let left = 0, rt = 0;
+      for (let i = 0; i < P.live; i++) {
+        const dx = P.pos[i * 3] - X, dz = P.pos[i * 3 + 2] - Z;
+        assert.ok(dx * fwd[0] + dz * fwd[1] < -E.back + 3, `${mode} ${heading}: behind the rear (${(dx * fwd[0] + dz * fwd[1]).toFixed(1)} m along)`);
+        const lat = dx * right[0] + dz * right[1];
+        assert.ok(Math.abs(Math.abs(lat) - E.side) < 2, `${mode} ${heading}: at a rear corner (${lat.toFixed(1)} m across)`);
+        if (lat > 0) rt++; else left++;
+        assert.ok(P.pos[i * 3 + 1] > car.h && P.pos[i * 3 + 1] < car.h + 4, 'on the ground');
+        assert.equal(P.fall[i], 0);
+      }
+      assert.ok(Math.abs(left - rt) <= 1, `both rear corners: ${left} / ${rt}`);
+    }
+  }
+  // after a stall (one 0.45 s step) the puffs spread along the car's path with their ages: not a clump at one point
+  const car = rider('car', 1, 0.4), fx = new EffectsLayer(new THREE.Scene(), { places: NO_PLACES, rng: seeded(2) });
+  fx.update(car, 1 / 60, 50);
+  const [x0, z0] = toRender(car.x, car.y), fwd = [Math.sin(car.heading), -Math.cos(car.heading)];
+  car.x += fwd[0] * car.speed * 0.05; car.y += fwd[1] * car.speed * 0.05;   // the sim's clamped dt
+  fx.update(car, 0.05, 50.45);
+  const P = fx.pool, along = [], ages = [];
+  assert.ok(Math.abs(P.live - 30 * 0.45) <= 1, `${P.live} puffs for 0.45 s`);
+  for (let i = 0; i < P.live; i++) { along.push((P.pos[i * 3] - x0) * fwd[0] + (P.pos[i * 3 + 2] - z0) * fwd[1]); ages.push(P.age[i]); }
+  assert.ok(Math.max(...along) - Math.min(...along) > 0.6 * car.speed * 0.05, `spread ${(Math.max(...along) - Math.min(...along)).toFixed(1)} m along the ${(car.speed * 0.05).toFixed(1)} m path`);
+  assert.ok(Math.min(...ages) < 0.05 && Math.max(...ages) > 0.35 && Math.max(...ages) <= 0.45 + 1e-6, `ages ${Math.min(...ages)}..${Math.max(...ages)}`);
+});
+
+test('reduced: no dust, no trail', () => {
+  const fx = new EffectsLayer(new THREE.Scene(), { reduced: true, places: NO_PLACES });
+  let t = drive(fx, rider('supercar', 1), 1 / 60, 1);
+  t = drive(fx, rider('plane', 1), 1 / 60, 1, t + 1);
+  assert.equal(fx.live, 0); assert.equal(fx.points.soft.visible, false);
+  fx.reduced = false;
+  const plane = rider('plane', 1);
+  t = drive(fx, plane, 1 / 60, 0.5, t + 1);
+  assert.ok(fx.live > 10 && fx.points.soft.visible, `${fx.live} cloud particles`);
+  fx.reduced = true;
+  assert.equal(fx.live, 0, 'cleared at once'); assert.equal(fx.points.soft.visible, false);
+  drive(fx, plane, 1 / 60, 0.5, t + 1);
+  assert.equal(fx.live, 0);
+});
+
+test('nothing without a player (the ferry voyage) or from a vehicle standing still (the world paused behind a dialog)', () => {
+  const fx = new EffectsLayer(new THREE.Scene(), { places: NO_PLACES });
+  let t = 10;
+  for (let k = 0; k < 120; k++) fx.update(null, 1 / 60, (t += 1 / 60));   // main.js: no player while G.voyage is set
+  assert.equal(fx.live, 0);
+  // a fast car the sim does not move (paused): the layer still renders, at 10 fps, but raises nothing
+  const car = rider('car', 1);
+  for (let k = 0; k < 30; k++) fx.update(car, 0.05, (t += 0.1));
+  assert.equal(fx.live, 0);
+  // a jump (a teleport, the ferry's landing) is not a path to spread puffs along
+  drive(fx, car, 1 / 60, 0.2, t);
+  const before = fx.live;
+  car.x += 5000; fx.update(car, 1 / 60, (t += 1));
+  assert.ok(fx.live <= before, 'no puffs strung across the jump');
+});
+
+test('low quality halves the emission', () => {
+  const run = (quality, p) => { const fx = new EffectsLayer(new THREE.Scene(), { quality, places: NO_PLACES }); drive(fx, p, 1 / 60, 1); return fx.live; };
+  const high = run('high', rider('plane', 1)), low = run('low', rider('plane', 1));
+  assert.ok(Math.abs(high - 40) <= 1 && Math.abs(low - 20) <= 1, `trail ${high} -> ${low}`);
+  const dh = run('medium', rider('car', 1)), dl = run('low', rider('car', 1));
+  assert.ok(Math.abs(dh - 27) <= 1 && Math.abs(dl - 13.5) <= 1, `dust ${dh} -> ${dl}`);
 });

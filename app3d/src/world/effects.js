@@ -4,8 +4,12 @@
 // The pool is plain typed arrays (no Three.js): emit copies a particle in (the oldest one makes room when the pool is
 // full), stepPool ages and moves them with exact constant-gravity motion, so a burst looks the same at any frame rate,
 // and retires the dead ones by swap-remove. Nothing is allocated per frame. 움직임 줄이기 (reduced) emits nothing and
-// clears what is alive; the low quality tier halves the emission and the cap.
+// clears what is alive; the low quality tier halves the emission and the cap. Dust and trails are emitted by
+// accumulated time, each puff born at its own moment of the step and placed along the vehicle's path for it.
 import * as THREE from 'three';
+import { toRender } from '../frame.js';
+import { speedMax } from '../sim/player.js';
+import { CAR_LENGTH, SUPERCAR_LENGTH } from './actors.js';
 
 export const MAX_PARTICLES = 600;
 // kind: which Points draws a particle (sparkle: additive; dust, cloud: normal blending) and what Task 2 emits
@@ -16,6 +20,24 @@ export const GRAVITY = 9;   // m/s²
 // fade over `life` s. Sizes (world metres) shrink from size[0]..size[1] to `shrink` of that. Colour: the pin colour
 // mixed white[0]..white[1] of the way to white (linear).
 export const SPARKLE = { count: 40, life: 1.2, low: 2, high: 30, rise: [8, 20], spread: 3, radius: 2.5, size: [2.2, 3.6], shrink: 0.35, white: [0.2, 0.6] };
+// Car dust (plan Design calls): car and supercar on the ground above `from` x speedMax raise `rate` puffs/s x the speed
+// ratio, from the two rear corners in turn; each grows size[0] -> size[1] m and fades from `alpha` over `life` s,
+// drifting up rise[0]..rise[1] m/s and up to `spread` m/s sideways. Colour: `color` (sRGB).
+export const DUST = { rate: 30, from: 0.35, life: 0.9, size: [3, 9], alpha: 0.35, color: '#cbbd9f', rise: [1, 2], spread: 1.5 };
+// Plane cloud trail: flying above `from` x speedMax, each wingtip leaves `rate` particles/s, white, size[0] -> size[1] m,
+// fading from `alpha` over `life` s, left in the air where they were made.
+export const TRAIL = { rate: 20, from: 0.5, life: 1.6, size: [2, 5], alpha: 0.55 };
+// Where they leave, in metres in the vehicle's own frame (Actors: models point down -Z, rotation.y = -heading): `back`
+// behind its centre, `side` out to either side, `up` above player.h. Cars: the rear corners of Actors' CAR_LENGTH /
+// SUPERCAR_LENGTH models (fitted by length only: the width is its fallback car's 0.46 of the length). Planes, from the
+// models' own numbers (actors.js): makeSlowPlane's wingtips (outer edge x 6.3, trailing edge z -0.04, y 1.05; scale 9)
+// and makeJet's (x 0.6 + 7.6, trailing edge z 3.4, y -0.2; scale 8.5).
+export const EMITTER = {
+  car: { back: CAR_LENGTH / 2, side: CAR_LENGTH * 0.23, up: 1.5 },
+  supercar: { back: SUPERCAR_LENGTH / 2, side: SUPERCAR_LENGTH * 0.23, up: 1.5 },
+  slowplane: { back: -0.04 * 9, side: 6.3 * 9, up: 1.05 * 9 },
+  plane: { back: 3.4 * 8.5, side: 8.2 * 8.5, up: -0.2 * 8.5 },
+};
 const LOW_SCALE = 0.5;     // low quality: half the emission and half the cap
 const RETIRE_EPS = 1e-4;   // ages are float32 sums: a particle retires within 0.1 ms of its life
 const MAX_STEP = 0.5;      // s, the longest particle step: a slow device's frames come 0.2-0.7 s apart; a hidden tab's gap is cut
@@ -129,6 +151,34 @@ export function burst(pool, at, color, rng = Math.random, count = SPARKLE.count)
   return n;
 }
 
+const isCar = (m) => m === 'car' || m === 'supercar';
+const isFlying = (m) => m === 'slowplane' || m === 'plane';   // as travel.js: sim/player.js does not export its own
+const ratio = (p) => { const top = speedMax(p); return top > 0 ? (p.speed || 0) / top : 0; };
+/** Dust puffs/s: car or supercar (always on the ground) above DUST.from x speedMax, DUST.rate x the speed ratio; else 0. */
+export function dustRate(p) {
+  if (!p || !isCar(p.mode)) return 0;
+  const r = ratio(p);
+  return r > DUST.from ? DUST.rate * Math.min(r, 1) : 0;
+}
+/** Cloud particles/s from each wingtip: flying above TRAIL.from x speedMax, TRAIL.rate; else 0. */
+export function trailRate(p) {
+  return p && isFlying(p.mode) && ratio(p) > TRAIL.from ? TRAIL.rate : 0;
+}
+
+// The render frame is the game frame moved by toRender (frame.js); its offset is read once, so the per-frame emission
+// allocates nothing.
+const [OX, OZ] = toRender(0, 0);
+const DUST_RGB = new THREE.Color(DUST.color);   // linear, as the sparkle's tint
+// dust and trails' reused particle
+const puff = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, size0: 0, size1: 0, alpha0: 0, r: 0, g: 0, b: 0, kind: 0, fall: 0 };
+// puff.x/y/z = the point (side, up, back) of a vehicle centred at cx, cy, cz with heading cos/sin (ch, sh) and bank
+// cos/sin (cb, sb): the bank (Actors' rotation.z) turns the wing about the nose-tail axis, then the heading turns it
+// about the vertical: right = (cos h, sin h), back = (-sin h, cos h) on the ground plane.
+function place(cx, cy, cz, side, up, back, ch, sh, cb, sb) {
+  const lx = side * cb - up * sb, ly = side * sb + up * cb;
+  puff.x = cx + ch * lx - sh * back; puff.y = cy + ly; puff.z = cz + sh * lx + ch * back;
+}
+
 // ---------- drawing
 // Sizes are world metres: the Three.js points attenuation (scale / -z, scale = half the viewport height), times
 // projectionMatrix[1][1] = 1 / tan(fov / 2) so a 3 m particle covers what 3 m of the world does at that distance.
@@ -226,6 +276,11 @@ export class EffectsLayer {
     scene.add(this.group);
     this.lastT = null;
     this.tint = new THREE.Color(); this.at = [0, 0, 0];
+    // where the vehicle was last frame (render frame; mode null: nothing to spread along yet), the emission
+    // accumulators (particles owed) and which rear corner puffs next
+    this.src = { mode: null, X: 0, Y: 0, Z: 0 };
+    this.acc = { dust: 0, trail: 0 };
+    this.corner = 0;
     this._reduced = false;
     this.reduced = reduced;
     this.setQuality(quality);
@@ -238,7 +293,7 @@ export class EffectsLayer {
   /** 움직임 줄이기: on, nothing is emitted and every live particle goes at once. */
   set reduced(v) {
     this._reduced = !!v;
-    if (this._reduced) { this.pool.live = 0; this._draw(); }
+    if (this._reduced) { this.pool.live = 0; this._forget(); this._draw(); }
   }
 
   /** q: a QUALITY tier ('high' | 'medium' | 'low'); low halves the emission and the cap. */
@@ -263,14 +318,73 @@ export class EffectsLayer {
    * particles step by the real time between frames, up to MAX_STEP (as the post chain's flash fades), so behind a
    * dialog, where the world renders at 10 fps with dt clamped to 0.05, a sparkle still lasts its 1.2 s; the first frame
    * (and a clock that did not move) steps by dt. Particles emitted this frame (the arrival comes first, in simulate)
-   * are not stepped: they are drawn where they were born. player: for the dust and trails.
+   * are not stepped: they are drawn where they were born. player: for the dust and trails, emitted by the same step
+   * (null: none, as main.js passes during the ferry voyage).
    */
   update(player, dt, t) {
     const real = this.lastT === null ? 0 : t - this.lastT;
     this.lastT = t;
-    if (this._reduced || (!this.pool.live && !this.points.add.visible && !this.points.soft.visible)) return;
-    stepPool(this.pool, real > 0 ? Math.min(real, MAX_STEP) : dt, GRAVITY, 0);
+    if (this._reduced) return;
+    const step = real > 0 ? Math.min(real, MAX_STEP) : dt;
+    this._emit(player, step);
+    if (!this.pool.live && !this.points.add.visible && !this.points.soft.visible) return;
+    stepPool(this.pool, step, GRAVITY, 0);
     this._draw();
+  }
+
+  // nothing to spread along and nothing owed: the next emitting frame starts afresh
+  _forget() { this.src.mode = null; this.acc.dust = this.acc.trail = 0; }
+
+  // Dust and trails for one step of `step` s. Only a vehicle that moved since the last frame emits (the world paused
+  // behind a dialog still renders, at 10 fps, with the player standing still); a new mode or a jump further than the
+  // vehicle could go in MAX_STEP (a teleport) starts afresh, so no puffs are strung across it.
+  _emit(p, step) {
+    if (!p) { this._forget(); return; }
+    const s = this.src, X = p.x + OX, Y = p.h || 0, Z = p.y + OZ;
+    const x0 = s.X, y0 = s.Y, z0 = s.Z, jump = s.mode !== p.mode || Math.hypot(X - x0, Z - z0) > speedMax(p) * MAX_STEP;
+    s.mode = p.mode; s.X = X; s.Y = Y; s.Z = Z;
+    const dust = dustRate(p) * this.scale, trail = trailRate(p) * this.scale;
+    if (!dust) this.acc.dust = 0;
+    if (!trail) this.acc.trail = 0;
+    if (jump) { this.acc.dust = this.acc.trail = 0; return; }
+    if (X === x0 && Y === y0 && Z === z0) return;
+    if (dust) this.acc.dust = this._spawn(KIND.dust, this.acc.dust, dust, step, p, x0, y0, z0);
+    if (trail) this.acc.trail = this._spawn(KIND.cloud, this.acc.trail, trail, step, p, x0, y0, z0);
+  }
+
+  // Emit what `rate` (per s) owes over `step` s, given `acc` already owed -> what is owed after. The j-th particle came
+  // (j - acc) / rate into the step: it is placed that far along the path from (x0, y0, z0) to here and given the age it
+  // has reached by the frame's end, so a stall spreads its puffs along the path and every frame rate makes the same.
+  _spawn(kind, acc, rate, step, p, x0, y0, z0) {
+    const total = acc + rate * step, n = Math.floor(total + 1e-9);
+    if (n <= 0) return total;
+    const s = this.src, E = EMITTER[p.mode], h = p.heading || 0, ch = Math.cos(h), sh = Math.sin(h);
+    const bank = kind === KIND.cloud ? p.bank || 0 : 0, cb = Math.cos(bank), sb = Math.sin(bank), rng = this.rng;
+    for (let j = 1; j <= n; j++) {
+      const tau = Math.min(step, Math.max(0, (j - acc) / rate)), f = tau / step, age = step - tau;
+      const cx = x0 + (s.X - x0) * f, cy = y0 + (s.Y - y0) * f, cz = z0 + (s.Z - z0) * f;
+      if (kind === KIND.dust) {
+        place(cx, cy, cz, (this.corner ^= 1) ? E.side : -E.side, E.up, E.back, ch, sh, 1, 0);
+        const D = DUST, ang = rng() * TAU, sp = Math.sqrt(rng()) * D.spread;
+        puff.vx = Math.cos(ang) * sp; puff.vz = Math.sin(ang) * sp; puff.vy = D.rise[0] + rng() * (D.rise[1] - D.rise[0]);
+        puff.life = D.life; puff.size0 = D.size[0]; puff.size1 = D.size[1]; puff.alpha0 = D.alpha;
+        puff.r = DUST_RGB.r; puff.g = DUST_RGB.g; puff.b = DUST_RGB.b; puff.kind = KIND.dust; puff.fall = 0;
+        this._born(age);
+      } else {
+        puff.vx = puff.vy = puff.vz = 0;
+        puff.life = TRAIL.life; puff.size0 = TRAIL.size[0]; puff.size1 = TRAIL.size[1]; puff.alpha0 = TRAIL.alpha;
+        puff.r = puff.g = puff.b = 1; puff.kind = KIND.cloud; puff.fall = 0;
+        for (let side = -1; side <= 1; side += 2) { place(cx, cy, cz, side * E.side, E.up, E.back, ch, sh, cb, sb); this._born(age); }   // both wingtips
+      }
+    }
+    return total - n;
+  }
+
+  // emit `puff` as it is `age` s after its birth (it moved on at its velocity; stepPool's firstDt 0 keeps that age)
+  _born(age) {
+    puff.x += puff.vx * age; puff.y += puff.vy * age; puff.z += puff.vz * age;
+    const i = emit(this.pool, puff);
+    if (i >= 0) this.pool.age[i] = age;
   }
 
   // copy the live particles into the two Points' attributes: size and alpha follow each one's age

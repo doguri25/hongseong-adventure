@@ -396,7 +396,7 @@ function tick(dt, t) {
   G.actors.update(player, cr, dt, t, field);
   G.npcLayer.update(player, t);
   G.placeLayer.update(cr, player, t);
-  G.effects.update(player, dt, t);
+  G.effects.update(G.voyage ? null : player, dt, t);   // no dust or trails while the ferry sails
   const [gx, gy] = fromRender(G.cam.tx, G.cam.tz);
   G.ground.update([gx, gy], player.mode, G.flyH);
   G.terrain.update(camera.position);
