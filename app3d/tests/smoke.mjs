@@ -69,8 +69,9 @@
 // 열기 wraps only after the host, as the 열람 line does (checkMenu, M2).
 // Phase 3a, natural character motion (checkBootFacing, checkMotion; times in game time, as SwiftShader runs the game slower
 // than the clock): before any input the explorer faces the camera ('s' row, stand frame) at boot, after a reload and after
-// the import (all four viewports). At the desktop, on a straight road far from places: walking along a sheet-row boundary
-// (22.5° off straight ahead) the row changes at most once in 3 s after the first 0.3 s; let go mid-stride (the keyboard,
+// the import (all four viewports; skipped when the save brings back a vehicle). At the desktop, on a straight road far from
+// places: walking along a sheet-row boundary (22.5° off straight ahead) the row changes at most once in 3 s after the
+// first 0.3 s; let go mid-stride (the keyboard,
 // and the touch stick at the phone) the stand frame shows within 0.25 s of player.moving turning false, no frame index on
 // screen for a single frame from the release on; standing, a 90° camera drag changes the row at most twice; 8 preview
 // shots 120 ms apart of the walker starting, walking and stopping (motion-strip-desktop-*.png); with 움직임 줄이기 on the
@@ -1998,13 +1999,14 @@ async function checkLiteCard(page, name, spec, shot) {
 
 // Phase 3a Task 2 follow-up: before any input the explorer (or the rider) faces the camera, its front (the 's' row) on
 // the stand frame: at boot (a first run), after a reload (the saved game) and after the import (a loaded file); main.js
-// sets player.facing so.
+// sets player.facing so. A save that brings back a car, the boat or a plane shows no sprite to face anything: skipped.
 async function checkBootFacing(page, name, when) {
   const r = await page.evaluate(() => {
     const W = window.__hs3d.world, A = W.actors, bike = W.player.mode === 'bike';
     return { mode: W.player.mode, row: A.row, dir: A.dir, frame: A.poses[bike ? 'bike' : 'walk'].frame, stand: bike ? 0 : 1, shown: !!A.body?.visible, paused: W.ctl.paused() };
   });
-  check((r.mode === 'walk' || r.mode === 'bike') && r.row === 2 && r.dir === 's' && r.frame === r.stand && r.shown,
+  if (r.mode !== 'walk' && r.mode !== 'bike') { console.log(`skip ${name}: ${when}, the save brought back the ${r.mode}: no explorer sprite to face the camera`); return; }
+  check(r.row === 2 && r.dir === 's' && r.frame === r.stand && r.shown,
     `${name}: ${when}, before any input, the ${r.mode === 'bike' ? 'rider' : 'explorer'} faces the camera: row '${r.dir}' (${r.row}), stand frame ${r.frame} (${JSON.stringify(r)})`);
 }
 
