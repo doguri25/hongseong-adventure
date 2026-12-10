@@ -5,7 +5,7 @@ import { createCollider } from '../src/sim/collider.js';
 import { buildRoadGraph } from '../src/sim/roadgraph.js';
 import { WaterGuard } from '#game/water.js';
 import { RoadNavigator } from '#game/navigation.js';
-import { createPlayer, stepPlayer, setMode, waterSurface, speedMax, TOAST, FACING_RATE, WALK_RAMP } from '../src/sim/player.js';
+import { createPlayer, stepPlayer, setMode, waterSurface, speedMax, TOAST, FACING_RATE, WALK_RAMP, QUICK_TURN, QUICK_TURN_RATE } from '../src/sim/player.js';
 
 const DT = 1 / 30;
 const ring = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
@@ -435,4 +435,27 @@ test('only a released stick on a road glides: a walker switched from free to roa
   const at = [p.x, p.y];
   run(p, rest, s, 10);
   assert.deepEqual([p.x, p.y], at, 'not pulled onto the road 200 m away'); assert.equal(p.speed, 0);
+});
+
+// Q4: a reversal spins round instead of walking backwards for a third of a second
+test('a full-speed reversal spins round within 0.15 s, in roads and free mode, never faster than QUICK_TURN_RATE × FACING_RATE', () => {
+  assert.ok(QUICK_TURN > Math.PI / 2 && QUICK_TURN < Math.PI);
+  const west = { x: -1, y: 0, camYaw: 0, camMode: 'tilt', target: null };
+  for (const movementMode of ['roads', 'free']) {
+    const s = world(), p = createPlayer({ x: -500, y: movementMode === 'roads' ? 0 : -200, movementMode });
+    run(p, east, s, 60);
+    assert.ok(angleTo(p.facing, Math.PI / 2) < 0.01 && p.speed > 75, `${movementMode}: walking east at full speed`);
+    let prev = p.facing;
+    const f = frames(p, west, s, 30);
+    for (const q of f) {
+      assert.ok(angleTo(q.facing, prev) <= QUICK_TURN_RATE * FACING_RATE * DT + 1e-9, `${movementMode}: turned ${angleTo(q.facing, prev)} in one frame`);
+      prev = q.facing;
+    }
+    const r = f.findIndex(q => angleTo(q.heading, -Math.PI / 2) < 0.1);   // the motion turns round (free mode slows down first)
+    const done = f.findIndex((q, i) => i >= r && angleTo(q.facing, q.heading) < 0.1);
+    assert.ok(r >= 0 && done >= r && (done - r + 1) * DT <= 0.15 + 1e-9, `${movementMode}: faced the new way ${((done - r + 1) * DT).toFixed(3)} s after turning round`);
+    assert.ok(f.slice(done).every(q => angleTo(q.facing, -Math.PI / 2) < 0.1), `${movementMode}: and keeps facing it`);
+    const backwards = f.filter(q => q.moving && angleTo(q.facing, q.heading) > Math.PI / 2).length;
+    assert.ok(backwards * DT <= 0.05 + 1e-9, `${movementMode}: walked backwards for ${backwards} frames`);
+  }
 });

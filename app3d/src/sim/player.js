@@ -18,10 +18,11 @@ const isFlying = m => m === 'slowplane' || m === 'plane';
 const isCar = m => m === 'car' || m === 'supercar';
 const WALK_ACCEL = 6, RADIUS = 5, STEP = 3, CAR_RANGE = 600, SNAP_RANGE = 350;
 // Roads-mode walking and riding ease in and out, and the body (`facing`) turns instead of snapping to each step's
-// heading. FACING_RATE: the most it turns, rad/s (FACING_EASE eases the end of a turn); WALK_RAMP: the speed's damp
-// rate setting off. DECEL: braking, in vmax per second, so full speed stops in 0.35 s (a released stick, a route's end);
-// a trip never slows below CRAWL x vmax short of its last metre, so it cannot stall.
-export const FACING_RATE = 9, WALK_RAMP = 6;
+// heading. FACING_RATE: the most it turns, rad/s (FACING_EASE eases the end of a turn); a reversal of more than
+// QUICK_TURN (rad) spins at QUICK_TURN_RATE times that. WALK_RAMP: the speed's damp rate setting off. DECEL: braking, in
+// vmax per second, so full speed stops in 0.35 s (a released stick, a route's end); a trip never slows below CRAWL x vmax
+// short of its last metre, so it cannot stall.
+export const FACING_RATE = 9, WALK_RAMP = 6, QUICK_TURN = 2 * Math.PI / 3, QUICK_TURN_RATE = 3;
 const FACING_EASE = 14, DECEL = 1 / 0.35, CRAWL = 0.12;
 
 export const TOAST = {
@@ -197,10 +198,16 @@ export function stepPlayer(p, input, s, dt) {
 
 // Walk and bike: the body turns toward the way it moves, at most FACING_RATE and easing in near the end, the short way
 // round, and holds while standing; turnRate is its signed rate (the bike leans on it). Vehicles face their heading.
+// A reversal (the way ahead more than QUICK_TURN off) spins round at QUICK_TURN_RATE x FACING_RATE all the way, so the
+// walker never walks backwards: last frame's turnRate, faster than any ordinary turn, keeps the spin going below QUICK_TURN.
 function turnBody(p, dt) {
   if (p.mode !== 'walk' && p.mode !== 'bike') { p.facing = p.heading; return; }
-  const from = p.facing, cap = FACING_RATE * dt;
-  if (p.moving) p.facing = wrapAngle(from + clamp(damp(0, wrapAngle(p.heading - from), FACING_EASE, dt), -cap, cap));
+  const from = p.facing, err = wrapAngle(p.heading - from);
+  if (p.moving) {
+    const spin = Math.abs(err) > QUICK_TURN || (p.turnRate * err > 0 && Math.abs(p.turnRate) > (1 + QUICK_TURN_RATE) / 2 * FACING_RATE);
+    const cap = (spin ? QUICK_TURN_RATE : 1) * FACING_RATE * dt;
+    p.facing = wrapAngle(from + clamp(spin ? err : damp(0, err, FACING_EASE, dt), -cap, cap));
+  }
   p.turnRate = wrapAngle(p.facing - from) / dt;
 }
 
