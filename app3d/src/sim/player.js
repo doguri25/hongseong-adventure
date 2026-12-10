@@ -17,6 +17,12 @@ const FLIGHT = {
 const isFlying = m => m === 'slowplane' || m === 'plane';
 const isCar = m => m === 'car' || m === 'supercar';
 const WALK_ACCEL = 6, RADIUS = 5, STEP = 3, CAR_RANGE = 600, SNAP_RANGE = 350;
+// Roads-mode walking and riding ease in and out, and the body (`facing`) turns instead of snapping to each step's
+// heading. FACING_RATE: the most it turns, rad/s (FACING_EASE eases the end of a turn); WALK_RAMP: the speed's damp
+// rate setting off. DECEL: braking, in vmax per second, so full speed stops in 0.35 s (a released stick, a route's end);
+// a trip never slows below CRAWL x vmax short of its last metre, so it cannot stall.
+export const FACING_RATE = 9, WALK_RAMP = 6;
+const FACING_EASE = 14, DECEL = 1 / 0.35, CRAWL = 0.12;
 
 export const TOAST = {
   water: '아직 물 위예요. 땅 위로 날아간 뒤 내려요.',
@@ -26,7 +32,7 @@ export const TOAST = {
 
 export function createPlayer({ x, y, mode = 'walk', movementMode = 'roads', speedSetting = 1 } = {}) {
   return {
-    x, y, h: 0, heading: 0, speed: 0, vx: 0, vy: 0, mode, pending: null, alt: 0, bank: 0, climb: 0, turnRate: 0,
+    x, y, h: 0, heading: 0, facing: 0, speed: 0, vx: 0, vy: 0, mode, pending: null, alt: 0, bank: 0, climb: 0, turnRate: 0,
     phase: 0, moving: false, car: null, hint: null, movementMode, speedSetting,
     roadCursor: null, route: null, routeKey: null, routeAccess: null, tookOff: false, shore: null,
   };
@@ -85,7 +91,7 @@ export function setMode(p, mode, s) {
     p.car = null; p.hint = null;
     if (mode === 'walk' || mode === 'bike') { p.speed = 0; p.vx = p.vy = 0; }
   }
-  p.mode = mode;
+  p.mode = mode; p.facing = p.heading;   // stepping out of a vehicle faces the way it pointed (the ferry steps no boat)
   p.roadCursor = null; p.route = null; p.routeKey = null; p.routeAccess = null;
   if (mode === 'walk' || mode === 'bike') snapToRoad(p, s);
   return { ok: true };
@@ -103,7 +109,7 @@ function stickDir(input) {
 export function stepPlayer(p, input, s, dt) {
   const events = [];
   let toast;
-  if (p.mode === 'boat') return { events };   // the ferry drives a boat player
+  if (p.mode === 'boat') { p.facing = p.heading; return { events }; }   // the ferry drives a boat player
   if (p.tookOff) { p.tookOff = false; events.push('took-off'); }
   const flying = isFlying(p.mode), bx = [p.x, p.y];
   const bounds = s.bounds;
@@ -185,7 +191,32 @@ export function stepPlayer(p, input, s, dt) {
   const moved = Math.hypot(p.x - bx[0], p.y - bx[1]);
   p.phase = (p.phase + (moved / (p.mode === 'bike' ? 30 : 24)) * TAU) % TAU;
   p.moving = moved > 0.02;
+  turnBody(p, dt);
   return toast ? { events, toast } : { events };
+}
+
+// Walk and bike: the body turns toward the way it moves, at most FACING_RATE and easing in near the end, the short way
+// round, and holds while standing; turnRate is its signed rate (the bike leans on it). Vehicles face their heading.
+function turnBody(p, dt) {
+  if (p.mode !== 'walk' && p.mode !== 'bike') { p.facing = p.heading; return; }
+  const from = p.facing, cap = FACING_RATE * dt;
+  if (p.moving) p.facing = wrapAngle(from + clamp(damp(0, wrapAngle(p.heading - from), FACING_EASE, dt), -cap, cap));
+  p.turnRate = wrapAngle(p.facing - from) / dt;
+}
+
+// Roads-mode speed over one step: up toward `goal` by WALK_RAMP's damp, or down at `brake` (m/s²) until it gets there.
+// Returns the end speed and the exact distance covered (closed forms, so a walk ends in the same place at any frame rate).
+function rampSpeed(v, goal, brake, dt) {
+  if (goal >= v) { const a = 1 - Math.exp(-WALK_RAMP * dt); return { v: v + (goal - v) * a, dist: goal * dt + (v - goal) * a / WALK_RAMP }; }
+  const t = (v - goal) / brake;   // the time it takes to slow down to goal
+  return t < dt ? { v: goal, dist: (v + goal) / 2 * t + goal * (dt - t) } : { v: v - brake * dt, dist: (v - brake * dt / 2) * dt };
+}
+
+// How far is left along p.route, counted up to `cap`.
+function routeLeft(p, cap) {
+  let d = 0, at = [p.x, p.y];
+  for (const q of p.route) { d += Math.hypot(q[0] - at[0], q[1] - at[1]); if (d >= cap) return cap; at = q; }
+  return d;
 }
 
 // input.maxAccess: how far from the target the road route may end (navigator.route; 2D walkTo: 350 m for a place,
@@ -196,6 +227,9 @@ function walkStep(p, s, input, st, manual, target, vmax, dt, events) {
   if (manual) { p.route = null; p.routeKey = null; p.routeAccess = null; }
   const before = [p.x, p.y];
   if (roads) {
+    // p.speed carries the ramp from step to step (a stop, a dialog's stopPlayer or a mode switch zeroes it)
+    const v0 = Math.min(p.speed, vmax);
+    let ramp = null, travelled = 0, arrived = false;
     if (!manual && target) {
       const key = target[0] + ',' + target[1];
       if (p.routeKey !== key) {
@@ -206,32 +240,45 @@ function walkStep(p, s, input, st, manual, target, vmax, dt, events) {
         if (!r) events.push('no-route');
       }
       if (p.route && p.route.length) {
-        let budget = vmax * dt;
-        while (budget > 0 && p.route.length) {
+        // ease into the route's end: once it lies within braking distance (v0 above √(2·DECEL·vmax·left)), brake to stop
+        // right on it; never slower than a crawl before its last metre, so the trip cannot stall
+        const brake = DECEL * vmax, left = routeLeft(p, vmax * vmax / brake);
+        ramp = v0 * v0 < 2 * brake * left ? rampSpeed(v0, vmax, brake, dt)
+          : rampSpeed(v0, left > 1 ? CRAWL * vmax : 0, v0 * v0 / (2 * left), dt);
+        let budget = ramp.dist;
+        while (p.route.length) {
           const d0 = p.route[0], d = Math.hypot(d0[0] - p.x, d0[1] - p.y);
+          if (d > budget && budget <= 0) break;   // (a point already reached is passed even with nothing left to spend)
           const step = d <= budget ? [d0[0], d0[1]] : [p.x + (d0[0] - p.x) * budget / d, p.y + (d0[1] - p.y) * budget / d];
           let clip;
           if (wet(p, s)) { const ok = wetStepOk(p, s, step); clip = { position: ok ? step : [p.x, p.y], blocked: !ok }; }
           else clip = s.water.clip([p.x, p.y], step);
+          travelled += Math.hypot(clip.position[0] - p.x, clip.position[1] - p.y);
           p.x = clip.position[0]; p.y = clip.position[1];
           if (clip.blocked) { p.route = null; events.push('water'); break; }
           if (d <= budget) { p.route.shift(); budget -= d; } else budget = 0;
         }
+        arrived = !!p.route && !p.route.length;
       }
-    } else if (manual) {
+    } else if (manual || (v0 > 0 && p.roadCursor)) {   // the stick; once let go, a glide to a stop along the road it was on
       const m = Math.max(1, Math.hypot(dx, dy)); dx /= m; dy /= m;
-      const res = s.navigator.move([p.x, p.y], [dx, dy], vmax * dt * Math.min(1, mag), p.roadCursor);
+      ramp = rampSpeed(v0, manual ? vmax * mag : 0, DECEL * vmax, dt);
+      const dir = manual ? [dx, dy] : [Math.sin(p.heading), -Math.cos(p.heading)];
+      const res = s.navigator.move([p.x, p.y], dir, ramp.dist, p.roadCursor);
       let at = before, ok = true;
-      if (wet(p, s)) { ok = wetStepOk(p, s, res.position); if (ok) at = res.position; }
+      if (wet(p, s)) { ok = wetStepOk(p, s, res.position); if (ok) { at = res.position; travelled = Math.hypot(at[0] - before[0], at[1] - before[1]); } }
       else for (const q of res.trace || [res.position]) {
-        const clip = s.water.clip(at, q); at = clip.position;
+        const clip = s.water.clip(at, q);
+        travelled += Math.hypot(clip.position[0] - at[0], clip.position[1] - at[1]); at = clip.position;
         if (clip.blocked) { ok = false; break; }
       }
       p.x = at[0]; p.y = at[1]; p.roadCursor = ok ? res.cursor : null;
       if (!ok) events.push('water');
     }
     const ddx = p.x - before[0], ddy = p.y - before[1], d = Math.hypot(ddx, ddy);
-    p.vx = ddx / dt; p.vy = ddy / dt; p.speed = d / dt;
+    p.vx = ddx / dt; p.vy = ddy / dt;
+    // the ramp's speed while the way was clear, what was covered when water or a dead end cut it short, 0 on arrival
+    p.speed = !ramp || arrived ? 0 : travelled < ramp.dist - 1e-6 ? Math.min(ramp.v, travelled / dt) : ramp.v;
     if (d > 0.01) p.heading = Math.atan2(ddx, -ddy);
   } else {
     if (!manual && target) {
