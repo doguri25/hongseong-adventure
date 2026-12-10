@@ -459,3 +459,43 @@ test('a full-speed reversal spins round within 0.15 s, in roads and free mode, n
     assert.ok(backwards * DT <= 0.05 + 1e-9, `${movementMode}: walked backwards for ${backwards} frames`);
   }
 });
+
+// phase 3a final review I1: the walker's turn rate (a reversal spins at up to QUICK_TURN_RATE × FACING_RATE) is the body's,
+// not a vehicle's: 6 or the travel picker go straight to setMode with no stopPlayer, and flight damps its own turn rate
+// from whatever it is handed, so a take-off out of a spin yawed and banked the plane on its own
+const spinning = () => {
+  const s = world(), p = createPlayer({ x: -500, y: 0, movementMode: 'roads' });
+  run(p, east, s, 60);
+  stepPlayer(p, { x: -1, y: 0, camYaw: 0, camMode: 'tilt', target: null }, s, DT);   // reverse: the body spins round
+  assert.ok(Math.abs(p.turnRate) > (1 + QUICK_TURN_RATE) / 2 * FACING_RATE, `spinning at ${p.turnRate} rad/s`);
+  return { s, p };
+};
+
+test('a take-off out of a spin flies straight: with the stick released the plane neither yaws nor banks', () => {
+  for (const mode of ['slowplane', 'plane']) {
+    const { s, p } = spinning();
+    assert.ok(setMode(p, mode, s).ok, mode);
+    const heading = p.heading;
+    for (let i = 0; i < 30; i++) {   // 1 s, no input
+      stepPlayer(p, still, s, DT);
+      assert.ok(angleTo(p.heading, heading) < 1e-9, `${mode}: yawed ${(angleTo(p.heading, heading) * 180 / Math.PI).toFixed(1)}° after ${i + 1} frames`);
+      assert.ok(Math.abs(p.bank) < 1e-9, `${mode}: banked ${(p.bank * 180 / Math.PI).toFixed(1)}° after ${i + 1} frames`);
+    }
+  }
+});
+
+test('no mode change hands the walker\'s spin on: a car, the boat, the bike and the planes start with no turn rate', () => {
+  for (const mode of ['car', 'supercar', 'boat', 'bike', 'slowplane', 'plane']) {
+    const { s, p } = spinning();
+    assert.ok(setMode(p, mode, s).ok, mode);
+    assert.equal(p.turnRate, 0, mode);
+  }
+  // a plane switched in the air keeps its own turn rate (flight handling is unchanged)
+  const s = world(), f = createPlayer({ x: -2000, y: -2000, movementMode: 'free' });
+  setMode(f, 'slowplane', s);
+  run(f, { x: 1, y: 1, camYaw: 0, camMode: 'follow', target: null }, s, 20);
+  const rate = f.turnRate;
+  assert.ok(Math.abs(rate) > 0.1, `turning in the air: ${rate}`);
+  setMode(f, 'plane', s);
+  assert.equal(f.turnRate, rate);
+});

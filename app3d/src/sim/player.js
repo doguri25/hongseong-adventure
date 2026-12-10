@@ -67,13 +67,16 @@ function snapToRoad(p, s) {
   p.roadCursor = null; p.route = null; p.routeKey = null; p.routeAccess = null;
 }
 
+// turnRate on foot is the body's turn (turnBody: a reversal spins at up to QUICK_TURN_RATE x FACING_RATE), not a vehicle's,
+// so every change of mode on the ground starts it at 0; flight damps its own from what it is handed, so a take-off does
+// too (a plane switched in the air keeps its own, as does a landing until touch-down)
 export function setMode(p, mode, s) {
   if (mode === p.mode && !p.pending) return { ok: true };
   const from = p.mode, wasFlying = isFlying(from);
   if (isFlying(mode)) {
     p.pending = null;
     if (!wasFlying) {
-      p.alt = groundH(p, s); p.speed = Math.max(p.speed, 78 * p.speedSetting * FACTOR[mode] * 0.25);
+      p.alt = groundH(p, s); p.speed = Math.max(p.speed, 78 * p.speedSetting * FACTOR[mode] * 0.25); p.turnRate = 0;
       p.tookOff = true; p.car = null; p.roadCursor = null; p.route = null; p.routeKey = null; p.routeAccess = null;
     }
     p.mode = mode;
@@ -92,7 +95,7 @@ export function setMode(p, mode, s) {
     p.car = null; p.hint = null;
     if (mode === 'walk' || mode === 'bike') { p.speed = 0; p.vx = p.vy = 0; }
   }
-  p.mode = mode; p.facing = p.heading;   // stepping out of a vehicle faces the way it pointed (the ferry steps no boat)
+  p.mode = mode; p.facing = p.heading; p.turnRate = 0;   // stepping out of a vehicle faces the way it pointed (the ferry steps no boat)
   p.roadCursor = null; p.route = null; p.routeKey = null; p.routeAccess = null;
   if (mode === 'walk' || mode === 'bike') snapToRoad(p, s);
   return { ok: true };
