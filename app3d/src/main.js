@@ -305,6 +305,11 @@ async function boot() {
   // car has no road nearby)
   const travel = restoreTravel(state, extra);
   if (travel !== 'walk') { const r = setPlayerMode(player, travel, services); if (!r.ok) hud.toast(r.toast); }
+  // a loaded save or a new game (both boot here) starts the explorer or rider facing the camera, its front on screen as
+  // before player.facing existed: facing = camera yaw + π is the 's' row (world/actors.js sheetDir). The first frame's
+  // camera looks along player.heading in follow mode, north in tilt mode, turned by view.userYaw (sim/camera.js). After
+  // setPlayerMode, which faces a ground mode along its heading; the first step spins it round (sim/player.js turnBody)
+  if (player.mode === 'walk' || player.mode === 'bike') player.facing = (cam.mode === 'follow' ? player.heading : 0) + G.view.userYaw + Math.PI;
   ctl.dayTick();   // a new KST day (or a first run) gets its three missions
   hud.setMode(player.mode, player.pending);
   hud.setCamera(cam.mode);
