@@ -5,7 +5,7 @@ import { createCollider } from '../src/sim/collider.js';
 import { buildRoadGraph } from '../src/sim/roadgraph.js';
 import { WaterGuard } from '#game/water.js';
 import { RoadNavigator } from '#game/navigation.js';
-import { createPlayer, stepPlayer } from '../src/sim/player.js';
+import { createPlayer, stepPlayer, speedMax } from '../src/sim/player.js';
 import { createTravel, startTrip, endTrip, accessLimit, tripStep, tripEnded, tripToast, landHint, FERRY_STOPPED, AT_ACCESS } from '../src/game/travel.js';
 
 const place = (id, x, y, name = '장소' + id) => ({ id, name, point: [x, y] });
@@ -143,7 +143,7 @@ test('the trip toast is the 2D navigate wording, told for the 3D vehicles', () =
   assert.equal(tripToast(park, walker('free')), '3.1공원을 향해 이동해요. 멀면 탈것을 바꾸어 보세요.');
 });
 
-test('tripEnded: within 12 m on foot, a road route run out or stopped by water, a plane over the spot, a car arrived', () => {
+test('tripEnded: within 12 m on foot (in roads mode only with no route), a road route run out or stopped by water, a plane over the spot, a car arrived', () => {
   const t = createTravel(), at = (x, extra = {}) => ({ x, y: 1000, mode: 'walk', movementMode: 'free', speed: 0, routeKey: null, route: null, ...extra });
   assert.equal(tripEnded(t, at(1000), []), false, 'no trip');
   startTrip(t, school.point, { place: school });
@@ -153,20 +153,30 @@ test('tripEnded: within 12 m on foot, a road route run out or stopped by water, 
   assert.equal(tripEnded(t, at(900, { movementMode: 'roads', routeKey: 'k', route: null }), []), true, 'stopped by water');
   assert.equal(tripEnded(t, at(900, { movementMode: 'roads', routeKey: 'k', route: [[950, 1000]] }), []), false, 'still walking');
   assert.equal(tripEnded(t, at(900, { movementMode: 'roads' }), []), false, 'not planned yet');
+  // ruling Q9: in roads mode a live route ends the trip only where it runs out (the braked end), not at the 12 m radius
+  assert.equal(tripEnded(t, at(995, { movementMode: 'roads', routeKey: 'k', route: [[1000, 1000]], speed: 70 }), []), false, 'a live route 5 m short: still walking');
+  assert.equal(tripEnded(t, at(1000, { movementMode: 'roads', routeKey: 'k', route: [] }), []), true, 'at the route end');
+  assert.equal(tripEnded(t, at(995, { movementMode: 'roads' }), []), true, 'routeless (not planned yet): the 12 m radius');
+  assert.equal(tripEnded(t, at(995, { movementMode: 'roads', routeKey: 'k', route: null }), []), true, 'no route (water, no-route): ends at once');
   assert.equal(tripEnded(t, at(900, { mode: 'plane', speed: 100 }), []), false, '100 m short at 100 m/s: it stops within 60 m');
   assert.equal(tripEnded(t, at(970, { mode: 'slowplane', speed: 50 }), []), true, '30 m short at 50 m/s: within speed x 0.4 + 20 = 40 m');
   assert.equal(tripEnded(t, at(500, { mode: 'car' }), []), false);
   assert.equal(tripEnded(t, at(500, { mode: 'car' }), ['arrived']), true);
 });
 
-// phase 2a final review: a second 길 안내 press for the same place kept the old route (same routeKey), so it never replanned
-test('a repeated guided press for the same place replans and still opens the place at the route end', () => {
+// one east-west road along y = 0 from x = -600 to 600, as the services stepPlayer takes
+const roadWorld = () => {
   const road = [[-600, 0], [0, 0], [600, 0]];
   const features = [{ kind: 'road', tags: { highway: 'tertiary' }, points: road, holes: [], bounds: [-600, 0, 600, 0] }];
-  const s = {
+  return {
     field: new HeightField({ w: 241, h: 241, cell: 25 }, new Float32Array(241 * 241).fill(10)), bounds: [-3000, -3000, 3000, 3000],
     collider: createCollider([]), graph: buildRoadGraph(features), water: new WaterGuard(features), navigator: new RoadNavigator(features),
   };
+};
+
+// phase 2a final review: a second 길 안내 press for the same place kept the old route (same routeKey), so it never replanned
+test('a repeated guided press for the same place replans and still opens the place at the route end', () => {
+  const s = roadWorld();
   const p = createPlayer({ x: -200, y: 0, movementMode: 'roads' }), t = createTravel();
   const cafe = place('cafe', 300, 200, '카페');   // 200 m off the road
   const step = () => {
@@ -182,4 +192,40 @@ test('a repeated guided press for the same place replans and still opens the pla
   for (let i = 0; i < 600 && !(r = step()).ended; i++);
   assert.deepEqual(r.open, [cafe]);
   assert.ok(r.hold);
+});
+
+// phase 3a final review I2 (ruling Q9): a tap sets the raw ground point (main.js tap), and the 12 m radius ended a walk
+// to a road point 11 m short at full speed, before the route's braked end; the walker then froze there, or with a
+// roadCursor left over from the stick glided on past the point. In roads mode a trip with a live route ends where the
+// route runs out, at rest, whatever the stick did before, at any frame rate.
+test('in roads mode a tap on a road ends at the braked route end, at rest, whatever the stick did before', () => {
+  const rest = { x: 0, y: 0, camYaw: 0, camMode: 'tilt', target: null };
+  for (const mode of ['walk', 'bike']) for (const stickFirst of [false, true]) for (const dt of [1 / 120, 1 / 30, 1 / 10]) {
+    const label = `${mode}${stickFirst ? ' after the stick' : ''} at dt 1/${Math.round(1 / dt)}`;
+    const s = roadWorld(), p = createPlayer({ x: -560, y: 0, mode, movementMode: 'roads' }), t = createTravel(), vmax = speedMax(p);
+    if (stickFirst) {   // east with the stick, then let go and glide to a stop: p.roadCursor holds the road it was on
+      for (let i = Math.round(0.5 / dt); i > 0; i--) stepPlayer(p, { ...rest, x: 1 }, s, dt);
+      for (let i = Math.round(1 / dt); i > 0; i--) stepPlayer(p, rest, s, dt);
+      assert.ok(p.speed === 0 && p.x > -560, `${label}: the stick moved it and it stopped`);
+    }
+    startTrip(t, [0, 0], {}, p);   // a tap on the road
+    const speeds = [];
+    let r = null;
+    for (let i = 0; i < Math.round(30 / dt) && !r?.ended; i++) {   // main.js simulate: the step, then the trip's rule
+      const { events } = stepPlayer(p, { ...rest, target: t.target, maxAccess: accessLimit(t) }, s, dt);
+      r = tripStep(t, { ended: tripEnded(t, p, events), at: [p.x, p.y], access: p.routeAccess, reach: () => false });
+      if (r.ended) endTrip(t, p);   // main.js clearTarget
+      speeds.push(p.speed);
+    }
+    assert.ok(r.ended, `${label}: the trip ended`);
+    assert.ok(Math.hypot(p.x, p.y) < 0.01, `${label}: ended at the route end, not ${(-p.x).toFixed(1)} m short`);
+    assert.ok(p.speed < 0.01 * vmax, `${label}: at rest when it ended, not at ${p.speed.toFixed(1)} m/s`);
+    const last = speeds.slice(-4, -1);   // the frames before the end slow down, the last one well below cruising
+    assert.ok(last.every((v, k) => k === 0 || v < last[k - 1]), `${label}: braked over its last frames: ${last.map((v) => v.toFixed(1))}`);
+    assert.ok(last.at(-1) < 0.5 * vmax, `${label}: eased right down before the end: ${last.at(-1).toFixed(1)}`);
+    for (let i = Math.round(1 / dt); i > 0; i--) {   // and stays there: no glide on, no pop
+      stepPlayer(p, rest, s, dt);
+      assert.ok(Math.hypot(p.x, p.y) < 0.01 && p.speed === 0 && !p.moving, `${label}: moved on after the end to ${p.x.toFixed(2)} at ${p.speed}`);
+    }
+  }
 });

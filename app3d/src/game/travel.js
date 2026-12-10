@@ -44,23 +44,24 @@ export const accessLimit = (t) => (t.place ? PLACE_ACCESS : TAP_ACCESS);
 
 const isFlying = (m) => m === 'slowplane' || m === 'plane';
 /**
- * The trip's end this step (player: sim/player.js after stepPlayer; events: its events): on foot within 12 m of the
- * target, or a road route run out (or stopped by water); a plane over the spot; a car's 'arrived' at the car road
+ * The trip's end this step (player: sim/player.js after stepPlayer; events: its events): on foot in 길로만 mode with its
+ * road route planned, where the route runs out (its braked end, at rest) or water stopped it, and otherwise (free
+ * mode, a route not planned yet) within 12 m of the target; a plane over the spot; a car's 'arrived' at the car road
  * point nearest the target.
  */
 export function tripEnded(t, p, events = []) {
   if (!t.target) return false;
   if (events.includes('arrived')) return true;
   const d = Math.hypot(t.target[0] - p.x, t.target[1] - p.y);
-  if (p.mode === 'walk' || p.mode === 'bike') return d < 12 || (p.movementMode === 'roads' && p.routeKey != null && !p.route?.length);
+  if (p.mode === 'walk' || p.mode === 'bike') return p.movementMode === 'roads' && p.routeKey != null ? !p.route?.length : d < 12;
   return isFlying(p.mode) && d < p.speed * 0.4 + 20;
 }
 
 /**
  * One simulation step of the trip, after the explorer moved (2D world.js l.80-83). in:
  *   entered     the places arrivals() reported this step (already held: the ones not opened stay held)
- *   ended       the trip's end was reached this step (walking within 12 m, a finished or blocked road route, a plane
- *               over the spot, a car's 'arrived')
+ *   ended       the trip's end was reached this step (tripEnded: a finished or blocked road route, walking within 12 m
+ *               without one, a plane over the spot, a car's 'arrived')
  *   at          the explorer's [x, y]
  *   access      the road route's access point once the walk's route is planned (player.routeAccess), else null
  *   flying      in the air (arrivals never fire there)

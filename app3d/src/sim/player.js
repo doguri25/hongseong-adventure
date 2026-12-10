@@ -241,6 +241,7 @@ function walkStep(p, s, input, st, manual, target, vmax, dt, events) {
     const v0 = Math.min(p.speed, vmax);
     let ramp = null, travelled = 0, arrived = false;
     if (!manual && target) {
+      p.roadCursor = null;   // the route leaves the road the stick was on: no glide may start from it once the trip is over
       const key = target[0] + ',' + target[1];
       if (p.routeKey !== key) {
         p.routeKey = key;
@@ -270,7 +271,8 @@ function walkStep(p, s, input, st, manual, target, vmax, dt, events) {
         }
         arrived = !!p.route && !p.route.length;
       }
-    } else if (manual || (v0 > 0 && p.roadCursor)) {   // the stick; once let go, a glide to a stop along the road it was on
+    } else if (manual || (v0 > 0 && p.roadCursor)) {   // the stick; once let go, a glide to a stop along the road it moved on
+      // (only the stick sets roadCursor: a route trip ends at rest, or where water stopped it, and leaves none)
       const m = Math.max(1, Math.hypot(dx, dy)); dx /= m; dy /= m;
       ramp = rampSpeed(v0, manual ? vmax * mag : 0, DECEL * vmax, dt);
       const dir = manual ? [dx, dy] : [Math.sin(p.heading), -Math.cos(p.heading)];

@@ -499,3 +499,25 @@ test('no mode change hands the walker\'s spin on: a car, the boat, the bike and 
   setMode(f, 'plane', s);
   assert.equal(f.turnRate, rate);
 });
+
+// phase 3a final review (Task 1 Minor, with I2): the glide after a released stick starts only from p.roadCursor, the road
+// the stick moved on; a route trip leaves that road, so it must not leave the cursor behind for a glide to find once the
+// trip is over (stopped by water at speed, the one way a road trip now ends moving) and make the stop hang on history
+test('a road trip stopped by water stays stopped, whatever the stick did before, at any frame rate', () => {
+  for (const dt of [1 / 120, 1 / 30, 1 / 10]) for (const stickFirst of [false, true]) {
+    const label = `dt 1/${Math.round(1 / dt)}${stickFirst ? ' after the stick' : ''}`;
+    const s = world(), p = createPlayer({ x: -300, y: 0, movementMode: 'roads' });
+    if (stickFirst) {   // east with the stick, then let go and glide to a stop on the y = 0 road
+      for (let i = Math.round(0.5 / dt); i > 0; i--) stepPlayer(p, east, s, dt);
+      for (let i = Math.round(1 / dt); i > 0; i--) stepPlayer(p, rest, s, dt);
+      assert.ok(p.speed === 0 && p.x > -300, `${label}: the stick moved it and it stopped`);
+    }
+    const ev = [];   // a tap on the x = 0 road out in the pond: the route runs into the water at y = 300
+    for (let i = 0; i < Math.round(30 / dt) && !(p.routeKey && !p.route); i++) ev.push(...stepPlayer(p, tap([0, 500]), s, dt).events);
+    assert.ok(ev.includes('water') && p.route === null, `${label}: stopped by water`);
+    const at = [p.x, p.y];   // the trip is over (travel.js tripEnded, main.js clearTarget): let it be
+    for (let i = Math.round(1 / dt); i > 0; i--) stepPlayer(p, rest, s, dt);
+    assert.ok(Math.hypot(p.x - at[0], p.y - at[1]) < 1e-9 && p.speed === 0, `${label}: moved on ${Math.hypot(p.x - at[0], p.y - at[1]).toFixed(2)} m after the stop`);
+    assert.ok(!s.water.blocked([p.x, p.y]), `${label}: on dry land`);
+  }
+});
