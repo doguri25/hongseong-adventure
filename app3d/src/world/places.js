@@ -46,7 +46,7 @@ export class PlaceLayer {
     const pinMats = new Map(), beamMats = new Map();
     const pinMat = (color) => { if (!pinMats.has(color)) pinMats.set(color, new THREE.SpriteMaterial({ map: pinTexture(color), transparent: true, depthWrite: false, fog: true })); return pinMats.get(color); };
     const beamMat = (color) => { if (!beamMats.has(color)) beamMats.set(color, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.22, depthWrite: false, blending: THREE.AdditiveBlending, fog: true })); return beamMats.get(color); };
-    this.places = []; this.items = [];
+    this.places = []; this.items = []; this.byId = new Map();
     for (const src of places) {
       const point = project([src.lon, src.lat]), [x, y] = point, [X, Z] = toRender(x, y), groundY = field.renderY(x, y), color = TYPE_COLOR[src.type] || '#d0675f';
       const place = Object.assign({}, src, { point, x, y, ring: collider ? collider.containing(x, y) : null });
@@ -54,9 +54,13 @@ export class PlaceLayer {
       const pin = new THREE.Sprite(pinMat(color)); pin.center.set(0.5, 0); pin.renderOrder = 9; pin.position.set(X, groundY + 20, Z); pin.scale.set(9, 11.25, 1);
       this.group.add(beam, pin);
       this.places.push(place);
-      this.items.push({ place, X, Z, groundY, color, beam, pin, label: null });
+      const item = { place, X, Z, groundY, color, beam, pin, label: null };
+      this.items.push(item); this.byId.set(place.id, item);
     }
   }
+
+  /** A place's own render spot and pin colour ({place, X, Z, groundY, color, ...}) by its id; undefined if unmapped. */
+  item(id) { return this.byId.get(id); }
 
   update(cam, player, t) {
     const range = LABEL_RANGE[player.mode] || LABEL_RANGE.default, target = cam.target, camPos = cam.position;

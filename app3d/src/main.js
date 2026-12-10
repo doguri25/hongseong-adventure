@@ -19,6 +19,7 @@ import { Props } from './world/props.js';
 import { PlaceLayer, mappedPlaces, loadLabelFonts } from './world/places.js';
 import { NpcLayer, buildNpcs } from './world/npcs.js';
 import { Actors } from './world/actors.js';
+import { EffectsLayer } from './world/effects.js';
 import { loadActorAssets } from './world/actor-assets.js';
 import { createSky, TIMES } from './render/sky.js';
 import { createLighting } from './render/lighting.js';
@@ -229,6 +230,8 @@ async function boot() {
   const reduced = REDUCED || state.motion === false;
   const assets = await loadActorAssets({ character: state.character });   // the other characters' sheets on first use
   const actors = new Actors(scene, assets, { character: state.character, outfit: state.equipped?.outfit, equipped: state.equipped, reduced, waterY: services.waterY });
+  // the arrival sparkle (and later dust and trails): at the place layer's own spots, halved on the low geometry budget
+  const effects = new EffectsLayer(scene, { reduced, quality: qstate.props, places: placeLayer });
   const npcLayer = new NpcLayer(scene, buildNpcs(places, navigator), assets, field, { reduced });
 
   await step('이어서 할 곳을 찾는 중');
@@ -252,7 +255,7 @@ async function boot() {
   const post = { current: null };
   G = {
     audio, narrator, sound, travel: createTravel(), note: null,
-    renderer, scene, camera, sky, lighting, ground, terrain, water, buildings, collider, props, placeLayer, places, npcLayer, actors, minimap,
+    renderer, scene, camera, sky, lighting, ground, terrain, water, buildings, collider, props, placeLayer, places, npcLayer, actors, effects, minimap,
     field, features, graph, navigator, waterGuard, services, world, state, extra, player, cam, held, docks, byId, post,
     Q, qstate, autoKey, view: null, missionPoint: null, turn: null, voyage: null, timeKey: extra.time, running: false,
     frameTimes: [], lastCheck: 0, slow: slowWatch(), pausedAt: 0, announcedAt: -1, wide: null, fps: 0, saveAt: 0, hudAt: 0, waterNoteAt: -1e9, flyH: 0, speedFx: 0, tapRing: null, rendered: false,
@@ -393,6 +396,7 @@ function tick(dt, t) {
   G.actors.update(player, cr, dt, t, field);
   G.npcLayer.update(player, t);
   G.placeLayer.update(cr, player, t);
+  G.effects.update(player, dt, t);
   const [gx, gy] = fromRender(G.cam.tx, G.cam.tz);
   G.ground.update([gx, gy], player.mode, G.flyH);
   G.terrain.update(camera.position);
@@ -436,7 +440,7 @@ function simulate(dt) {
     const step = tripStep(travel, { entered, ended: tripEnded(travel, player, res.events), at: [player.x, player.y], access: player.routeAccess, flying: isFlying(player.mode), reach: reachable, nearPier: nearPier() });
     if (step.ended) clearTarget();
     if (step.note) hud.toast(step.note, 4200); else if (step.ferry) G.ctl.open('ferry');
-    for (const p of step.open) { if (step.hold) holdHere(p); G.ctl.onArrive(p, true); }
+    for (const p of step.open) { if (step.hold) holdHere(p); G.effects.sparkle(p); G.ctl.onArrive(p, true); }
   }
   if (player.mode !== modeBefore || player.pending !== pendingBefore) { hud.setMode(player.mode, player.pending); save(); }
 }
@@ -568,7 +572,7 @@ function stepVoyage(dt) {
   arrivals(G.places, [p.x, p.y], [p.x, p.y], G.held, p.mode, G.collider);   // in reach on landing: held, as the 2D game does
   save();
   const place = G.byId.get(v.returning ? 'namdang' : 'tourmap-jukdo');
-  if (place) G.ctl.onArrive(place, true);
+  if (place) { G.effects.sparkle(place); G.ctl.onArrive(place, true); }
 }
 
 // ---------- NPCs
@@ -634,7 +638,7 @@ function applyQuality(next) {
     G.renderer.shadowMap.enabled = G.lighting.sun.castShadow = next.shadow > 0;
     if (!(next.shadow > 0)) { G.lighting.sun.shadow.map?.dispose(); G.lighting.sun.shadow.map = null; }
   }   // a new shadow map size is applied by lighting.follow
-  if (next.props !== prev.props) G.terrain.setLod(QUALITY[next.props].terrainLod);
+  if (next.props !== prev.props) { G.terrain.setLod(QUALITY[next.props].terrainLod); G.effects.setQuality(next.props); }
   if (rebuild || next.scale !== prev.scale || next.key !== prev.key) resize();
 }
 
@@ -653,7 +657,7 @@ function cycleQuality() {
 const reducedMotion = () => REDUCED || G?.state.motion === false;
 function applyMotion() {
   const r = reducedMotion();
-  G.actors.reduced = G.placeLayer.reduced = G.npcLayer.reduced = r;
+  G.actors.reduced = G.placeLayer.reduced = G.npcLayer.reduced = G.effects.reduced = r;
   document.documentElement.classList.toggle('reduce-motion', r);
 }
 function settingsView() {
@@ -849,6 +853,7 @@ function ready() {
     closeDialogs: () => G.ctl.close(),
     ctl: G.ctl,
     menu: G.menu,
+    get effects() { return G.effects; },   // read-only: the particle layer (effects.live) for the smoke
     // debug/smoke hook: put the player (walking) at a game-frame point, on dry land outside buildings, camera snapped
     teleport: (x, y) => {
       if (G.voyage) return false;
