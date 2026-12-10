@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { toRender } from '../frame.js';
+import { speedMax } from '../sim/player.js';
 import { CHARACTERS, OUTFIT_FILTERS, TRAILS, RINGS } from '#game/wardrobe.js';
 import { outfitMatrix, applyOutfit } from './outfit.js';
 
@@ -13,6 +14,7 @@ const damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
 export const DIRS = ['e', 'se', 's', 'sw', 'w', 'nw', 'n', 'ne'];
 export const EXPLORER_HEIGHT = 24, BIKE_HEIGHT = 25, CAR_LENGTH = 39, SUPERCAR_LENGTH = 40;
 const TAU = Math.PI * 2;
+const wrapAngle = (a) => { a = (a + Math.PI) % TAU; if (a < 0) a += TAU; return a - Math.PI; };
 
 export function radialTexture(inner, outer) {
   const c = document.createElement('canvas'); c.width = c.height = 128;
@@ -30,6 +32,61 @@ export function showCell(sprite, texture, size, cell, heightMetres) {
   sprite.scale.set((w / cell.cellHeight) * heightMetres, (h / cell.cellHeight) * heightMetres, 1);
   sprite.center.set((cell.pivot[0] - x) / w, (y + h - cell.pivot[1]) / h);
 }
+
+/* ---- the walker and the rider on screen: the sheet row, the stride frame, and a little life on top ---- */
+// A row stays until the body is more than DIR_HYSTERESIS past the edge of its 45° slice, so a road along the line between
+// two rows, or a slowly turning camera, does not flicker between them. A stop holds the last stride frame up to STOP_HOLD
+// (so the stand frame is up within 0.25 s at any frame time the main loop allows, dt <= 0.05) and `settle` eases from 0
+// to 1 at SETTLE_RATE: the step bounce eases down and the breathing eases in. The caps: BOUNCE metres at full speed,
+// BREATH of the height at BREATH_HZ, LEAN rad (LEAN_GAIN per rad/s of turn at full speed, eased at LEAN_RATE); the walker
+// leans WALKER_LEAN of the bike; the shadow shrinks by up to SHADOW_DIP at the top of a step. 움직임 줄이기 (reduced)
+// turns all of it off; the frames still follow the distance walked.
+export const DIR_HYSTERESIS = 8 * Math.PI / 180, STOP_HOLD = 0.2;
+const SETTLE_RATE = 12, BOUNCE = 0.8, BREATH = 0.012, BREATH_HZ = 0.35, LEAN = 0.12, LEAN_GAIN = 0.04, LEAN_RATE = 10, WALKER_LEAN = 1 / 3, SHADOW_DIP = 0.06;
+
+/**
+ * The sheet row (an index into DIRS) for a body facing `facing` (sim heading: 0 = north, clockwise) under a camera at
+ * `camYaw`, on screen as pickDirection has always placed it. The row on show, `current`, is kept until the screen angle
+ * is more than 22.5° + DIR_HYSTERESIS from its centre; with no row yet, the nearest one.
+ */
+export function sheetDir(facing, camYaw, current) {
+  const vx = Math.sin(facing), vy = -Math.cos(facing);
+  const sx = vx * Math.cos(camYaw) + vy * Math.sin(camYaw), fwd = vx * Math.sin(camYaw) - vy * Math.cos(camYaw);
+  const a = Math.atan2(-fwd, sx);   // on screen: 0 = right ('e'), +π/2 = down ('s')
+  const held = Number.isInteger(current) && current >= 0 && current < DIRS.length;
+  if (held && Math.abs(wrapAngle(a - current * Math.PI / 4)) <= Math.PI / 8 + DIR_HYSTERESIS) return current;
+  return (Math.round(a / (Math.PI / 4)) + 8) % 8;
+}
+
+// `stride`: the frame the phase shows. Moving, that is the frame. On a stop the last one holds until the stand frame
+// comes up in the stride or STOP_HOLD has passed, then the stand frame: no frame is on screen for a single rendered frame
+// and nothing steps without distance. state: {frame, held, settle}, kept between calls (null fields start it fresh).
+function holdPose(state, moving, stride, stand, dt, reduced) {
+  if (moving) { state.frame = stride; state.held = 0; }
+  else if (state.frame == null || stride === stand || (state.held = (state.held || 0) + dt) >= STOP_HOLD - 1e-9) state.frame = stand;
+  const goal = moving ? 0 : 1;
+  state.settle = reduced || state.settle == null ? goal : damp(state.settle, goal, SETTLE_RATE, dt);
+  return { frame: state.frame, settle: state.settle };
+}
+/** The walker's frame in its row (the phase's quarter while moving, 1 standing) and the stop's settle (0 moving .. 1). */
+export function walkPose(state, { moving, phase, dt, reduced }) {
+  return holdPose(state, !!moving, Math.floor((((phase % TAU) + TAU) % TAU) / (Math.PI / 2)) % 4, 1, dt, reduced);
+}
+/** The rider's pedal frame (1 while sin(phase) < 0, 0 standing) and the settle, as walkPose. */
+export function pedalPose(state, { moving, phase, dt, reduced }) {
+  return holdPose(state, !!moving, Math.sin(phase) < 0 ? 1 : 0, 0, dt, reduced);
+}
+
+const share = (r) => (r > 0 ? Math.min(1, r) : 0);
+/** The step bounce in metres: two bumps per stride cycle, up to BOUNCE at full speed (speedRatio 1). */
+export const bounce = (phase, speedRatio, reduced) => (reduced ? 0 : BOUNCE * share(speedRatio) * Math.abs(Math.sin(phase)));
+/** The breathing, a factor on the height: BREATH either way at BREATH_HZ; `seed` shifts it. */
+export const breath = (t, seed, reduced) => (reduced ? 1 : 1 + BREATH * Math.sin(TAU * BREATH_HZ * t + seed));
+/** The body's lean toward its right (rad) turning at `turnRate` (rad/s, clockwise) at `speedRatio` of top speed. */
+export const lean = (turnRate, speedRatio, reduced) => (reduced ? 0 : clamp(LEAN_GAIN * (turnRate || 0) * share(speedRatio), -LEAN, LEAN));
+
+// the way the body faces: player.facing (sim/player.js), or, for a player without one, the way it moves (null: neither)
+const bodyFacing = (p) => (Number.isFinite(p.facing) ? p.facing : Math.hypot(p.vx, p.vy) > 0.6 ? Math.atan2(p.vx, -p.vy) : null);
 
 /* ---- 꾸미기 effects (2D world.js): the 발자국 trail and the 위치 고리, drawn as marks lying on the ground ---- */
 export const TRAIL_EVERY = 0.13, TRAIL_LIFE = 1.5;   // 2D: a drop every 130 ms while moving, gone after 1.5 s
@@ -182,7 +239,9 @@ export class Actors {
     this.assets = assets; this.waterY = waterY;
     this.group = new THREE.Group(); this.group.name = 'actors'; scene.add(this.group);
     this.outfit = new THREE.Matrix3();
-    this.dir = 's';
+    this.dir = 's'; this.row = null;              // the sheet row on show (sheetDir); 's' until the body has a way to face
+    this.poses = { walk: {}, bike: {} };          // walkPose / pedalPose state
+    this.body = null;                             // the walking or riding sprite shown last frame
     this.character = 'explorer';
     this.walkers = {};
     this.shownWalker = null;   // the walker on screen: kept while the chosen character's sheet is still loading
@@ -238,11 +297,13 @@ export class Actors {
     for (const m of tr.meshes) { m.material.map = tr.map; m.material.color.set(fx.trail.color); m.material.needsUpdate = true; }
   }
 
-  // the sheet direction follows how the motion looks on screen (camera yaw), as the 2D game picks it from the map
+  // the sheet direction follows how the body faces on screen (camera yaw), as the 2D game picks it from the map, held
+  // against flicker by sheetDir's hysteresis
   pickDirection(player, yaw) {
-    const sx = player.vx * Math.cos(yaw) + player.vy * Math.sin(yaw), fwd = player.vx * Math.sin(yaw) - player.vy * Math.cos(yaw);
-    if (Math.hypot(sx, fwd) > 0.6) this.dir = DIRS[(Math.round(Math.atan2(-fwd, sx) / (Math.PI / 4)) + 8) % 8];
-    return Math.max(0, DIRS.indexOf(this.dir));
+    const f = bodyFacing(player);
+    if (f !== null) this.row = sheetDir(f, yaw, this.row);
+    this.dir = DIRS[this.row ?? 2];
+    return this.row ?? 2;
   }
 
   update(player, cam, dt, t, field) {
@@ -254,22 +315,29 @@ export class Actors {
 
     let shadowSize = 0, shadowOpacity = 0.85;
     if (walking || biking) {
-      const dir = this.pickDirection(player, cam?.yaw || 0), moving = !!player.moving;
-      if (walking) {
-        const w = this.shownWalker = this.walkers[CHARACTERS[this.character].mode] || this.shownWalker || Object.values(this.walkers)[0];
-        const phase = ((player.phase % TAU) + TAU) % TAU;
-        const frame = dir * 4 + (moving ? Math.floor(phase / (Math.PI / 2)) % 4 : 1);
-        showCell(w.sprite, w.sheet.texture, w.sheet.size, w.sheet.cells[frame], EXPLORER_HEIGHT);
-        w.sprite.position.set(X, groundY - 0.15, Z); w.sprite.visible = true;
-        shadowSize = 8.5;
-      } else {
-        const frame = dir * 2 + (moving && Math.sin(player.phase) < 0 ? 1 : 0), b = this.bike;
-        showCell(b.sprite, b.sheet.texture, b.sheet.size, b.sheet.cells[frame], BIKE_HEIGHT);
-        b.sprite.position.set(X, groundY - 0.15, Z); b.sprite.visible = true;
-        shadowSize = 11;
-      }
-      this.shadow.rotation.y = 0; this.shadow.scale.set(shadowSize, 1, shadowSize);
+      const yaw = cam?.yaw || 0, row = this.pickDirection(player, yaw), moving = !!player.moving, reduced = !!this.reduced;
+      const top = speedMax(player), ratio = top > 0 ? clamp((player.speed || 0) / top, 0, 1) : 0;
+      const body = walking ? (this.shownWalker = this.walkers[CHARACTERS[this.character].mode] || this.shownWalker || Object.values(this.walkers)[0]) : this.bike;
+      const sprite = body.sprite, state = this.poses[walking ? 'walk' : 'bike'], fresh = sprite !== this.body;
+      this.body = sprite;
+      if (fresh) { state.frame = null; state.settle = null; }   // just come on screen (a mode or character change)
+      const pose = (walking ? walkPose : pedalPose)(state, { moving, phase: player.phase, dt, reduced });
+      showCell(sprite, body.sheet.texture, body.sheet.size, body.sheet.cells[row * (walking ? 4 : 2) + pose.frame], walking ? EXPLORER_HEIGHT : BIKE_HEIGHT);
+      // the walker's steps bounce (the bike's wheels stay on the road), easing down as the body settles on a stop
+      const lift = walking ? bounce(player.phase, ratio, reduced) * (1 - pose.settle) : 0;
+      sprite.position.set(X, groundY - 0.15 + lift, Z); sprite.visible = true;
+      // breathing while standing, eased in by the settle; the width gives back what the height takes, keeping the area
+      const b = 1 + (breath(t, 0, reduced) - 1) * pose.settle;
+      sprite.scale.x *= 2 - b; sprite.scale.y *= b;
+      // the lean into a turn, as much of it as lies across the screen (the body's right is screen right by
+      // cos(facing - yaw); a positive rotation turns the sprite anticlockwise, about its centre at the feet)
+      const f = bodyFacing(player), roll = -lean(player.turnRate, ratio, reduced) * (walking ? WALKER_LEAN : 1) * (f === null ? 0 : Math.cos(f - yaw));
+      sprite.material.rotation = reduced ? 0 : fresh ? roll : damp(sprite.material.rotation, roll, LEAN_RATE, dt);
+      shadowSize = walking ? 8.5 : 11;
+      const shadow = shadowSize * (1 - SHADOW_DIP * lift / BOUNCE);   // a little smaller at the top of a step
+      this.shadow.rotation.y = 0; this.shadow.scale.set(shadow, 1, shadow);
     } else {
+      this.body = null;
       const v = this.vehicles[mode];
       if (v) {
         const g = v.group;
