@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { HeightField } from '../src/world/heightfield.js';
 import { createCollider } from '../src/sim/collider.js';
 import { buildRoadGraph } from '../src/sim/roadgraph.js';
-import { Props, DEFAULT_BUDGET, lampBodyGeometry } from '../src/world/props.js';
+import { Props, DEFAULT_BUDGET, lampBodyGeometry, windOffset, windPhase } from '../src/world/props.js';
 import { QUALITY } from '../src/render/quality.js';
 import { CX, CY } from '../src/frame.js';
 
@@ -91,4 +91,73 @@ test('quality budgets: lamp radius and lamp shadows follow QUALITY, trees thin i
   for (let i = 0; i < 40; i++) lowWorld.update(at, undefined, at);
   const again = lowWorld.chunks.get('1,3');
   assert.ok(again !== thin && again.count > 800 && !again.stale, `rebuilt at the high cap: ${again.count}`);
+});
+
+// ---------- tree wind (phase 3b): amp x (y / treeHeight)^2 x sin(wt + phase), phase from the tree's world x, z
+const stubShader = () => ({ uniforms: {}, vertexShader: '#include <common>\n#include <begin_vertex>\n' });
+
+test('windOffset is 0 at the base (yRatio 0) and at most 1.2 m at the top', () => {
+  let top = 0;
+  for (let t = 0; t < 60; t += 0.01) {
+    for (const ph of [0, 1.7, -3.2, 40.5]) {
+      assert.ok(windOffset(0, t, ph, 0.9) === 0, `base moved at t ${t}`);
+      assert.ok(windOffset(-0.2, t, ph, 0.9) === 0, 'below the base is clamped');
+      assert.ok(windOffset(1, t, ph, 0) === 0, 'amp 0 (reduced) never moves');
+      const o = Math.abs(windOffset(1, t, ph, 0.9));
+      assert.ok(o <= 1.2 + 1e-9, `top ${o} m at t ${t}`);
+      assert.ok(Math.abs(windOffset(1.4, t, ph, 0.9)) <= 1.2 + 1e-9, 'above the top is clamped');
+      top = Math.max(top, o);
+    }
+  }
+  assert.ok(top > 1.0, `the top does sway: ${top}`);
+  // quadratic in height: half way up moves a quarter as far
+  assert.ok(Math.abs(windOffset(0.5, 3.1, 0.4, 0.9) - windOffset(1, 3.1, 0.4, 0.9) / 4) < 1e-12);
+});
+
+test('neighbouring phases differ', () => {
+  const a = windPhase(1000, 2000), b = windPhase(1020, 2000), c = windPhase(1000, 2020);
+  assert.notEqual(a, b); assert.notEqual(a, c);
+  assert.ok(Math.abs(windOffset(1, 2, a, 0.9) - windOffset(1, 2, b, 0.9)) > 0.01, 'trees 20 m apart differ at the same t');
+  let most = 0;
+  for (let t = 0; t < 10; t += 0.05) most = Math.max(most, Math.abs(windOffset(1, t, a, 0.9) - windOffset(1, t, c, 0.9)));
+  assert.ok(most > 0.2, `out of step by up to ${most} m`);
+});
+
+test('setWind(t, true) sets uWindAmp 0; setWind(t, false) sets 0.9', () => {
+  const { props } = make();
+  const sh = stubShader();
+  props.treeMat.onBeforeCompile(sh);
+  props.setWind(12.5, true);
+  assert.equal(sh.uniforms.uWindAmp.value, 0);
+  assert.equal(sh.uniforms.uWindTime.value, 12.5);
+  props.setWind(13, false);
+  assert.equal(sh.uniforms.uWindAmp.value, 0.9);
+  assert.equal(sh.uniforms.uWindTime.value, 13);
+  props.setWind(13.1, true);
+  assert.equal(sh.uniforms.uWindAmp.value, 0);
+});
+
+test("the tree material's onBeforeCompile injects the wind into begin_vertex", () => {
+  const { props } = make();
+  for (const mat of [props.treeMat, props.treeDepthMat]) {
+    const sh = stubShader();
+    mat.onBeforeCompile(sh);
+    for (const u of ['uWindTime', 'uWindAmp', 'uTreeH']) assert.ok(sh.uniforms[u] && 'value' in sh.uniforms[u], `${u} registered`);
+    const vs = sh.vertexShader, at = vs.indexOf('#include <begin_vertex>');
+    assert.ok(at >= 0, 'begin_vertex kept');
+    assert.ok(vs.indexOf('uniform float uWindTime') >= 0 && vs.indexOf('uniform float uWindTime') < at, 'uniforms declared before main');
+    assert.ok(vs.indexOf('uWindTime', at) > at, 'the wind uses uWindTime after begin_vertex');
+    assert.ok(vs.indexOf('instanceMatrix', at) > at, 'the phase comes from the instance');
+    assert.ok(/transformed\.xz\s*\+=/.test(vs.slice(at)), 'the offset goes into transformed');
+  }
+  // one height for both trees: the taller bounding-box top (the pine's cone tip)
+  props.pine.computeBoundingBox(); props.broad.computeBoundingBox();
+  const sh = stubShader(); props.treeMat.onBeforeCompile(sh);
+  assert.equal(sh.uniforms.uTreeH.value, Math.max(props.pine.boundingBox.max.y, props.broad.boundingBox.max.y));
+  assert.ok(sh.uniforms.uTreeH.value > 11 && sh.uniforms.uTreeH.value < 11.5);
+  // the shadows sway with the trees
+  const c = props._buildChunk(1, 3);
+  assert.ok(c.meshes.length > 0);
+  for (const m of c.meshes) { assert.equal(m.material, props.treeMat); assert.equal(m.customDepthMaterial, props.treeDepthMat); }
+  props.dispose();
 });

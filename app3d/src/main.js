@@ -405,6 +405,7 @@ function tick(dt, t) {
   holePoint.set(X, player.h + (player.mode === 'walk' || player.mode === 'bike' ? 12 : 7), Z);
   G.buildings.setHole(camera.position, holePoint, HOLE[player.mode] || 62);
   G.props.update(camera.position, QUALITY[G.qstate.props].props, focusPoint.set(cr.target[0], cr.target[1], cr.target[2]));
+  G.props.setWind(t, reducedMotion());
   G.lighting.follow([X, player.h, Z], G.flyH, G.cam.dist, G.qstate.shadow);
   G.sky.update(camera.position, t);
   G.water.update(t);

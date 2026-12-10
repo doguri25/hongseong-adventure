@@ -46,6 +46,38 @@ export function lampBodyGeometry() {
   ]).scale(S, S, S);
 }
 
+// Tree wind: each vertex moves sideways by amp x (y / treeHeight)^2 x (sin(w1 t + phase) + amp2/amp sin(w2 t + k2 phase)),
+// so the trunk base never moves and the top moves at most amp + amp2 = 1.2 m (at unit scale). The phase comes from the
+// tree's world x, z so neighbouring trees are out of step; the sway is along one fixed world wind direction.
+export const WIND = { amp: 0.9, w1: 1.3, amp2: 0.3, w2: 2.9, kx: 0.013, kz: 0.021, k2: 2.3, dir: [0.94, 0.34] };
+export const windPhase = (x, z) => x * WIND.kx + z * WIND.kz;
+// metres of sideways offset at height ratio yRatio (0 base, 1 top), time t (s); the JS twin of WIND_GLSL
+export function windOffset(yRatio, t, phase, amp) {
+  const r = Math.min(1, Math.max(0, yRatio));
+  return amp * r * r * (Math.sin(WIND.w1 * t + phase) + (WIND.amp2 / WIND.amp) * Math.sin(WIND.w2 * t + WIND.k2 * phase));
+}
+const f = (v) => v.toFixed(6);
+const WIND_DIR = (() => { const [x, z] = WIND.dir, l = Math.hypot(x, z); return [x / l, z / l]; })();
+const WIND_GLSL = `
+  {
+    #ifdef USE_INSTANCING
+      mat4 windM = modelMatrix * instanceMatrix;
+    #else
+      mat4 windM = modelMatrix;
+    #endif
+    float windPh = dot(windM[3].xz, vec2(${f(WIND.kx)}, ${f(WIND.kz)}));
+    vec2 windD = normalize((vec4(${f(WIND_DIR[0])}, 0.0, ${f(WIND_DIR[1])}, 0.0) * windM).xz);   // world direction, in local space
+    float windR = clamp(position.y / uTreeH, 0.0, 1.0);
+    float windS = uWindAmp * windR * windR * (sin(uWindTime * ${f(WIND.w1)} + windPh) + ${f(WIND.amp2 / WIND.amp)} * sin(uWindTime * ${f(WIND.w2)} + ${f(WIND.k2)} * windPh));
+    transformed.xz += windD * windS;
+  }`;
+function injectWind(shader, uniforms) {
+  Object.assign(shader.uniforms, uniforms);
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <common>', '#include <common>\nuniform float uWindTime;\nuniform float uWindAmp;\nuniform float uTreeH;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>' + WIND_GLSL);
+}
+
 const PINE_TONES = ['#2f5a2a', '#3b6a31', '#2a4f27', '#45753a'];
 const BROAD_TONES = ['#4f8a3a', '#5f9a44', '#6b9e46', '#88a94a', '#c3a443', '#c46e3a'];
 
@@ -62,6 +94,12 @@ export class Props {
     const trunk = (r0, r1, h) => colorize(new THREE.CylinderGeometry(r0, r1, h, 5, 1, true).translate(0, h / 2, 0), '#7a5a3c');
     this.pine = mergeGeometries([trunk(0.35, 0.5, 3), colorize(new THREE.ConeGeometry(2.9, 8.5, 7, 1, true).translate(0, 7, 0), '#ffffff')]);
     this.broad = mergeGeometries([trunk(0.35, 0.55, 3.2), colorize(new THREE.IcosahedronGeometry(3.4, 1).scale(1, 0.88, 1).translate(0, 6, 0), '#ffffff')]);
+    // one wind height for both trees (they share the material): the taller bounding-box top, computed once
+    this.pine.computeBoundingBox(); this.broad.computeBoundingBox();
+    this.wind = { uWindTime: { value: 0 }, uWindAmp: { value: 0 }, uTreeH: { value: Math.max(this.pine.boundingBox.max.y, this.broad.boundingBox.max.y) } };
+    this.treeMat.onBeforeCompile = (sh) => injectWind(sh, this.wind);
+    this.treeDepthMat = new THREE.MeshDepthMaterial();   // the shadows sway with the trees (no self-shadow flicker)
+    this.treeDepthMat.onBeforeCompile = (sh) => injectWind(sh, this.wind);
     this.lamps = this._buildLamps(graph, collider);
     this.setNight(0, 0);
   }
@@ -125,6 +163,12 @@ export class Props {
 
   setTime(key) { const l = LIGHT[key] || LIGHT.day; this.setNight(l[0], l[1]); }
 
+  // per frame: t in seconds (unwrapped); reduced motion stills every tree exactly at its plain position
+  setWind(t, reduced) {
+    this.wind.uWindTime.value = t;
+    this.wind.uWindAmp.value = reduced ? 0 : WIND.amp;
+  }
+
   // A new budget (quality change). Lamps refill at once; tree chunks above the new cap are thinned in place (the
   // instances are in random order, so the first N are an even sample); chunks built below it are rebuilt one per
   // update, the old trees staying until their replacement is ready.
@@ -178,6 +222,7 @@ export class Props {
     for (const [geo, list, tones, pineSet] of [[this.pine, pts.filter(isPine), PINE_TONES, true], [this.broad, pts.filter((p) => !isPine(p)), BROAD_TONES, false]]) {
       if (!list.length) continue;
       const im = new THREE.InstancedMesh(geo, this.treeMat, list.length);
+      im.customDepthMaterial = this.treeDepthMat;
       const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), c = new THREE.Color(), up = new THREE.Vector3(0, 1, 0);
       list.forEach((t, k) => {
         const sc = 0.75 + hash(t[0] * 0.7 + t[1]) * 0.7;
@@ -199,6 +244,6 @@ export class Props {
     for (const c of this.chunks.values()) this._disposeChunk(c);
     this.chunks.clear();
     for (const m of [this.lamps.body, this.lamps.lens, this.lamps.pool]) { this.scene.remove(m); m.geometry.dispose(); m.material.map?.dispose(); m.material.dispose(); m.dispose(); }
-    this.pine.dispose(); this.broad.dispose(); this.treeMat.dispose();
+    this.pine.dispose(); this.broad.dispose(); this.treeMat.dispose(); this.treeDepthMat.dispose();
   }
 }
