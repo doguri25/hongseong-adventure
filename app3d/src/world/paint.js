@@ -121,6 +121,8 @@ export function makePatterns(mk) {
 }
 
 // ctx: 2D context of a canvas covering [x0, x0+wx] x [y0, y0+wy] (game-frame metres).
+// a line drawn d m further at both ends (the asphalt over the edge lines: ending with them it would leave a hairline)
+const longer = (l, d) => { const on = (a, b) => { const n = Math.hypot(a[0] - b[0], a[1] - b[1]) || 1; return [a[0] + (a[0] - b[0]) / n * d, a[1] + (a[1] - b[1]) / n * d]; }; return [on(l[0], l[1]), ...l.slice(1, -1), on(l[l.length - 1], l[l.length - 2])]; };
 // opts: {features, buildings, masks, patterns, fine (every detail), lines (the road marks without the rest), mk}
 export function paintRegion(ctx, x0, y0, wx, wy, opts) {
   const { features: F, buildings = [], masks, patterns: P, fine, lines, mk } = opts;
@@ -208,7 +210,7 @@ export function paintRegion(ctx, x0, y0, wx, wy, opts) {
     for (const f of roads) {
       const m = f.marks; if (!m) continue;
       const h = f.tags.highway, major = ['primary', 'secondary', 'trunk', 'motorway'].includes(h), [w, col] = ROAD[h];
-      if (fine && (major || h === 'tertiary')) for (const l of m.lines) for (const [k, c] of [[w - 2.2, '#dfe0da'], [w - 3.2, col]]) { path(l); g.strokeStyle = c; g.lineWidth = k; g.stroke(); }
+      if (fine && (major || h === 'tertiary')) for (const l of m.lines) for (const [k, c, out] of [[w - 2.2, '#dfe0da', 0], [w - 3.2, col, 0.8]]) { path(out ? longer(l, out) : l); g.strokeStyle = c; g.lineWidth = k; g.stroke(); }
       g.setLineDash(major ? [] : [5, 8]); g.strokeStyle = major ? '#eac84a' : '#f0efe8'; g.lineWidth = major ? 0.8 : fine ? 0.6 : 0.9;
       for (const l of m.lines) { path(l); g.stroke(); }
       g.setLineDash([]); g.fillStyle = '#eceae2';

@@ -52,7 +52,7 @@ const overlaps = (p, ids) => p.evaluate((ids) => {
   for (let i = 0; i < boxes.length; i++) { const [a, r] = boxes[i]; if (r.left < -1 || r.top < -1 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1) out.push(a + ' leaves the screen'); for (const [b, q] of boxes.slice(i + 1)) if (r.left < q.right - 1 && q.left < r.right - 1 && r.top < q.bottom - 1 && q.top < r.bottom - 1) out.push(a + ' on ' + b); }
   return out;
 }, ids);
-const HUD = ['.hud-tl .home', '.stats', '.cls-emotes', '#mission', '#minimap', '#visit', '#mode-btn'];
+const HUD = ['.hud-tl .home', '.stats', '.cls-emotes', '#mission', '#minimap', '.cam-pad', '#visit-btn', '#visit-tag', '#vehicle-btn', '#turn-left', '#turn-right', '#turn-hint', '#fly-up', '#fly-down'];
 
 async function lesson() {
   const db = await start(), T = await page(db, 'teacher', BASE + 'teacher.html', { viewport: { width: 1280, height: 900 } });
@@ -161,6 +161,13 @@ async function device(name, width, height) {
     const fit = await p.evaluate(() => { const r = document.getElementById('join-panel').getBoundingClientRect(), b = document.getElementById('join-go').getBoundingClientRect(), body = document.getElementById('join-body'); return { in: r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight + 1 && b.bottom <= innerHeight, wide: body.scrollWidth <= body.clientWidth + 1, small: [...document.querySelectorAll('#join-panel button:not([hidden]), #join-name')].filter((n) => { const q = n.getBoundingClientRect(); return q.width && (q.width < 43.5 || q.height < 43.5); }).length }; });
     check(fit.in && fit.wide && !fit.small, `${name}: the start fits, every button is 44 px or more ${JSON.stringify(fit)}`); await shot(p, name + '-join'); await join(p, name.slice(0, 6), 2, 8); await wait(700); await shot(p, name + '-klass'); await closeKlass(p); await idle(p); await wait(900);
     const bad = await overlaps(p, HUD); check(!bad.length, `${name}: nothing of the HUD lies on something else ${bad.join(', ')}`); await shot(p, name + '-hud');
+    // passing a place: 탐방 lights up with its name and nothing stops; in a car and in a plane every button keeps its own room
+    for (const [mode, file] of [['walk', 'pass'], ['car', 'car'], ['slowplane', 'plane']]) {
+      const lit = await inGame(p, `async (G, K) => { const H = window.__hs3d, q = G.places.find((p) => K.E.offer(p).ok); H.closeDialogs(); H.teleport(q.x, q.y + 12); H.setMode('${mode}'); G.held.clear(); await new Promise((f) => setTimeout(f, ${mode === 'slowplane' ? 2500 : 1200})); return { mode: G.player.mode, tag: document.getElementById('visit-tag').hidden ? '' : document.getElementById('visit-tag').textContent, open: G.dialog.isOpen, paused: G.ctl.paused(), label: document.querySelector('#visit-btn .lbl').textContent }; }`);
+      const on = await overlaps(p, HUD); await shot(p, name + '-' + file);
+      check(!on.length && !lit.open && !lit.paused && (mode === 'slowplane' ? lit.label === '내리기' : mode === 'car' || !!lit.tag), `${name} (${file}): nothing lies on something else and nothing stops ${on.join(', ')} ${JSON.stringify(lit)}`);
+    }
+    await inGame(p, '(G) => { window.__hs3d.setMode("walk"); }'); await wait(600);
     const place = await visit(p, true); await wait(300); await shot(p, name + '-quiz'); check(await p.locator('#continue-walk').isVisible(), `${name}: a stamp at ${place.name}`); await p.click('#continue-walk'); await idle(p);
     await inGame(p, '(G, K) => { K.E.st.t0 -= (K.E.st.left - 0.3) * 1000; }'); await p.waitForSelector('#end-panel:visible'); for (let i = 0; i < 3 && await p.isVisible('#end-panel .options'); i++) { await p.click('#end-panel .options button >> nth=0'); await p.click('#end-next'); await wait(200); }
     await p.waitForSelector('.cls-rank'); const end = await p.evaluate(() => { const b = document.getElementById('end-body'), f = document.getElementById('end-free').getBoundingClientRect(); return b.scrollWidth <= b.clientWidth + 1 && f.right <= innerWidth && f.bottom <= innerHeight; }); check(end, `${name}: the result fits`); await shot(p, name + '-end'); await p.context().close();
