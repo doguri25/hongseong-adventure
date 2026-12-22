@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { TIMES, sunDirection } from './times.js';
 import skyFrag from '../shaders/sky.frag?raw';
-import { AIR, cloudNoise } from './air.js';
+import { AIR, cloudNoise, isAirLite } from './air.js';
 
 const SKY_VS = 'varying vec3 vDir;\nvoid main(){ vDir = position; gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(position, 1.0); gl_Position.z = gl_Position.w; }';
 
@@ -14,7 +14,7 @@ export function createSky(scene, renderer) {
     uNight: { value: 0 }, uCloud: { value: 0.25 }, uTime: { value: 0 }, uDim: { value: 1 }, uLin: { value: 0 },
   };
   AIR.uAirNoise.value ||= cloudNoise(); Object.assign(uniforms, AIR);
-  const mat = new THREE.ShaderMaterial({ vertexShader: SKY_VS, fragmentShader: skyFrag, uniforms, side: THREE.BackSide, depthWrite: false });
+  const mat = new THREE.ShaderMaterial({ vertexShader: SKY_VS, fragmentShader: skyFrag, uniforms, defines: isAirLite() ? { LITE: '' } : {}, side: THREE.BackSide, depthWrite: false });
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(100, 32, 16), mat);
   mesh.frustumCulled = false; mesh.renderOrder = 1000; scene.add(mesh);
   if (!scene.fog) scene.fog = new THREE.Fog(0xc6dceb, 1200, 5200);

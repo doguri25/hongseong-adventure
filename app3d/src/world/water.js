@@ -69,7 +69,10 @@ export function shoreMap(field, lakeLevels) {
   return out;
 }
 
-const FS = `uniform sampler2D uWaves, uDepth; uniform vec4 uDepthMap; uniform float uFlow; uniform vec3 uSea, uShallow;
+const FS = `#ifndef AIR_CLOUDS
+uniform sampler2D uAirNoise;   // else render/air.js declares it
+#endif
+uniform sampler2D uWaves, uDepth; uniform vec4 uDepthMap; uniform float uFlow; uniform vec3 uSea, uShallow;
 float wFoam; vec3 wAt;
 vec3 waves() {   // the water's normal in the world, calmer far off where the ripples are finer than a pixel
   vec2 p = wAt.xz; vec2 a = texture2D(uWaves, p / 46.0 + vec2(uFlow * .012, uFlow * .007)).xy + texture2D(uWaves, p.yx / 71.0 - vec2(uFlow * .009, -uFlow * .006)).xy - 1.0;

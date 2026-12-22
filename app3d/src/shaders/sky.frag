@@ -46,11 +46,17 @@ void main() {
   if (d.y > 0.0) {
     vec2 cp = d.xz / (d.y + 0.1); vec2 toSun = normalize(sunDir.xz + 1e-4);
     vec2 along = vec2(dot(cp, vec2(0.82, 0.57)), dot(cp, vec2(-0.57, 0.82)));
+    #ifndef LITE
     float ice = texture2D(uAirNoise, along * vec2(0.035, 0.16) + uAirDrift.xy * 1.5 + 0.4).g * texture2D(uAirNoise, cp * 0.03 + 0.7).r;
     col = mix(col, mix(uHor, vec3(1.0), 0.65 * (1.0 - uNight)) + uSunCol * dusk * 0.35, smoothstep(0.24, 0.44, ice) * smoothstep(0.06, 0.4, d.y) * 0.4 * (1.0 - 0.7 * uNight));
+    #endif
     float n = heap(cp) + texture2D(uAirNoise, cp * 0.9 + uAirDrift.xy * 7.0).b * 0.12, cover = 0.60 - (uCloud - 0.28) * 0.35;
     float c = smoothstep(cover, cover + 0.09, n) * smoothstep(0.02, 0.2, d.y);
+    #ifdef LITE
+    float lit = clamp(0.8 - (n - cover - 0.06) * 2.2, 0.0, 1.0);
+    #else
     float lit = clamp(0.52 + (n - heap(cp + toSun * 0.7) - 0.06) * 4.2 - (n - cover - 0.06) * 1.6, 0.0, 1.0);
+    #endif
     vec3 base = mix(uHor, vec3(1.0), 0.72 - 0.66 * uNight);
     vec3 cc = mix(base * mix(vec3(0.76, 0.82, 0.91), vec3(0.74, 0.60, 0.70), dusk), base * 1.02 + uSunCol * (0.16 + 0.5 * dusk) * (1.0 - 0.7 * uNight), lit);
     cc += uSunCol * pow(sd, 9.0) * (1.0 - c * 0.7) * 0.55;                   // a silver edge towards the sun

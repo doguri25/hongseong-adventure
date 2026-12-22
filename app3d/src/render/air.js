@@ -28,8 +28,13 @@ export function cloudNoise(size = SIZE) {
 // drift: how far the clouds have moved (x, y), how dark their shadows are, how much of the sky they fill
 export const AIR = { uAirNoise: { value: null }, uAirDrift: { value: new THREE.Vector4(0, 0, 0, 0) } };
 
+let lite = false;
+/** A game that starts on the low preset does without the clouds' shadows and has a plainer sky: call before anything is made. */
+export function airLite(on) { lite = !!on; }
+export const isAirLite = () => lite;
+
 /** Let the clouds' shadows fall on a material: call before its first use, and airUniforms(shader) in its onBeforeCompile. */
-export function clouded(material) { material.defines = { ...material.defines, AIR_CLOUDS: '' }; return material; }
+export function clouded(material) { if (!lite) material.defines = { ...material.defines, AIR_CLOUDS: '' }; return material; }
 export function airUniforms(sh) { Object.assign(sh.uniforms, AIR); }
 
 const WORLD = '( vec4( - vViewPosition, 0.0 ) * viewMatrix ).xyz';

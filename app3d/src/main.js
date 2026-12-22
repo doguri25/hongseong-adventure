@@ -31,6 +31,7 @@ import { EffectsLayer } from './world/effects.js';
 import { loadActorAssets, loadCar } from './world/actor-assets.js';
 import { createSky } from './render/sky.js';
 import { TIMES } from './render/times.js';
+import { airLite } from './render/air.js';
 import { createLighting } from './render/lighting.js';
 import { createPost } from './render/post.js';
 import { QUALITY, nextQuality, qualityState, autoStartKey, pixelRatio, watchContextLoss, rememberQuality } from './render/quality.js';
@@ -227,6 +228,7 @@ async function boot() {
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(52, innerWidth / innerHeight, 1, 42000);
+  airLite(low);
   const sky = createSky(scene, renderer);
   const lighting = createLighting(scene); lighting.lampOn(!low);
   lighting.sun.castShadow = qstate.shadow > 0;
