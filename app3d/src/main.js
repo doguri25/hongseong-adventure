@@ -19,6 +19,7 @@ import { Terrain } from './world/terrain.js';
 import { Ground } from './world/ground.js';
 import { createWater } from './world/water.js';
 import { Buildings } from './world/buildings.js';
+import { LANDMARKS } from './data/landmarks.js';
 import { Props } from './world/props.js';
 import { Greenery } from './world/greenery.js';
 import { createGreenery } from './sim/greenery.js';
@@ -242,7 +243,7 @@ async function boot() {
   const roads = roadClearance(features);
   const everywhere = mappedPlaces(PLACES), mapped = CLASS ? playPlaces(everywhere, CLASS.regs) : everywhere;
   const placePoints = everywhere.map((p) => { const [x, y] = project([p.lon, p.lat]); return { x, y }; });
-  const buildings = new Buildings(scene, field, buildingList, features, placePoints, { low, homes, roads });
+  const buildings = new Buildings(scene, field, buildingList, features, placePoints, { quality: qstate.props, homes, landmarks: LANDMARKS, roads });
   const collider = buildings.collider;
   shaders.start();
 
@@ -281,6 +282,7 @@ async function boot() {
   const [sx, sy] = startPosition(state, { water: waterGuard, collider, bounds: world.bounds, start: world.start });
   ground.warm([sx, sy], 'walk');   // painted in the worker while the rest is built, on screen with the first picture
   between = () => ground.flush();
+  buildings.settle(sx, sy, qstate.props === 'low' ? 1200 : 2000);   // the town round the explorer; the rest follows between frames
   const player = createPlayer({ x: sx, y: sy, mode: 'walk', movementMode: state.movementMode, speedSetting: state.speed });
   player.h = field.renderY(sx, sy);
   const held = new Set();
@@ -478,12 +480,12 @@ function tick(dt, t, still = dt, draw = true) {
   // what is built as the explorer moves gets a few ms of each frame (more behind a dialog, where nothing moves)
   const until = performance.now() + (!draw ? 60 : G.ctl.paused() ? 12 : 3);
   G.terrain.update(camera.position, 8, until);
-  G.buildings.update(camera.position);
   const [X, Z] = toRender(player.x, player.y);
   holePoint.set(X, player.h + (player.mode === 'walk' || player.mode === 'bike' ? 12 : 7), Z);
   G.buildings.setHole(camera.position, holePoint, HOLE[player.mode] || 62);
   G.props.update(camera.position, QUALITY[G.qstate.props].props, focusPoint.set(cr.target[0], cr.target[1], cr.target[2]), until);
   G.greenery.update(camera.position, focusPoint, G.voyage ? 1e4 : G.flyH, QUALITY[G.qstate.props].props, until);
+  G.buildings.update(camera.position, focusPoint, G.flyH > 900, Math.max(until, performance.now() + 1.5));
   G.props.setWind(t, reducedMotion());
   G.lighting.follow([X, player.h, Z], G.flyH, G.cam.dist, G.qstate.shadow);
   G.sky.update(camera.position, t);
@@ -726,7 +728,7 @@ function applyQuality(next) {
     G.klass?.setShadow(next.shadow > 0);
     if (!(next.shadow > 0)) { G.lighting.sun.shadow.map?.dispose(); G.lighting.sun.shadow.map = null; }
   }   // a new shadow map size is applied by lighting.follow
-  if (next.props !== prev.props) { G.terrain.setLod(QUALITY[next.props].terrainLod); G.effects.setQuality(next.props); }
+  if (next.props !== prev.props) { G.terrain.setLod(QUALITY[next.props].terrainLod); G.effects.setQuality(next.props); G.buildings.setQuality(next.props); }
   if (rebuild || next.scale !== prev.scale || next.key !== prev.key) resize();
 }
 

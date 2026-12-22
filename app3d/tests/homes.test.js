@@ -1,11 +1,11 @@
 // homes.json (tools/3d/prepare_homes.mjs) and what draws it: every building clears the drawn roads, the water, the map's
-// own buildings, the places and the villagers; the pure steps that make it; the shapes of the houses.
+// own buildings, the places and the villagers; the pure steps that make it. (Their shapes: architecture.test.js.)
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { decodeFeatures, decodeBuildings, decodeHomes } from '../src/data/decode.js';
 import { createCollider, inRing, ringArea } from '../src/sim/collider.js';
-import { fillerBuildings, Mesher, addHome } from '../src/world/buildings.js';
+import { fillerBuildings } from '../src/world/buildings.js';
 import { roadClearance } from '../src/sim/roads.js';
 import { buildRoadGraph } from '../src/sim/roadgraph.js';
 import { lampSpots, createUrbanTest } from '../src/sim/lampspots.js';
@@ -83,28 +83,6 @@ test('fillerBuildings keeps off the real buildings and leaves areas that have so
   assert.ok(empty.length > 5 && some.length > 0 && some.length < empty.length);
   for (const b of some) { const q = occupancy(); q.add(rect(420, 420, 60, 60, 0)); assert.ok(q.free(b.ring, 4)); }
   assert.equal(fillerBuildings([area], [0, 1, 2].map((k) => rect(400 + k * 60, 400, 12, 12, 0)), [], roads).length, 0);
-});
-
-// ---------- shapes
-const flat = { renderY: () => 10 };
-const mesh = (kind, ring, h = 5) => { const m = new Mesher(); addHome(m, flat, { kind, h, ring }, 3.7); const g = m.geometry(), p = g.attributes.position, n = g.attributes.normal; const t = []; for (let i = 0; i < p.count; i += 3) t.push({ c: [0, 1, 2].map((a) => (p.array[i * 3 + a] + p.array[i * 3 + 3 + a] + p.array[i * 3 + 6 + a]) / 3), n: [n.getX(i), n.getY(i), n.getZ(i)], v: [0, 1, 2].map((k) => [p.getX(i + k), p.getY(i + k), p.getZ(i + k)]) }); return { g, t }; };
-const faces = ({ t }) => t.every(({ v: [a, b, c], n }) => { const u = b.map((q, i) => q - a[i]), w = c.map((q, i) => q - a[i]), x = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]]; return x[0] * n[0] + x[1] * n[1] + x[2] * n[2] > 0; });
-
-test('a house: four walls and two gables looking out, a ridged roof over the eaves, 14 triangles', () => {
-  for (const ring of [rect(100, 100, 14, 9, 0.5), rect(100, 100, 9, 14, 0.5), rect(100, 100, 14, 9, 0.5).reverse()]) {
-    const m = mesh('house', ring), o = m.g.boundingBox || (m.g.computeBoundingBox(), m.g.boundingBox), cx = (o.min.x + o.max.x) / 2, cz = (o.min.z + o.max.z) / 2;
-    assert.equal(m.t.length, 14); assert.ok(faces(m), 'every triangle turns the way its normal points');
-    for (const { c, n } of m.t) if (Math.abs(n[1]) < 0.1) assert.ok((c[0] - cx) * n[0] + (c[2] - cz) * n[2] > 0, 'walls look out'); else assert.ok(n[1] > 0.5, 'the roof looks up');
-    assert.ok(o.max.y > 15 + 2 && o.max.y < 15 + 4.6 && o.min.y < 10);
-  }
-});
-
-test('a greenhouse is a tunnel, a shop has a flat roof and a sign band, a crooked house a lid', () => {
-  const g = mesh('greenhouse', rect(0, 0, 40, 7, 0.2), 3.6); assert.ok(faces(g) && g.t.length < 40 && Math.max(...g.t.map((t) => t.c[1])) < 15.5);
-  const L = [[0, 0], [30, 0], [30, 12], [14, 12], [14, 26], [0, 26]];
-  const s = mesh('shop', L, 9); assert.equal(s.t.length, 12 + 4 + 12); assert.ok(faces(s));
-  const h = mesh('house', L); assert.equal(h.t.length, 12 + 4);
-  assert.ok(!mesh('factory', rect(0, 0, 60, 34, 0)).g.attributes.uv.array.some((v, i) => i % 2 === 0 && v !== Math.fround(0.03)), 'halls have no windows');
 });
 
 test('street lamps stay in the towns: the farmhouses are not town, so 홍성읍 keeps its lamps', () => {
