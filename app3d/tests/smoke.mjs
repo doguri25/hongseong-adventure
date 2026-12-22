@@ -1338,7 +1338,7 @@ async function checkTalk(page, name, spec, shot) {
     let ok = r.view === view && r.selected === 'true' && r.label === label && r.top === 0;
     if (view === 'how') ok = ok && r.heads[0] === '어떻게 탐방하나요?' && r.text.includes('① 장소 원 안에 들어가면 안내가 열려요.') && ['E', 'C', 'T', 'Q', 'R · F', '1–6', 'W A S D · 방향키'].every((k) => r.keys.includes(k)) && /두 손가락/.test(r.text) && /휠/.test(r.text);
     if (view === 'settings') ok = ok && r.heads[0] === '설정' && JSON.stringify(r.seg) === '["sound","music"]';
-    if (view === 'teacher') ok = ok && r.heads[0] === '선생님을 위한 안내' && r.text.includes('아이스크림 초등 사회 3학년 1학기 1단원') && r.text.includes('223개 장소');
+    if (view === 'teacher') ok = ok && r.heads.join() === '반 전체가 함께 하기,선생님을 위한 안내' && await page.locator('#help-class').getAttribute('href') === './teacher.html' && r.text.includes('아이스크림 초등 사회 3학년 1학기 1단원') && r.text.includes('223개 장소');
     if (view === 'sources') ok = ok && ['실제 지도와 표현 방식', '이번에 추가한 장소', '사진과 자료 출처'].every((h) => r.heads.includes(h)) && r.text.includes('장식');
     check(ok, `${name}: help tab ${label} (${JSON.stringify({ ...r, text: r.text.slice(0, 60) })})`);
     await checkUi(page, name, `help ${view}`, touch);

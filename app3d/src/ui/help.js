@@ -104,7 +104,7 @@ export const TEACHER = [
   ['열람:', '누구나 https://doguri25.github.io/hongseong-adventure/ 에서 열 수 있어요. QR 코드는 이 접속 주소를 담고 있어요.'],
 ];
 
-export const TOGETHER = '선생님 화면에서 읍·면과 게임 방식을 고르고 QR을 만들면, 학생들이 태블릿으로 QR을 찍어 같은 홍성에 함께 들어와요. 이름 대신 모둠 이름이나 별명을 쓰고, 이 기기에 저장된 혼자 하는 탐방 기록은 바뀌지 않아요.';
+export const TOGETHER = '선생님 화면에서 읍·면과 게임 방식을 고르고 QR을 만들면, 학생들이 태블릿으로 QR을 찍어 같은 홍성에 함께 들어와요. 이름 대신 모둠 이름이나 별명을 쓰고, 이 기기에 저장된 혼자 하는 탐방 기록은 바뀌지 않아요. 함께 할 때는 점수와 순위표가 나와요.';
 
 /**
  * A note's web address cut where the line may wrap: [before, host, path, after], the host with its slash

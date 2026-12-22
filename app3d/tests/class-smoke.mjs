@@ -132,6 +132,7 @@ async function lesson() {
   const own = await A.evaluate(() => JSON.parse(localStorage.getItem('hongseong-adventure-v1'))); check(own.coins === 777 && own.discovered.join() === 'library', 'the device\'s own save is as it was');
   await T.reload(); check(!!(await until(async () => (await T.inputValue('#link')) === link && /하늘/.test(await T.textContent('#rank')), 12000)), 'the teacher page opened again keeps the room and its ranking');
   await T.click('#big'); await shot(T, 'teacher-3');
+  for (const c of browser.contexts()) await c.close();   // before the stand-in server goes
   await db.close();
 }
 
@@ -149,6 +150,7 @@ async function modes() {
   check(!!(await until(() => inGame(B, '(G, K) => K.E.lands() === 1'), 8000)) && !!(await until(() => inGame(A, '(G, K) => K.E.lands() === 0'), 8000)), `after a minute B takes ${took.name} from A`); await wait(800); await shot(A, 'land-lost');
   await inGame(A, '(G, K) => { K.E.st.pts += 0; G.ctl.open("pop", { question: K.game.quiz(G.places.find((p) => p.pages?.length && !K.E.st.got.includes(p))) }); }'); await wait(400); await shot(A, 'pop'); await A.keyboard.press('Escape'); check(await A.isVisible('#pop-panel'), '돌발 퀴즈 cannot be waved away');
   await inGame(A, '(G, K) => K.panels.pop.step(25)'); check((await A.textContent('#pop-body')).includes('시간이 다 됐어요'), 'it ends after 20 seconds with the answer'); await A.click('#pop-done');
+  for (const c of browser.contexts()) await c.close();   // before the stand-in server goes
   await db.close();
 }
 
@@ -164,6 +166,7 @@ async function device(name, width, height) {
     await p.waitForSelector('.cls-rank'); const end = await p.evaluate(() => { const b = document.getElementById('end-body'), f = document.getElementById('end-free').getBoundingClientRect(); return b.scrollWidth <= b.clientWidth + 1 && f.right <= innerWidth && f.bottom <= innerHeight; }); check(end, `${name}: the result fits`); await shot(p, name + '-end'); await p.context().close();
   }
   if (name === 'phone') { const T = await page(db, 'teacher', BASE + 'teacher.html', { viewport: { width: 390, height: 844 }, isMobile: true, deviceScaleFactor: 2 }); await T.click('#make'); check(await T.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the teacher page fits a phone'); await T.screenshot({ path: path.join(OUT, 'teacher-phone.png'), fullPage: true }); }
+  for (const c of browser.contexts()) await c.close();   // before the stand-in server goes
   await db.close();
 }
 
