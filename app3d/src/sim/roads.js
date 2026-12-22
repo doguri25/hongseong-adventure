@@ -10,12 +10,15 @@ const REAL = {
 const SKIP = new Set(['track', 'path', 'footway', 'cycleway', 'steps']);
 export const ROAD_WIDTH = Object.fromEntries(Object.entries(REAL).map(([k, w]) => [k, Math.round((SKIP.has(k) ? w * 1.5 + 1.5 : w * 1.35 + 4.5) * 10) / 10]));
 
-export function roadClearance(features) {
+// all: also the farm lanes and footpaths, the streams and the railway, as wide as the ground shows them
+const LINES = { river: 20, canal: 10, stream: 10, drain: 7.5, ditch: 7.5, rail: 7 };
+export function roadClearance(features, { all = false } = {}) {
   const C = 60, grid = new Map(), key = (i, j) => i * 100000 + j;
   for (const f of features) {
-    if (f.kind !== 'road') continue;
-    const hw = ROAD_WIDTH[f.tags.highway];
-    if (!hw || SKIP.has(f.tags.highway)) continue;
+    const road = f.kind === 'road';
+    if (!road && !all) continue;
+    const hw = road ? ROAD_WIDTH[f.tags.highway] : LINES[f.tags.waterway] || LINES[f.tags.railway];
+    if (!hw || (!all && SKIP.has(f.tags.highway))) continue;
     const p = f.points;
     for (let k = 1; k < p.length; k++) {
       const a = p[k - 1], b = p[k], s = [a[0], a[1], b[0], b[1], hw / 2];

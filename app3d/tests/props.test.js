@@ -38,7 +38,7 @@ test('a lamp is about 108 triangles (was 484) and keeps its parts', () => {
 test('trees keep their shapes without the caps no camera can see', () => {
   const { props } = make();
   assert.equal(tris(props.pine), 17);
-  assert.equal(tris(props.broad), 90);
+  assert.equal(tris(props.broad), 30);
 });
 
 test('lamps are instanced only within the radius of the focus, refilled as it moves', () => {

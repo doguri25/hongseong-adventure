@@ -6,17 +6,18 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CX, CY } from '../frame.js';
 import { roadClearance } from '../sim/roads.js';
+import { injectHole } from './buildings.js';
 import { lampSpots, createForestDensity, createUrbanTest, createWaterTest } from '../sim/lampspots.js';
 
 const CHUNK = 2000, S = 1.25, LAMP_REFILL = 120;
 // the high-quality budget; render/quality.js QUALITY[*].props carries one per quality
-export const DEFAULT_BUDGET = { treeCap: 1200, treeLoad: 4000, treeDrop: 5000, lampRadius: 2000, lampShadow: true };
+export const DEFAULT_BUDGET = { treeCap: 2400, treeLoad: 4000, treeDrop: 5000, lampRadius: 2000, lampShadow: true };
 const LIGHT = { day: [0, 0], dusk: [1.6, 0.12], night: [4.0, 0.4] };
 const hash = (n) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
 const rng = (seed) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 const cellKey = (i, j) => i + ',' + j;
 
-function colorize(g, hex) {
+export function colorize(g, hex) {
   if (g.index) g = g.toNonIndexed();
   const c = new THREE.Color(hex), a = new Float32Array(g.attributes.position.count * 3);
   for (let i = 0; i < a.length; i += 3) { a[i] = c.r; a[i + 1] = c.g; a[i + 2] = c.b; }
@@ -71,18 +72,19 @@ const WIND_GLSL = `
     float windS = uWindAmp * windR * windR * (sin(uWindTime * ${f(WIND.w1)} + windPh) + ${f(WIND.amp2 / WIND.amp)} * sin(uWindTime * ${f(WIND.w2)} + ${f(WIND.k2)} * windPh));
     transformed.xz += windD * windS;
   }`;
-function injectWind(shader, uniforms) {
+export function injectWind(shader, uniforms) {
   Object.assign(shader.uniforms, uniforms);
   shader.vertexShader = shader.vertexShader
     .replace('#include <common>', '#include <common>\nuniform float uWindTime;\nuniform float uWindAmp;\nuniform float uTreeH;')
     .replace('#include <begin_vertex>', '#include <begin_vertex>' + WIND_GLSL);
 }
 
-const PINE_TONES = ['#2f5a2a', '#3b6a31', '#2a4f27', '#45753a'];
+export const PINE_TONES = ['#2f5a2a', '#3b6a31', '#2a4f27', '#45753a'];
 const BROAD_TONES = ['#4f8a3a', '#5f9a44', '#6b9e46', '#88a94a', '#c3a443', '#c46e3a'];
 
 export class Props {
-  constructor(scene, field, features, collider, graph, budget = DEFAULT_BUDGET) {
+  // hole (optional): Buildings#hole, so that a tree never hides the explorer either
+  constructor(scene, field, features, collider, graph, budget = DEFAULT_BUDGET, { hole = null } = {}) {
     this.scene = scene; this.field = field; this.chunks = new Map();
     this.budget = { ...DEFAULT_BUDGET, ...budget };
     const clearance = roadClearance(features).clearance;
@@ -90,14 +92,14 @@ export class Props {
     this.density = createForestDensity(field, features, { clearance, collider, isWater: this.isWater });
     this.treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: true });
     // caps that can never be seen are left off (trunk ends sit in the ground and inside the crown, the cone's base faces
-    // the ground): pine 17 triangles (was 34), broadleaf 90 (was 100)
+    // the ground): pine 17 triangles (was 34), broadleaf 30 (was 100): seen from afar, and so twice as many for the same cost
     const trunk = (r0, r1, h) => colorize(new THREE.CylinderGeometry(r0, r1, h, 5, 1, true).translate(0, h / 2, 0), '#7a5a3c');
     this.pine = mergeGeometries([trunk(0.35, 0.5, 3), colorize(new THREE.ConeGeometry(2.9, 8.5, 7, 1, true).translate(0, 7, 0), '#ffffff')]);
-    this.broad = mergeGeometries([trunk(0.35, 0.55, 3.2), colorize(new THREE.IcosahedronGeometry(3.4, 1).scale(1, 0.88, 1).translate(0, 6, 0), '#ffffff')]);
+    this.broad = mergeGeometries([trunk(0.35, 0.55, 3.2), colorize(new THREE.IcosahedronGeometry(3.6, 0).scale(1, 0.92, 1).translate(0, 6, 0), '#ffffff')]);
     // one wind height for both trees (they share the material): the taller bounding-box top, computed once
     this.pine.computeBoundingBox(); this.broad.computeBoundingBox();
     this.wind = { uWindTime: { value: 0 }, uWindAmp: { value: 0 }, uTreeH: { value: Math.max(this.pine.boundingBox.max.y, this.broad.boundingBox.max.y) } };
-    this.treeMat.onBeforeCompile = (sh) => injectWind(sh, this.wind);
+    this.treeMat.onBeforeCompile = (sh) => { injectWind(sh, this.wind); if (hole) injectHole(sh, hole); };
     this.treeDepthMat = new THREE.MeshDepthMaterial();   // the shadows sway with the trees (no self-shadow flicker)
     this.treeDepthMat.onBeforeCompile = (sh) => injectWind(sh, this.wind);
     this.lamps = this._buildLamps(graph, collider);
@@ -212,7 +214,7 @@ export class Props {
   _buildChunk(i, j) {
     const cap = this.budget.treeCap, rand = rng((i * 73856093) ^ (j * 19349663) ^ 0x9e3779b9);
     const pts = [], x0 = i * CHUNK, y0 = j * CHUNK;
-    for (let n = 0; n < cap * 9 && pts.length < cap; n++) {
+    for (let n = 0; n < cap * 2.5 && pts.length < cap; n++) {
       const x = x0 + rand() * CHUNK, y = y0 + rand() * CHUNK, r = rand(), v = this.density(x, y);
       if (v < 0.05 || rand() > v || this.field.heightAt(x, y) < 0.5) continue;
       pts.push([x, y, r, v]);
@@ -225,7 +227,7 @@ export class Props {
       im.customDepthMaterial = this.treeDepthMat;
       const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), c = new THREE.Color(), up = new THREE.Vector3(0, 1, 0);
       list.forEach((t, k) => {
-        const sc = 0.75 + hash(t[0] * 0.7 + t[1]) * 0.7;
+        const sc = 1.3 + hash(t[0] * 0.7 + t[1]) * 0.9;   // 15 to 25 m: woods, seen past the explorer's 24 m
         s.set(sc, sc * (0.9 + t[2] * 0.3), sc); q.setFromAxisAngle(up, t[2] * 6.28);
         p.set(t[0] - CX, this.field.renderY(t[0], t[1]) - 0.3, t[1] - CY); m4.compose(p, q, s); im.setMatrixAt(k, m4);
         const n = tones.length - (pineSet || t[3] > 0.6 ? 0 : 2);

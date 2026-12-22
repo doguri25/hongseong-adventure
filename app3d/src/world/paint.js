@@ -3,6 +3,7 @@
 // (x east, y south); canvas row 0 is the smallest y (north). Ported from spike/3d-naepo/src/main.js.
 
 import { ROAD_WIDTH as W } from '../sim/roads.js';
+import { TILE, ANGLE, LEVEE, PATCHES, fieldWeight } from '../sim/fields.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 export const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
@@ -17,7 +18,7 @@ export const ROAD = {
 export const LANDUSE = {
   residential: '#d5d0c3', commercial: '#d9cbc2', retail: '#d9cbc2', industrial: '#cbc7c1', construction: '#cbb894', greenfield: '#b4c784', brownfield: '#bdb197',
   park: '#8ec266', garden: '#93c46c', pitch: '#6fb257', playground: '#c9bf92', wood: '#4d773b', forest: '#4d773b', scrub: '#6f8f4a', farmland: '#a7c564',
-  farmyard: '#c7bc90', bare_rock: '#a49e90', cemetery: '#9db787', religious: '#d6ccbc', grass: '#9cc56a', meadow: '#a8c86e', landfill: '#b2a78a', school: '#d8cfbd',
+  farmyard: '#c7bc90', bare_rock: '#a49e90', cemetery: '#9dbb74', religious: '#d6ccbc', grass: '#9cc56a', meadow: '#a8c86e', landfill: '#b2a78a', school: '#d8cfbd',
 };
 export const SEA_COLOR = '#3f86b3';
 export const MEADOW_COLOR = '#93b65e';
@@ -34,7 +35,10 @@ export function slimFeatures(features) {
     return { kind: f.kind, tags, points: f.points, holes: f.holes, bounds: f.bounds };
   });
 }
-export function slimBuildings(buildings) { return buildings.map((b) => ({ ring: b.ring, bounds: b.bounds })); }
+// kind: a building of homes.json has one, the map's own have none
+export function slimBuildings(buildings) { return buildings.map((b) => ({ ring: b.ring, bounds: b.bounds, kind: b.kind })); }
+// the yard round a building: [m, colour]; where they stand close the yards run together into a town's bare ground
+const YARD = { map: [5, '#d2ccbd'], house: [6.5, '#d8cfb6'], shop: [7, '#cfcac0'], barn: [7, '#c8bd9f'], factory: [12, '#cbc7c1'], greenhouse: [1.6, '#b3a37d'] };
 
 // DEM masks, one pixel per height node. alpha = forest / paddy weight.
 export function makeMasks(grid, data, mk) {
@@ -48,7 +52,7 @@ export function makeMasks(grid, data, mk) {
     const dy = (data[Math.min(h - 1, j + 1) * w + i] - data[Math.max(0, j - 1) * w + i]) / (2 * cell);
     const s = Math.hypot(dx, dy);
     const forest = Math.max(smooth(0.09, 0.16, s) * smooth(24, 40, ht), smooth(55, 80, ht));
-    const paddy = (1 - forest) * smooth(0.045, 0.02, s) * smooth(55, 32, ht);
+    const paddy = (1 - forest) * fieldWeight(s, ht);
     fi.data[k * 4 + 3] = forest * 255; pi.data[k * 4 + 3] = paddy * 255;
   }
   fg.putImageData(fi, 0, 0); pg.putImageData(pi, 0, 0);
@@ -73,23 +77,22 @@ export function makePatterns(mk) {
       g.fillStyle = tones[i % tones.length]; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
     }
   });
-  const paddy = tile(1024, (g, n) => {
-    g.fillStyle = '#7e9b47'; g.fillRect(0, 0, n, n);
-    const tones = ['#a7c964', '#98bd55', '#b2cf6f', '#8fb64e', '#bcc97c', '#a3c35f'];
-    const m = n / 480; let y = 0, row = 0;
-    while (y < n) {
-      const h = 30 * m; let x = 0, col = 0;
-      while (x < n) {
-        let w = (34 + hash(row * 31 + col * 7.3) * 46) * m; if (n - x - w < 30 * m) w = n - x;
-        g.fillStyle = tones[Math.floor(hash(row * 13.1 + col * 3.3) * tones.length)]; g.fillRect(x + 0.9 * m, y + 0.9 * m, w - 1.8 * m, h - 1.8 * m);
-        g.globalAlpha = 0.18; g.fillStyle = '#6f9a3c';
-        for (let s = 2.5 * m; s < h - 2 * m; s += 1.6 * m) g.fillRect(x + 1.5 * m, y + s, w - 3 * m, 0.35 * m);
-        g.globalAlpha = 1; x += w; col++;
-      }
-      y += h; row++;
+  // the fields of sim/fields.js: banks between them, crops in rows (field: their own colour; flowers: for building land)
+  const fields = (px, tone) => tile(px, (g, n) => {
+    const m = n / TILE; g.fillStyle = '#b9b27c'; g.fillRect(0, 0, n, n); g.fillStyle = '#93ad58';
+    for (let i = 0; i < 700; i++) { g.globalAlpha = 0.5; g.fillRect(hash(i * 2.3) * n, hash(i * 3.9) * n, 26 * m * hash(i * 5.3), 1.2 * m); }
+    g.globalAlpha = 1;
+    for (const p of PATCHES) {
+      const x = (p.u + LEVEE / 2) * m, y = (p.v + LEVEE / 2) * m, w = (p.w - LEVEE) * m, h = (p.h - LEVEE) * m;
+      g.fillStyle = tone(p); g.fillRect(x, y, w, h); g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip();
+      for (let k = 0; k < 7; k++) { g.globalAlpha = 0.07; g.fillStyle = k % 2 ? '#fff6cf' : '#3f6a2a'; g.beginPath(); g.ellipse(x + hash(p.seed + k) * w, y + hash(p.seed + k * 2.7) * h, (6 + 9 * hash(k + p.seed * 2)) * m, (4 + 5 * hash(k * 3 + p.seed)) * m, 0, 0, 7); g.fill(); }
+      const soil = p.kind === 'cabbage', gap = soil ? 4 : 2.2; g.globalAlpha = soil ? 0.3 : 0.16; g.fillStyle = soil ? '#6d5236' : '#4d6b2c';
+      if (p.kind !== 'orchard') for (let d = gap / 2; d < p.h; d += gap) g.fillRect(x, y + d * m, w, (soil ? 1.5 : 0.7) * m);
+      g.restore(); g.globalAlpha = 1;
     }
   });
-  return { meadow: [meadow, 160], forest: [forest, 96], paddy: [paddy, 480] };
+  const paddy = fields(2048, (p) => p.tone), flowers = fields(1024, (p) => p.flower);
+  return { meadow: [meadow, 160], forest: [forest, 96], paddy: [paddy, TILE], flowers: [flowers, TILE] };
 }
 
 // ctx: 2D context of a canvas covering [x0, x0+wx] x [y0, y0+wy] (game-frame metres).
@@ -118,7 +121,7 @@ export function paintRegion(ctx, x0, y0, wx, wy, opts) {
 
   g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.setLineDash([]);
   g.fillStyle = pattern(g, P.meadow); g.fillRect(0, 0, cw, ch);
-  g.drawImage(masked(masks.paddyM, P.paddy, 12), 0, 0);
+  g.drawImage(masked(masks.paddyM, P.paddy, ANGLE), 0, 0);
   g.drawImage(masked(masks.forestM, P.forest), 0, 0);
   world();
 
@@ -133,11 +136,16 @@ export function paintRegion(ctx, x0, y0, wx, wy, opts) {
     if (f.kind !== 'landuse' || !near(f.bounds)) continue;
     const t = f.tags; if (t.highway || isWater(t)) continue;
     const col = landuseColor(t); if (!col) continue;
-    g.fillStyle = ['wood', 'forest'].includes(t.landuse) || ['wood', 'scrub'].includes(t.natural) ? pattern(g, P.forest) : col;
+    g.fillStyle = ['wood', 'forest'].includes(t.landuse) || ['wood', 'scrub'].includes(t.natural) ? pattern(g, P.forest) : t.landuse === 'farmland' ? pattern(g, P.paddy, ANGLE) : t.landuse === 'greenfield' ? pattern(g, P.flowers, ANGLE) : col;
     fillPoly(f);
     if (t.leisure === 'pitch') { g.strokeStyle = '#e8f2dc'; g.lineWidth = 1.2; g.stroke(); }
   }
   world();
+  // grass, then the yard, round every building: in a town they run together, so no field shows between the houses
+  g.lineCap = g.lineJoin = 'round';
+  const around = (kinds, m, col) => { g.strokeStyle = g.fillStyle = col; g.lineWidth = m * 2; for (const b of buildings) { if (!kinds.includes(b.kind || 'map') || !near(b.bounds)) continue; path(b.ring, true); g.fill(); g.stroke(); } };
+  around(['map', 'house', 'shop'], 24, '#a3bf69');
+  for (const [kind, [m, col]] of Object.entries(YARD)) around([kind], m, col);
   // water (the sea carries holes for land and islands, so fill evenodd) with a sandy shore
   g.lineCap = g.lineJoin = 'round';
   for (const f of F) {
@@ -152,7 +160,7 @@ export function paintRegion(ctx, x0, y0, wx, wy, opts) {
     const w = t.waterway === 'river' ? 16 : t.waterway === 'stream' ? 6 : 3.5;
     path(f.points); g.strokeStyle = '#b9c49a'; g.lineWidth = w + 4; g.stroke(); g.strokeStyle = '#4a8fbb'; g.lineWidth = w; g.stroke();
   }
-  // building footprints (ambient shadow of the filler buildings)
+  // building footprints (their ambient shadow)
   g.fillStyle = '#9d978c'; g.strokeStyle = '#b8b1a4'; g.lineWidth = 3;
   for (const b of buildings) { if (!near(b.bounds)) continue; path(b.ring, true); g.fill(); g.stroke(); }
 

@@ -9,13 +9,16 @@
 // Auto quality's frame windows also feed the low-frame-rate card (ui/lite-card.js), which offers the light 2D.
 import * as THREE from 'three';
 import { BOUNDS, M_LON, M_LAT, project, unproject, toRender, fromRender } from './frame.js';
-import { decodeFeatures, decodeBuildings, terrariumHeight } from './data/decode.js';
+import { decodeFeatures, decodeBuildings, decodeHomes, terrariumHeight } from './data/decode.js';
 import { HeightField, carveWater, shoreRamp } from './world/heightfield.js';
 import { Terrain } from './world/terrain.js';
 import { Ground } from './world/ground.js';
 import { createWater } from './world/water.js';
 import { Buildings } from './world/buildings.js';
 import { Props } from './world/props.js';
+import { Greenery } from './world/greenery.js';
+import { createGreenery } from './sim/greenery.js';
+import { roadClearance, ROAD_WIDTH } from './sim/roads.js';
 import { PlaceLayer, mappedPlaces, loadLabelFonts } from './world/places.js';
 import { NpcLayer, buildNpcs } from './world/npcs.js';
 import { Actors } from './world/actors.js';
@@ -123,10 +126,13 @@ async function step(text) { hud.loading(text, stepIndex++ / STEPS); await nextFr
 async function fetchAll(list) {
   let done = 0;
   hud.loading(`지도 자료를 받는 중 (0/${list.length})`, 0);
-  return Promise.all(list.map(async ([url, kind]) => {
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`${url}: ${res.status}`);
-    const v = kind === 'json' ? await res.json() : await res.blob();
+  return Promise.all(list.map(async ([url, kind, optional]) => {
+    let v = null;
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`${url}: ${res.status}`);
+      v = kind === 'json' ? await res.json() : await res.blob();
+    } catch (e) { if (!optional) throw e; console.warn('left out', url, e); }
     done++; hud.loading(`지도 자료를 받는 중 (${done}/${list.length})`, (done / list.length) * 2 / STEPS);
     return v;
   }));
@@ -165,14 +171,14 @@ async function boot() {
   renderer.info.autoReset = false;   // the post chain renders several passes; count a whole frame
 
   const fontsReady = loadLabelFonts();
-  const [world, featJson, buildJson, heightBlob] = await fetchAll([
-    ['./data/world.json', 'json'], ['./data/features.json', 'json'], ['./data/buildings.json', 'json'], ['./data/heights.png', 'blob'],
+  const [world, featJson, buildJson, heightBlob, homesJson] = await fetchAll([
+    ['./data/world.json', 'json'], ['./data/features.json', 'json'], ['./data/buildings.json', 'json'], ['./data/heights.png', 'blob'], ['./data/homes.json', 'json', true],
   ]);
   stepIndex = 2;
 
   await step('높이 자료를 푸는 중');
   const field = new HeightField(world.grid, await decodeHeights(heightBlob, world.grid));
-  const features = decodeFeatures(featJson), buildingList = decodeBuildings(buildJson);
+  const features = decodeFeatures(featJson), buildingList = decodeBuildings(buildJson), homes = homesJson ? decodeHomes(homesJson) : [];   // without it the land is emptier, no more
 
   await step('바다와 호수를 파는 중');
   const sea = features.find((f) => f.tags.natural === 'water' && f.tags.water === 'sea');
@@ -200,14 +206,14 @@ async function boot() {
   lighting.sun.castShadow = qstate.shadow > 0;
 
   await step('지형과 땅 그림을 준비하는 중');
-  const ground = new Ground(renderer, field, features, buildingList, { low, sizes: Q.ground });
+  const ground = new Ground(renderer, field, features, [...buildingList, ...homes], { low, sizes: Q.ground });
   const terrain = new Terrain(scene, field, ground.material, QUALITY[qstate.props].terrainLod);
   const water = createWater(scene, lakeLevels);
 
   await step('건물을 세우는 중');
   const mapped = mappedPlaces(PLACES);
   const placePoints = mapped.map((p) => { const [x, y] = project([p.lon, p.lat]); return { x, y }; });
-  const buildings = new Buildings(scene, field, buildingList, features, placePoints, { low });
+  const buildings = new Buildings(scene, field, buildingList, features, placePoints, { low, homes });
   const collider = buildings.collider;
 
   await step('장소 표시를 다는 중');
@@ -224,7 +230,12 @@ async function boot() {
   const services = { field, navigator, water: waterGuard, waterY: waterSurface(waterGuard, lakeLevels), graph, collider, bounds: MOVE_BOUNDS };
 
   await step('나무와 가로등을 심는 중');
-  const props = new Props(scene, field, features, collider, graph, QUALITY[qstate.props].props);
+  const villagers = buildNpcs(places, navigator);
+  const props = new Props(scene, field, features, collider, graph, QUALITY[qstate.props].props, { hole: buildings.hole });
+  const greenery = new Greenery(scene, field, createGreenery({
+    field, density: props.density, clearance: roadClearance(features, { all: true }).clearance, collider, isWater: props.isWater, edges: graph.edges, widths: ROAD_WIDTH,
+    homes: [...homes, ...buildingList.filter((b) => b.ring.length >= 4)], keep: [...places.map((p) => [p.x, p.y]), ...villagers.map((n) => n.point)],
+  }), { wind: props.wind, hole: buildings.hole, budget: QUALITY[qstate.props].props });
 
   await step('탐험가와 탈것을 준비하는 중');
   const reduced = REDUCED || state.motion === false;
@@ -232,7 +243,7 @@ async function boot() {
   const actors = new Actors(scene, assets, { character: state.character, outfit: state.equipped?.outfit, equipped: state.equipped, reduced, waterY: services.waterY });
   // the arrival sparkle (at the place layer's own spots), dust and trails: half as many on the low geometry budget
   const effects = new EffectsLayer(scene, { reduced, quality: qstate.props, places: placeLayer });
-  const npcLayer = new NpcLayer(scene, buildNpcs(places, navigator), assets, field, { reduced });
+  const npcLayer = new NpcLayer(scene, villagers, assets, field, { reduced });
   actors.sunShadow = npcLayer.sunShadow = qstate.shadow > 0;
 
   await step('이어서 할 곳을 찾는 중');
@@ -256,7 +267,7 @@ async function boot() {
   const post = { current: null };
   G = {
     audio, narrator, sound, travel: createTravel(), note: null,
-    renderer, scene, camera, sky, lighting, ground, terrain, water, buildings, collider, props, placeLayer, places, npcLayer, actors, effects, minimap,
+    renderer, scene, camera, sky, lighting, ground, terrain, water, buildings, collider, props, greenery, placeLayer, places, npcLayer, actors, effects, minimap,
     field, features, graph, navigator, waterGuard, services, world, state, extra, player, cam, held, docks, byId, post,
     Q, qstate, autoKey, view: null, missionPoint: null, turn: null, voyage: null, timeKey: extra.time, running: false,
     frameTimes: [], lastCheck: 0, slow: slowWatch(), pausedAt: 0, momentUntil: 0, announcedAt: -1, wide: null, fps: 0, saveAt: 0, hudAt: 0, waterNoteAt: -1e9, flyH: 0, speedFx: 0, tapRing: null, rendered: false,
@@ -416,6 +427,7 @@ function tick(dt, t, still = dt) {
   holePoint.set(X, player.h + (player.mode === 'walk' || player.mode === 'bike' ? 12 : 7), Z);
   G.buildings.setHole(camera.position, holePoint, HOLE[player.mode] || 62);
   G.props.update(camera.position, QUALITY[G.qstate.props].props, focusPoint.set(cr.target[0], cr.target[1], cr.target[2]));
+  G.greenery.update(camera.position, focusPoint, G.voyage ? 1e4 : G.flyH, QUALITY[G.qstate.props].props);
   G.props.setWind(t, reducedMotion());
   G.lighting.follow([X, player.h, Z], G.flyH, G.cam.dist, G.qstate.shadow);
   G.sky.update(camera.position, t);
@@ -889,7 +901,7 @@ function ready() {
       lampsLit: G.props.headMat.emissiveIntensity > 0 ? G.props.lamps.shown : 0,
       places: G.places.length,
       npcs: G.npcLayer.items.length,
-      trees: [...G.props.chunks.values()].reduce((s, c) => s + c.count, 0),
+      trees: [...G.props.chunks.values()].reduce((s, c) => s + c.count, 0), greenery: G.greenery.count,
       terrainChunks: G.terrain.chunks.filter((c) => c.mesh).length,
       groundLevels: Object.values(G.ground.levels).filter((l) => l.painted).length,
       fps: G.fps,

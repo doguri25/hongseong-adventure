@@ -1,4 +1,4 @@
-// Building meshes (real + filler), per-2 km chunks, facade/night textures, see-through hole shader.
+// Building meshes (real, homes.json and filler), per-2 km chunks, facade/night textures, see-through hole shader.
 // Footprints are game frame (x east, y south); meshes are built in render space via toRender / field.renderY.
 import * as THREE from 'three';
 import { toRender } from '../frame.js';
@@ -30,10 +30,12 @@ function wallColor(b) {
 
 // slab apartments facing south in large residential land, houses in small, commercial blocks
 export function fillerBuildings(features, realRings, places, roads) {
-  const out = [], realBoxes = realRings.map(bboxOf);
-  const grid = new Map(), key = (i, j) => i * 100000 + j, G = 100;
+  const out = [], grid = new Map(), key = (i, j) => i * 100000 + j, G = 100;
+  // the real buildings' boxes, in cells of 200 m: near(x0, y0, x1, y1) -> those that may touch the box
+  const B = 200, boxes = new Map(), each = (x0, y0, x1, y1, fn) => { for (let i = Math.floor(x0 / B); i <= Math.floor(x1 / B); i++) for (let j = Math.floor(y0 / B); j <= Math.floor(y1 / B); j++) if (fn(key(i, j))) return true; return false; };
+  for (const r of realRings) { const b = bboxOf(r); each(...b, (k) => { if (!boxes.has(k)) boxes.set(k, []); boxes.get(k).push(b); }); }
   const freeOf = (x0, y0, x1, y1) => {
-    if (realBoxes.some((b) => x0 < b[2] + 6 && x1 > b[0] - 6 && y0 < b[3] + 6 && y1 > b[1] - 6)) return false;
+    if (each(x0 - 6, y0 - 6, x1 + 6, y1 + 6, (k) => (boxes.get(k) || []).some((b) => x0 < b[2] + 6 && x1 > b[0] - 6 && y0 < b[3] + 6 && y1 > b[1] - 6))) return false;
     for (let i = Math.floor((x0 - 4) / G); i <= Math.floor((x1 + 4) / G); i++)
       for (let j = Math.floor((y0 - 4) / G); j <= Math.floor((y1 + 4) / G); j++)
         for (const o of grid.get(key(i, j)) || [])
@@ -54,7 +56,8 @@ export function fillerBuildings(features, realRings, places, roads) {
     if (p.length < 4 || Math.hypot(p[0][0] - p.at(-1)[0], p[0][1] - p.at(-1)[1]) > 0.5) continue;
     const bb = f.bounds || bboxOf(p), area = Math.abs(ringArea(p));
     const urban = area > 40000 && t.landuse === 'residential', commercial = t.landuse !== 'residential';
-    if (realBoxes.filter((b) => inRing((b[0] + b[2]) / 2, (b[1] + b[3]) / 2, p)).length >= 3) continue;
+    const inside = new Set(); each(...bb, (k) => { for (const b of boxes.get(k) || []) if (inRing((b[0] + b[2]) / 2, (b[1] + b[3]) / 2, p)) inside.add(b); return inside.size >= 3; });
+    if (inside.size >= 3) continue;
     const L = commercial ? 26 : urban ? 52 : 12, Wd = commercial ? 22 : urban ? 15 : 9;
     const gxs = commercial ? 40 : urban ? 74 : 24, gys = commercial ? 38 : urban ? 58 : 21;
     for (let y = bb[1] + gys / 2; y < bb[3]; y += gys) for (let x = bb[0] + gxs / 2; x < bb[2]; x += gxs) {
@@ -75,36 +78,118 @@ export function fillerBuildings(features, realRings, places, roads) {
   return out;
 }
 
-function addBuilding(out, field, ring, height, color, seed) {
-  const r = ring.slice();
-  if (Math.hypot(r[0][0] - r.at(-1)[0], r[0][1] - r.at(-1)[1]) < 0.5) r.pop();
-  if (r.length < 3) return;
-  if (ringArea(r) < 0) r.reverse(); // so (-dy, dx) of each edge points out of the building
-  let base = Infinity;
-  for (const p of r) base = Math.min(base, field.renderY(p[0], p[1]));
-  base -= 1.2;
-  const top = base + 1.2 + height, BAY = 3.6 * 4, FLOOR = 3.1 * 4, { pos, uv, col } = out;
-  const wc = new THREE.Color(color);
-  const rc = new THREE.Color(height < 12
-    ? ['#a8553f', '#4f6f8f', '#6f7f6a', '#8b5a44', '#5c6b78'][Math.floor(hash(seed * 2.3) * 5)]
-    : ['#8d949a', '#9aa09a', '#7f8a86', '#a09a90'][Math.floor(hash(seed * 2.3) * 4)]);
-  const R = r.map((p) => toRender(p[0], p[1]));
-  let acc = hash(seed) * BAY;
+// ---- meshes: a growing buffer of flat-shaded triangles (position, uv, normal and colour in bytes)
+export class Mesher {
+  constructor() { this.n = 0; this.size(1536); }
+  size(cap) {
+    const grow = (T, k, old) => { const a = new T(cap * k); if (old) a.set(old.subarray(0, this.n * k)); return a; };
+    this.pos = grow(Float32Array, 3, this.pos); this.uv = grow(Float32Array, 2, this.uv); this.nor = grow(Int8Array, 3, this.nor); this.col = grow(Uint8Array, 3, this.col); this.cap = cap;
+  }
+  // a convex face given by its corners [X, Y, Z] in order, uvs [[u, v]...] or one [u, v] for all, turned to look along `out`
+  face(pts, uvs, color, out) {
+    const [a, b, c] = pts, ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const l = Math.hypot(nx, ny, nz) || 1, flip = nx * out[0] + ny * out[1] + nz * out[2] < 0;
+    nx = nx / l * (flip ? -127 : 127); ny = ny / l * (flip ? -127 : 127); nz = nz / l * (flip ? -127 : 127);
+    const one = typeof uvs[0] === 'number';
+    if (this.n + (pts.length - 2) * 3 > this.cap) this.size(this.cap * 2);
+    for (let k = 1; k < pts.length - 1; k++) for (const m of flip ? [0, k + 1, k] : [0, k, k + 1]) {
+      const p = pts[m], t = one ? uvs : uvs[m], n = this.n++;
+      this.pos[n * 3] = p[0]; this.pos[n * 3 + 1] = p[1]; this.pos[n * 3 + 2] = p[2]; this.uv[n * 2] = t[0]; this.uv[n * 2 + 1] = t[1];
+      this.nor[n * 3] = nx; this.nor[n * 3 + 1] = ny; this.nor[n * 3 + 2] = nz; this.col[n * 3] = color[0]; this.col[n * 3 + 1] = color[1]; this.col[n * 3 + 2] = color[2];
+    }
+  }
+  geometry() {
+    const g = new THREE.BufferGeometry(), A = (a, k, norm) => new THREE.BufferAttribute(a.slice(0, this.n * k), k, norm);
+    g.setAttribute('position', A(this.pos, 3)); g.setAttribute('uv', A(this.uv, 2)); g.setAttribute('normal', A(this.nor, 3, true)); g.setAttribute('color', A(this.col, 3, true));
+    return g;
+  }
+}
+
+const tint = (() => { const seen = new Map(), c = new THREE.Color(); return (hex) => { let v = seen.get(hex); if (!v) { c.set(hex); seen.set(hex, v = [c.r, c.g, c.b].map((q) => Math.round(q * 255))); } return v; }; })();
+const pick = (list, r) => list[Math.floor(r * list.length) % list.length];
+const BLANK = [0.03, 0.97];   // a spot of the facade picture with no window: plain walls and roofs
+const UP = [0, 1, 0];
+const ROOFS = ['#a8553f', '#4f7299', '#5f8067', '#8b5a44', '#5c6b78', '#b8694c', '#3f6b9c'], FLAT = ['#8d949a', '#9aa09a', '#7f8a86', '#a09a90'], METAL = ['#4b7db0', '#4b7db0', '#5a9379', '#b0604f', '#98a2a8'];
+const WALLS = { house: ['#f0e6d4', '#e6d9c3', '#f4efe4', '#dfe3dc', '#ead2c0', '#d9cbb5'], shop: ['#e4e2dc', '#d9dfe4', '#ecdfcd', '#cfd8de', '#e6d2c4', '#f0ece2'], barn: ['#c9cfd0', '#dcdfdc', '#b9c0bf'], factory: ['#e8ecee', '#dfe5e8', '#e9e4da'] };
+const SIGNS = ['#e0503f', '#2f79c4', '#f0b02e', '#3f9b62', '#8a5fc0', '#ef7f39'];
+
+// walls with windows (`bare`: without), from `base` up to `top`
+function walls(out, R, base, top, color, seed, bare = false) {
+  const BAY = 3.6 * 4, FLOOR = 3.1 * 4; let acc = hash(seed) * BAY;
   const v0 = Math.floor(hash(seed * 1.9) * 4) / 4, v1 = v0 + (top - base) / FLOOR;
   for (let i = 0; i < R.length; i++) {
     const a = R[i], b = R[(i + 1) % R.length], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
     if (len < 0.05) continue;
     const u0 = acc / BAY, u1 = (acc + len) / BAY; acc += len;
-    const quad = [[a[0], base, a[1], u0, v0], [b[0], base, b[1], u1, v0], [b[0], top, b[1], u1, v1],
-      [a[0], base, a[1], u0, v0], [b[0], top, b[1], u1, v1], [a[0], top, a[1], u0, v1]];
-    for (const q of quad) { pos.push(q[0], q[1], q[2]); uv.push(q[3], q[4]); col.push(wc.r, wc.g, wc.b); }
+    out.face([[a[0], base, a[1]], [b[0], base, b[1]], [b[0], top, b[1]], [a[0], top, a[1]]], bare ? BLANK : [[u0, v0], [u1, v0], [u1, v1], [u0, v1]], color, [a[1] - b[1], 0, b[0] - a[0]]);
   }
-  const tri = THREE.ShapeUtils.triangulateShape(R.map((p) => new THREE.Vector2(p[0], p[1])), []);
-  for (const t of tri) {
-    const [p0, p1, p2] = t.map((k) => R[k]);
-    const up = (p1[1] - p0[1]) * (p2[0] - p0[0]) - (p1[0] - p0[0]) * (p2[1] - p0[1]);
-    for (const k of up > 0 ? [t[0], t[1], t[2]] : [t[0], t[2], t[1]]) {
-      pos.push(R[k][0], top, R[k][1]); uv.push(0.03, 0.97); col.push(rc.r, rc.g, rc.b);
+}
+
+// a flat roof over any outline
+function lid(out, R, top, color) {
+  for (const t of THREE.ShapeUtils.triangulateShape(R.map((p) => new THREE.Vector2(p[0], p[1])), [])) out.face(t.map((k) => [R[k][0], top, R[k][1]]), BLANK, color, UP);
+}
+
+// a ridged roof over four corners, R[0] -> R[1] a long side: the ridge `rise` m over the eaves, `eave` m of overhang
+function ridge(out, R, top, rise, eave, roof, wall) {
+  const [a, b, c, d] = R, lx = b[0] - a[0], lz = b[1] - a[1], L = Math.hypot(lx, lz) || 1, sx = d[0] - a[0], sz = d[1] - a[1], S = Math.hypot(sx, sz) || 1;
+  const ex = lx / L * eave, ez = lz / L * eave, fx = sx / S * eave, fz = sz / S * eave, low = top - rise * eave / (S / 2), y = top + rise;
+  const m0 = [(a[0] + d[0]) / 2, (a[1] + d[1]) / 2], m1 = [(b[0] + c[0]) / 2, (b[1] + c[1]) / 2], r0 = [m0[0] - ex, y, m0[1] - ez], r1 = [m1[0] + ex, y, m1[1] + ez];
+  out.face([[a[0] - ex - fx, low, a[1] - ez - fz], [b[0] + ex - fx, low, b[1] + ez - fz], r1, r0], BLANK, roof, UP);
+  out.face([[c[0] + ex + fx, low, c[1] + ez + fz], [d[0] - ex + fx, low, d[1] - ez + fz], r0, r1], BLANK, roof.map((v) => v * 0.93), UP);
+  out.face([[b[0], top, b[1]], [c[0], top, c[1]], [m1[0], y - 0.05, m1[1]]], BLANK, wall, [lx, 0, lz]);
+  out.face([[d[0], top, d[1]], [a[0], top, a[1]], [m0[0], y - 0.05, m0[1]]], BLANK, wall, [-lx, 0, -lz]);
+}
+
+// a plastic tunnel along R[0] -> R[1]
+function tunnel(out, R, base, h, color) {
+  const [a, b, c, d] = R, N = 6, at = (p, q, t) => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t], arc = [];
+  for (let k = 0; k <= N; k++) { const w = Math.PI * k / N; arc.push([(1 - Math.cos(w)) / 2, base + 1.2 + h * Math.sin(w)]); }
+  const shade = color.map((v) => v * 0.94), end = (p, q, dir) => out.face([[p[0], base, p[1]], ...arc.map(([t, y]) => { const g = at(p, q, t); return [g[0], y, g[1]]; }), [q[0], base, q[1]]], BLANK, shade, dir);
+  for (let k = 0; k < N; k++) {
+    const [t0, y0] = arc[k], [t1, y1] = arc[k + 1], p0 = at(a, d, t0), p1 = at(a, d, t1), q0 = at(b, c, t0), q1 = at(b, c, t1), m = (t0 + t1) / 2 - 0.5;
+    out.face([[p0[0], y0, p0[1]], [q0[0], y0, q0[1]], [q1[0], y1, q1[1]], [p1[0], y1, p1[1]]], BLANK, k % 2 ? color : shade, [(d[0] - a[0]) * m, 1, (d[1] - a[1]) * m]);
+  }
+  end(a, d, [a[0] - b[0], 0, a[1] - b[1]]); end(b, c, [b[0] - a[0], 0, b[1] - a[1]]);
+}
+
+// the outline in render space, wound so that every wall looks out, its open form; and the ground under it
+function footing(field, ring) {
+  const r = ring.slice();
+  if (Math.hypot(r[0][0] - r.at(-1)[0], r[0][1] - r.at(-1)[1]) < 0.5) r.pop();
+  if (r.length < 3) return null;
+  if (ringArea(r) < 0) r.reverse();
+  let lo = Infinity, hi = -Infinity;
+  for (const p of r) { const y = field.renderY(p[0], p[1]); lo = Math.min(lo, y); hi = Math.max(hi, y); }
+  return { R: r.map((p) => toRender(p[0], p[1])), lo, hi };
+}
+const longFirst = (R) => (Math.hypot(R[1][0] - R[0][0], R[1][1] - R[0][1]) >= Math.hypot(R[2][0] - R[1][0], R[2][1] - R[1][1]) ? R : [R[1], R[2], R[3], R[0]]);
+const shortSide = (R) => Math.hypot(R[2][0] - R[1][0], R[2][1] - R[1][1]);
+
+function addBuilding(out, field, ring, height, color, seed, gable = false) {
+  const F = footing(field, ring); if (!F) return;
+  const base = F.lo - 1.2, top = F.lo + height, wall = tint(color), roof = tint(pick(height < 12 ? ROOFS : FLAT, hash(seed * 2.3)));
+  const R = gable && F.R.length === 4 ? longFirst(F.R) : F.R;
+  walls(out, R, base, top, wall, seed);
+  if (gable && R.length === 4) ridge(out, R, top, Math.min(4.5, shortSide(R) * 0.32), 0.7, roof, wall); else lid(out, R, top, roof);
+}
+
+// a building of homes.json; on a slope its walls start at the lowest corner and rise h over the middle height
+export function addHome(out, field, o, seed) {
+  const F = footing(field, o.ring); if (!F) return;
+  const base = F.lo - 1.2, top = (F.lo + F.hi) / 2 + o.h, four = F.R.length === 4, R = four ? longFirst(F.R) : F.R, r = hash(seed * 2.3);
+  if (o.kind === 'greenhouse' && four) { tunnel(out, R, base, o.h, tint(r < 0.5 ? '#eef3f1' : '#e4ecea')); return; }
+  const wall = tint(pick(WALLS[o.kind] || WALLS.house, hash(seed * 7.1))), bare = o.kind === 'barn' || o.kind === 'factory';
+  walls(out, R, base, top, wall, seed, bare);
+  if (!four || o.kind === 'shop') lid(out, R, top, tint(pick(FLAT, r)));
+  else if (bare) ridge(out, R, top, shortSide(R) * (o.kind === 'barn' ? 0.2 : 0.11), 0.9, tint(pick(METAL, r)), wall);
+  else ridge(out, R, top, Math.min(4.5, shortSide(R) * 0.32), 0.7, tint(pick(ROOFS, r)), wall);
+  if (o.kind === 'shop' && o.h > 6.5) {   // a sign band over the ground floor
+    const y = (F.lo + F.hi) / 2 + 3.1, sign = tint(pick(SIGNS, hash(seed * 3.7)));
+    for (let i = 0; i < R.length; i++) {
+      const a = R[i], b = R[(i + 1) % R.length], l = Math.hypot(b[0] - a[0], b[1] - a[1]); if (l < 7) continue;
+      const nx = (a[1] - b[1]) / l, nz = (b[0] - a[0]) / l, p = (t) => [a[0] + (b[0] - a[0]) * t + nx * 0.18, a[1] + (b[1] - a[1]) * t + nz * 0.18], u = p(0.06), v = p(0.94);
+      out.face([[u[0], y, u[1]], [v[0], y, v[1]], [v[0], y + 1.5, v[1]], [u[0], y + 1.5, u[1]]], BLANK, sign, [nx, 0, nz]);
     }
   }
 }
@@ -134,28 +219,41 @@ export function facadeTextures(low = false) {
   return { map: t, emissive: te };
 }
 
+// Opens a dithered hole round the line from the camera to the explorer; hole: Buildings#hole.
+export function injectHole(sh, hole) {
+  Object.assign(sh.uniforms, { uHoleCam: hole.cam, uHolePlayer: hole.player, uHoleR: hole.radius });
+  sh.vertexShader = 'varying vec3 vHoleW;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  #ifdef USE_INSTANCING\n  vHoleW = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;\n#else\n  vHoleW = (modelMatrix * vec4(transformed, 1.0)).xyz;\n#endif');
+  sh.fragmentShader = 'varying vec3 vHoleW; uniform vec3 uHoleCam; uniform vec3 uHolePlayer; uniform float uHoleR;\n' + sh.fragmentShader.replace('void main() {', `void main() {
+  { vec3 seg = uHolePlayer - uHoleCam; float L = length(seg); vec3 dir = seg / max(L, 1e-3); float t = dot(vHoleW - uHoleCam, dir);
+    if (t > 0.0 && t < L - 1.5) { float r = length(vHoleW - (uHoleCam + dir * t)), k = smoothstep(uHoleR, uHoleR * .55, r);
+      float n = fract(sin(dot(floor(gl_FragCoord.xy), vec2(12.9898, 78.233))) * 43758.5453); if (k > n) discard; } }`);
+}
+
 export class Buildings {
-  constructor(scene, field, buildings, features, places = [], { low = false } = {}) {
+  // homes: homes.json decoded (data/decode.js decodeHomes): more real footprints, then hamlets and farm buildings as decoration
+  constructor(scene, field, buildings, features, places = [], { low = false, homes = [] } = {}) {
     const real = buildings.filter((b) => b.ring && b.ring.length >= 4);
-    const realRings = real.map((b) => b.ring);
+    const realRings = [...real, ...homes].map((b) => b.ring);
     const roads = roadClearance(features);
     this.filler = fillerBuildings(features, realRings, places, roads);
     this.rings = [...realRings, ...this.filler.map((b) => b.ring)];
     this.collider = createCollider(this.rings);
-    this.realCount = real.length;
+    this.realCount = real.length + homes.filter((h) => !h.deco).length;
 
     const chunks = new Map();
     const chunkOf = (ring) => {
       const k = Math.floor(ring[0][0] / CHUNK) + ',' + Math.floor(ring[0][1] / CHUNK);
       let c = chunks.get(k);
-      if (!c) chunks.set(k, c = { pos: [], uv: [], col: [], cx: (Math.floor(ring[0][0] / CHUNK) + 0.5) * CHUNK, cy: (Math.floor(ring[0][1] / CHUNK) + 0.5) * CHUNK });
+      if (!c) chunks.set(k, c = { out: new Mesher(), cx: (Math.floor(ring[0][0] / CHUNK) + 0.5) * CHUNK, cy: (Math.floor(ring[0][1] / CHUNK) + 0.5) * CHUNK });
       return c;
     };
     real.forEach((b, i) => {
       const area = Math.abs(ringArea(b.ring)), t = b.tags;
-      addBuilding(chunkOf(b.ring), field, b.ring, buildingHeight(t, area, i + 1), wallColor(t.building), i * 9.1);
+      const small = area < 260 && !t.levels && !t['building:levels'] && !t.height && [undefined, 'yes', 'house', 'detached', 'residential'].includes(t.building);
+      addBuilding(chunkOf(b.ring).out, field, b.ring, buildingHeight(t, area, i + 1), wallColor(t.building), i * 9.1, small);
     });
-    for (const b of this.filler) addBuilding(chunkOf(b.ring), field, b.ring, b.h, b.color, b.seed);
+    homes.forEach((o, i) => addHome(chunkOf(o.ring).out, field, o, i * 9.1 + 5));
+    for (const b of this.filler) addBuilding(chunkOf(b.ring).out, field, b.ring, b.h, b.color, b.seed, b.h < 9);
 
     const facade = this.facade = facadeTextures(low);
     const m = this.material = new THREE.MeshStandardMaterial({
@@ -163,24 +261,13 @@ export class Buildings {
       vertexColors: true, roughness: 0.78, metalness: 0.02,
     });
     this.hole = { cam: { value: new THREE.Vector3() }, player: { value: new THREE.Vector3(1e9, 1e9, 1e9) }, radius: { value: 20 } };
-    m.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, { uHoleCam: this.hole.cam, uHolePlayer: this.hole.player, uHoleR: this.hole.radius });
-      sh.vertexShader = 'varying vec3 vHoleW;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  vHoleW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-      sh.fragmentShader = 'varying vec3 vHoleW; uniform vec3 uHoleCam; uniform vec3 uHolePlayer; uniform float uHoleR;\n' + sh.fragmentShader.replace('void main() {', `void main() {
-  { vec3 seg = uHolePlayer - uHoleCam; float L = length(seg); vec3 dir = seg / max(L, 1e-3); float t = dot(vHoleW - uHoleCam, dir);
-    if (t > 0.0 && t < L - 1.5) { float r = length(vHoleW - (uHoleCam + dir * t)), k = smoothstep(uHoleR, uHoleR * .55, r);
-      float n = fract(sin(dot(floor(gl_FragCoord.xy), vec2(12.9898, 78.233))) * 43758.5453); if (k > n) discard; } }`);
-    };
+    m.onBeforeCompile = (sh) => injectHole(sh, this.hole);
 
     this.group = new THREE.Group();
     this.group.name = 'buildings';
     this.chunks = [];
     for (const c of chunks.values()) {
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.Float32BufferAttribute(c.pos, 3));
-      g.setAttribute('uv', new THREE.Float32BufferAttribute(c.uv, 2));
-      g.setAttribute('color', new THREE.Float32BufferAttribute(c.col, 3));
-      g.computeVertexNormals();
+      const g = c.out.geometry(); c.out = null;
       g.computeBoundingSphere();
       const mesh = new THREE.Mesh(g, m);
       mesh.castShadow = mesh.receiveShadow = true;

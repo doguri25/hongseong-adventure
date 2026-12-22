@@ -191,6 +191,7 @@ credits = [
     f"지도 데이터 © OpenStreetMap contributors ({game['license']}) {game['source']}",
     f"지형 {ts['attribution']} ({ts['source']})",
     bs['attribution'],
+    '건물 윤곽 일부 East Asian Buildings (Shi et al., doi:10.5281/zenodo.8174931, CC BY 4.0), Overture Maps 배포본을 가공',
     '건물·나무·가로등 등 장식 오브젝트는 실제 위치를 나타내지 않는 임의 배치이며 이름표가 없습니다.',
 ]
 world = {

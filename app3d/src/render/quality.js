@@ -1,17 +1,18 @@
 // Quality presets and pure helpers (no Three.js). Pokju-style: resolution first, then bloom, then the heavier steps.
 // props: geometry budgets for world/props.js — trees per 2 km chunk and the radii (m) they stream in / drop out,
-// the radius (m) around the camera target that gets street lamps, and whether lamps cast shadows.
+// the radius (m) around the camera target that gets street lamps, and whether lamps cast shadows; near, step, nearShadow:
+// world/greenery.js, how far (m) the dense greenery reaches, m between its trees, and whether those cast shadows.
 // terrainLod: distances (m) where terrain chunks switch from 25 m to 50 m and from 50 m to 100 m spacing.
 // ground: painted ground texture sizes (px) for the county-wide base level and the near level (fixed at boot).
 export const QUALITY = {
   high: { label: '높음', dpr: 2, cap: 2.6e6, shadow: 2048, bloom: true, msaa: 4,
-    props: { treeCap: 1200, treeLoad: 4000, treeDrop: 5000, lampRadius: 2000, lampShadow: true },
+    props: { treeCap: 2400, treeLoad: 4000, treeDrop: 5000, lampRadius: 2000, lampShadow: true, near: 760, step: 14, nearShadow: true },
     terrainLod: [3000, 8000], ground: { base: 4096, near: 2048 } },
   medium: { label: '보통', dpr: 1.5, cap: 1.8e6, shadow: 2048, bloom: true, msaa: 2,
-    props: { treeCap: 900, treeLoad: 3200, treeDrop: 4200, lampRadius: 1600, lampShadow: false },
+    props: { treeCap: 1700, treeLoad: 3200, treeDrop: 4200, lampRadius: 1600, lampShadow: false, near: 600, step: 15.5, nearShadow: true },
     terrainLod: [2500, 6500], ground: { base: 2048, near: 2048 } },
   low: { label: '낮음', dpr: 1.25, cap: 1.2e6, shadow: 1024, bloom: false, msaa: 0,
-    props: { treeCap: 450, treeLoad: 2400, treeDrop: 3200, lampRadius: 1200, lampShadow: false },
+    props: { treeCap: 800, treeLoad: 2400, treeDrop: 3200, lampRadius: 1200, lampShadow: false, near: 420, step: 19, nearShadow: false },
     terrainLod: [2000, 5000], ground: { base: 2048, near: 1024 } },
 };
 export const STORE_KEY = 'hongseong-3d-v1';

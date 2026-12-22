@@ -32,6 +32,16 @@ export function decodeFeatures(json) {
   });
 }
 
+// homes.json (tools/3d/prepare_homes.mjs): [{kind, h, ring, bounds, deco}], the first `real` from real footprints, the
+// rest decoration. h: wall height (m); rings have no repeated end.
+export function decodeHomes(json) {
+  const q = json.q ?? 0.1;
+  return json.items.map((it, i) => {
+    const ring = walk(it.slice(2), q);
+    return { kind: json.kinds[it[0]], h: it[1] * q, ring, bounds: boundsOf(ring), deco: i >= json.real };
+  });
+}
+
 export function decodeBuildings(json) {
   const q = json.q ?? 0.1;
   return json.items.map((it) => {
