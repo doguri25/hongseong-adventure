@@ -19,7 +19,8 @@ export function minimapPoint(dx, dy, yaw, k) {
  * createMinimap(canvas, {image, world:{w,h}, places, found}) -> {draw(player, target, yaw), resize(), ready, image}
  * image: URL or loaded image; places: [{id, point:[x,y]}]; found(): the discovered ids (array or Set) for dot colours.
  * draw: player {x, y, heading, mode}; target [x,y] | null; yaw the camera yaw in radians; friends (class play):
- * [{x, y, color}], each a coloured dot, those farther than the map shows on its rim.
+ * [{x, y, color}], each a coloured dot, those farther than the map shows on its rim (goal: a larger one with a ring);
+ * flags: place id -> the colour of the flag there.
  */
 export function createMinimap(canvas, { image, world, places = [], found = () => [] } = {}) {
   const win = canvas.ownerDocument?.defaultView || globalThis;
@@ -35,7 +36,7 @@ export function createMinimap(canvas, { image, world, places = [], found = () =>
     if (css && canvas.width !== px) { canvas.width = px; canvas.height = px; key = ''; }
   }
 
-  function draw(player, target, yaw, friends = null) {
+  function draw(player, target, yaw, friends = null, flags = null) {
     if (!canvas.width) resize();
     const size = canvas.width;
     if (!size) return;
@@ -44,7 +45,7 @@ export function createMinimap(canvas, { image, world, places = [], found = () =>
     if (Math.abs(radius - goal) < 2) radius = goal;
     const R = size / 2, k = R / radius, ids = found(), nFound = ids.length ?? ids.size ?? 0;
     const q = (v) => Math.round(v * k * 2);   // half-pixel steps
-    const next = [ready, size, q(player.x), q(player.y), Math.round(yaw * 400), Math.round((player.heading || 0) * 100), Math.round(radius), target ? q(target[0]) + ',' + q(target[1]) : '', nFound, friends ? friends.map((f) => q(f.x) + ',' + q(f.y)).join(';') : ''].join('|');
+    const next = [ready, size, q(player.x), q(player.y), Math.round(yaw * 400), Math.round((player.heading || 0) * 100), Math.round(radius), target ? q(target[0]) + ',' + q(target[1]) : '', nFound, friends ? friends.map((f) => q(f.x) + ',' + q(f.y)).join(';') : '', flags?.size ? [...flags.values()].join('') : ''].join('|');
     if (next === key) return;
     key = next;
     ctx = ctx || canvas.getContext('2d');
@@ -72,9 +73,9 @@ export function createMinimap(canvas, { image, world, places = [], found = () =>
     for (const p of places) {
       const dx = p.point[0] - player.x, dy = p.point[1] - player.y;
       if (dx * dx + dy * dy > r2) continue;
-      const on = has(p.id);
-      x.beginPath(); x.arc(dx * k, dy * k, on ? dot * 0.8 : dot, 0, TAU);
-      x.fillStyle = on ? '#22e1ff' : '#ffffff'; x.fill();
+      const on = has(p.id), flag = flags?.get(p.id);
+      x.beginPath(); x.arc(dx * k, dy * k, flag ? dot * 1.25 : on ? dot * 0.8 : dot, 0, TAU);
+      x.fillStyle = flag || (on ? '#22e1ff' : '#ffffff'); x.fill();
       x.lineWidth = Math.max(1, dot * 0.45); x.strokeStyle = 'rgba(11, 12, 24, .7)'; x.stroke();
     }
 
@@ -82,8 +83,9 @@ export function createMinimap(canvas, { image, world, places = [], found = () =>
       let dx = (f.x - player.x) * k, dy = (f.y - player.y) * k;
       const d = Math.hypot(dx, dy), edge = R - size * 0.05, out = d > edge;
       if (out) { dx *= edge / d; dy *= edge / d; }
-      x.beginPath(); x.arc(dx, dy, dot * (out ? 1.1 : 1.7), 0, TAU); x.fillStyle = f.color; x.fill();
+      x.beginPath(); x.arc(dx, dy, dot * (f.goal ? 2 : out ? 1.1 : 1.7), 0, TAU); x.fillStyle = f.color; x.fill();
       x.lineWidth = Math.max(1.5, dot * 0.6); x.strokeStyle = '#fff'; x.stroke();
+      if (f.goal) { x.beginPath(); x.arc(dx, dy, dot * 3.2, 0, TAU); x.strokeStyle = f.color; x.stroke(); }
     }
 
     // target pin: on the map, or pinned to the rim in its direction

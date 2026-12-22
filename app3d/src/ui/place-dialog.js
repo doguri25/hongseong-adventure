@@ -87,7 +87,8 @@ export function latecomer(scrim) {
 
 /**
  * A question of class play: [the kicker, the question, its answers as big buttons]. q: class/engine.js asQuestion; one
- * press answers: every button is off, the right one is marked (and the wrong one pressed), then answered(right). h:
+ * press answers: every button is off, the right one is marked (and the wrong one pressed; a question with a hint comes
+ * again, so then the right one stays hidden), then answered(right). h:
  * dom.js el; id: the question's own id on the page.
  */
 export function quizParts(h, q, answered, id = 'quiz-question') {
@@ -97,7 +98,7 @@ export function quizParts(h, q, answered, id = 'quiz-question') {
       if (options.dataset.done) return;
       options.dataset.done = '1';
       if (!o.ok) e.currentTarget.classList.add('wrong');
-      [...options.children].forEach((b, k) => { b.disabled = true; if (q.options[k].ok) b.classList.add('correct'); });
+      [...options.children].forEach((b, k) => { b.disabled = true; if (q.options[k].ok && (o.ok || !q.hint)) b.classList.add('correct'); });
       answered(!!o.ok);
     } }, h('b', { 'aria-hidden': 'true' }, String(i + 1)), put(h('span', {}), o.text))));
   return [h('span', { className: 'q-kick' }, q.tag), put(h('h3', { className: 'q-text', id }), q.text), options];
@@ -120,7 +121,7 @@ export function quizParts(h, q, answered, id = 'quiz-question') {
  *   narrator            {speak(text), cancel(), speaking?, label?} (P21; ctl.narrator)
  *   game                class play's rules for a place (class/play.js), in place of the discoveries and rewards:
  *                       {offer(place) -> {ok, text, button}, read(place) -> was its story read before, quiz(place) ->
- *                       {tag, text, options: [{text, ok}], why, html}, answer(place, right) -> {gain, lines}}
+ *                       {tag, text, options: [{text, ok}], why, hint, html}, answer(place, right) -> {gain, lines, wait}}
  */
 export function createPlaceDialog(doc, ctx = {}) {
   const { getState, onChange, onAnswer, onGo, onJournal, onClose, game = null } = ctx;
@@ -167,7 +168,7 @@ export function createPlaceDialog(doc, ctx = {}) {
     body.replaceChildren(
       h('div', { className: 'meta' }, h('img', { className: 'guide', src: GUIDE, alt: '', decoding: 'async' }), h('span', { className: 'speaker' }, '길잡이 · 다정 선생님'), h('span', { className: 'page-num' }, `${view.page + 1} / ${n}`)),
       speech,
-      h('p', { className: 'reward' }, game ? gameLine(p) : rewardLine(getState(), p, view)));
+      h('p', { className: 'reward', id: 'place-reward' }, game ? gameLine(p) : rewardLine(getState(), p, view)));
     show('story',   // the tools under the page, then ← 이전 and the next step at the foot
       canSpeak ? button('▷ 설명 읽기', { id: 'read-aloud', tool: true, onClick: () => read(speech) }) : null,
       canSpeak && typeof narrator.label === 'string' ? h('span', { className: 'voice-status', id: 'voice-status' }, narrator.label) : null,
@@ -177,6 +178,25 @@ export function createPlaceDialog(doc, ctx = {}) {
       spacer(),
       ...(game ? gameNext(p, last) : [button(last ? '발견 퀴즈 →' : '다음 이야기 →', { id: 'next-page', primary: true, onClick: () => (last ? toQuiz() : turn(1)) })]));
     refreshVoice();
+    if (game) follow(p, last);
+  }
+  // class play: what the place offers changes while its story is open (a wait runs out, a friend plants a flag)
+  let ticking = 0;
+  const every = (ms, f) => { clearInterval(ticking); ticking = setInterval(() => { if (view.open) f(); else clearInterval(ticking); }, ms); };
+  function follow(p, last) {
+    let was = JSON.stringify([game.offer(p).ok, game.offer(p).button]);
+    every(300, () => {
+      const line = $('place-reward');
+      if (view.place !== p || panel.dataset.view !== 'story' || !line) return;
+      const text = gameLine(p), now = JSON.stringify([game.offer(p).ok, game.offer(p).button]);
+      if (line.textContent !== text) line.textContent = text;
+      if (now === was) return;
+      was = now;
+      const id = doc.activeElement?.id, old = [$('to-quiz'), $('next-page')].filter((b) => b && footer.contains(b)), next = gameNext(p, last).filter(Boolean);
+      if (!old.length || !next.length) return;
+      old[0].before(...next); for (const b of old) b.remove();
+      if (id === 'to-quiz' || id === 'next-page') focus($(id) || next.at(-1));
+    });
   }
   // class play: the quiz waits behind the last page, or beside every page once the story has been read
   const gameLine = (p) => (view.physical || !game.offer(p).ok ? game.offer(p).text : '직접 찾아가면 퀴즈를 풀 수 있어요');
@@ -215,7 +235,7 @@ export function createPlaceDialog(doc, ctx = {}) {
   // ---- the discovery quiz
   const reread = () => { click(); view.page = 0; renderStory(); focus($('next-page')); };
   function toQuiz() { hush(); click(); if (game) renderGameQuiz(); else renderQuiz(); }
-  // class play: one try, the answers in this explorer's own order, the right one shown afterwards
+  // class play: the answers in a new order every time; after a wrong one a hint and, once the wait is over, another try
   function renderGameQuiz() {
     const p = view.place;
     if (!game.offer(p).ok) { renderStory(); return; }   // a friend's flag came first
@@ -225,13 +245,20 @@ export function createPlaceDialog(doc, ctx = {}) {
       onAnswer?.({ correct: right, gain: r.gain });
       sound.play(right ? 'correct' : 'retry');
       feedback.hidden = false; feedback.dataset.tone = right ? 'ok' : 'no';
-      feedback.replaceChildren(right ? `정답이에요!${r.gain ? ` +${r.gain}점` : ''}` : '아쉬워요.', h('span', { className: 'line' }, q.why), ...r.lines.map((l) => h('span', { className: 'line' }, l)));
-      footer.replaceChildren(spacer(), button('계속 탐방하기', { id: 'continue-walk', primary: true, onClick: () => { click(); close(); } }));
-      focus($('continue-walk'));
+      feedback.replaceChildren(right ? `정답이에요!${r.gain ? ` +${r.gain}점` : ''}` : `아쉬워요.${r.gain ? ` ${r.gain}점` : ''}`, h('span', { className: 'line' }, right || !q.hint ? q.why : `힌트: ${q.hint}`), ...r.lines.map((l) => h('span', { className: 'line' }, l)));
+      const on = button('계속 탐방하기', { id: 'continue-walk', primary: right, onClick: () => { click(); close(); } });
+      if (right) footer.replaceChildren(spacer(), on); else footer.replaceChildren(p.pages?.length ? button('이야기 다시 보기', { id: 'reread', onClick: reread }) : '', spacer(), on, retry(p));
+      focus(on);
       feedback.scrollIntoView?.({ block: 'nearest' });
     }), feedback));
     show('quiz', button('이야기 다시 보기', { id: 'reread', onClick: reread }), spacer());
     focus(body.querySelector('.options button'));
+  }
+  function retry(p) {   // counts down, then opens the quiz again
+    const b = button('', { id: 'quiz-again', primary: true, disabled: true, onClick: toQuiz });
+    const show = () => { const o = game.offer(p), t = o.ok ? '다시 풀기 →' : o.button; if (b.textContent !== t) b.textContent = t; b.disabled = !o.ok; };
+    show(); every(250, show);
+    return b;
   }
   function renderQuiz() {
     const p = view.place, state = getState(), q = p.quiz;

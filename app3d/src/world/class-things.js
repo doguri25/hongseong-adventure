@@ -1,9 +1,11 @@
 // What lies in the world for a class: flags at the places won, the shared chests (their ring shows where two must stand),
 // the small boxes under their pillars of light and the specialties of 홍성 to pick up. All instanced, and only what is
-// near the camera is handed to the GPU. A game's decoration: nothing here is a real thing at a real place.
+// near the camera is handed to the GPU. A 돌발 미션 that calls everybody to a place has a tall pillar of light there and a
+// low curtain of light round it. A game's decoration: nothing here is a real thing at a real place.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { toRender } from '../frame.js';
+import { ARRIVE } from '../class/surprise.js';
 
 const FAR = { box: 3200, chest: 4200, pick: 1100, flag: 5000 };   // m from the camera
 export const PAIR = 55;   // m: how near a shared chest two must stand
@@ -58,6 +60,8 @@ export class ClassThings {
     const cloth = new THREE.PlaneGeometry(24, 15, 8, 1).translate(12.6, 45, 0), p = cloth.attributes.position;
     for (let i = 0; i < p.count; i++) p.setZ(i, Math.sin((p.getX(i) / 24) * Math.PI * 2) * 1.6);
     cloth.computeVertexNormals();
+    const gold = light.clone(); gold.color.set(0xffd45e);
+    this.beacon = new THREE.Mesh(mergeGeometries([pillar(20, 1500), new THREE.CylinderGeometry(ARRIVE, ARRIVE, 90, 48, 1, true).translate(0, 25, 0)]), gold); this.beacon.name = 'mission-beacon'; this.beacon.visible = false; this.beacon.renderOrder = 4; this.group.add(this.beacon);
     inst('mCloth', cloth, new THREE.MeshLambertMaterial({ side: THREE.DoubleSide }), 240, true);
   }
   _spot(o) { const [X, Z] = toRender(o.x, o.y); return Object.assign(o, { X, Z, Y: this.field.renderY(o.x, o.y), turn: ((o.x * 7 + o.y * 13) % 628) / 100 }); }
@@ -65,6 +69,8 @@ export class ClassThings {
   place({ boxes = [], chests = [], picks = [] }) { this.boxes = boxes.map((b) => this._spot(b)); this.chests = chests.map((b) => this._spot(b)); this.picks = picks.map((b) => this._spot(b)); this.dirty = true; }
   /** flags [{x, y, color}]: all of them, whenever they change. */
   setFlags(flags) { this.flags = flags.map((f) => this._spot(f)); this.dirty = true; }
+  /** Where a mission calls to, {x, y}, or null. */
+  setBeacon(at) { this.beacon.visible = !!at; if (at && (at.x !== this.goal?.x || at.y !== this.goal?.y)) { this.goal = at; const o = this._spot({ ...at }); this.beacon.position.set(o.X, o.Y, o.Z); } }
   take(o) { o.gone = true; this.dirty = true; }
   open(key) { const c = this.chests.find((x) => x.key === key); if (c && !c.opened) { c.opened = true; this.dirty = true; } return c; }
   clear() { this.boxes = []; this.picks = []; this.chests = []; this.dirty = true; }

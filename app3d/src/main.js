@@ -346,7 +346,7 @@ async function boot() {
   G.dialog = createPlaceDialog(document, {
     root: $('app'), returnFocus: canvas, getState: () => state, onChange: () => { refreshStats(); save(); },
     onGo: (p) => ctl.goTo(p.id), onJournal: () => ctl.open(CLASS ? 'klass' : 'menu', { tab: 'journal' }), onClose: () => ctl.close(), game: klass?.game,
-    onAnswer: (r) => (r.correct ? notify('정답!', klass ? (r.gain ? `+${r.gain}점` : '') : r.coins ? `+${r.coins}금화` : '복습 완료', 'ok') : klass ? notify('아쉬워요', '', 'danger') : notify('다시 생각해 봐요', '', 'danger')),
+    onAnswer: (r) => (r.correct ? notify('정답!', klass ? (r.gain ? `+${r.gain}점` : '') : r.coins ? `+${r.coins}금화` : '복습 완료', 'ok') : klass ? notify('아쉬워요', r.gain ? `${r.gain}점` : '', 'danger') : notify('다시 생각해 봐요', '', 'danger')),
     sound: ctl.sound, narrator: ctl.narrator,   // P21: one wiring point for GameAudio / Narrator
   });
   // the controller's npc, ferry, help, about and qr dialogs (P26: 자료 출처 is the help at its sources tab)
@@ -486,7 +486,7 @@ function tick(dt, t, still = dt, draw = true) {
   G.post.current.setSpeed(G.speedFx);
   hud.compass(G.cam.yaw);
   hud.speed(player.speed, gaugeMax(), G.voyage ? 'boat' : player.mode);
-  G.minimap.draw(player, G.travel.target || G.missionPoint, G.cam.yaw, G.klass?.minimapFriends);
+  G.minimap.draw(player, G.travel.target || G.missionPoint, G.cam.yaw, G.klass?.minimapFriends, G.klass?.minimapFlags);
 
   // actors and world layers
   G.actors.update(player, cr, still, t, field);

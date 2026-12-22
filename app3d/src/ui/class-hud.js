@@ -1,13 +1,14 @@
 // What class play adds to the HUD: 점수 and 도장 (or 보물, 내 땅) in the two chips, the three greetings under them, the
-// names over the explorers' heads, the sheet over everything while the teacher has stopped the class, and the confetti.
+// names over the explorers' heads, the strip of a 돌발 미션 in the mission card, the sheet over everything while the teacher has stopped the class, and the confetti.
 import * as THREE from 'three';
 import { el } from './dom.js';
 import { TITLES } from '../class/engine.js';
+import { clock } from '../class/options.js';
 
 export const EMOTES = [[1, '안녕'], [2, '박수'], [3, '여기야!']];
 const SAYS = ['', '안녕!', '짝짝짝!', '여기야!'], MAX_TAGS = 24, NEAR = 1700, CALL = 6500;   // m from the camera a name shows; 「여기야!」 from afar
 
-export function createClassHud(doc, { link, onEmote }) {
+export function createClassHud(doc, { link, onEmote, onGuide }) {
   const $ = (id) => doc.getElementById(id), app = $('app'), v = new THREE.Vector3();
   const set = (node, t) => { if (node.textContent !== t) node.textContent = t; };
   doc.documentElement.classList.add('class-play');
@@ -22,6 +23,11 @@ export function createClassHud(doc, { link, onEmote }) {
   const emotes = el('div', { className: 'hud-row cls-emotes', role: 'group', 'aria-label': '친구들에게 인사', hidden: true }, EMOTES.map(([k, label]) => el('button', { type: 'button', className: 'chip', dataset: { emote: String(k) }, onclick: () => onEmote(k) }, label)));
   if (link.on('n') && link.on('o')) doc.querySelector('.hud-tl').append(emotes);
 
+  const kick = el('span'), time = el('span', { className: 'time' }), line = el('b', { role: 'status' }), way = el('button', { type: 'button', className: 'btn', id: 'event-go', hidden: true, onclick: () => goal && onGuide(goal) }, '길 안내');
+  const strip = el('div', { className: 'cls-event', id: 'class-event', hidden: true }, el('div', { className: 'txt' }, el('small', {}, kick, ' ', time), line), way);
+  let goal = null;
+  $('mission').append(strip);
+
   const layer = el('div', { className: 'cls-tags', 'aria-hidden': 'true' }), pool = [];
   $('c').after(layer);
   const tagAt = (i) => pool[i] || (pool[i] = (() => { const t = { box: el('div', { className: 'cls-tag' }), say: el('i'), rank: el('b'), name: el('span'), title: el('small') }; t.box.append(t.say, el('div', {}, t.rank, t.name, t.title)); layer.append(t.box); return t; })());
@@ -35,6 +41,14 @@ export function createClassHud(doc, { link, onEmote }) {
       $('found-btn').setAttribute('aria-label', `점수 ${score}점, ${label} ${count}${goal ? `, 반 전체 ${goal.total} / ${goal.target}` : ''}. 우리 반 열기`);
       $('found-bar').parentNode.hidden = !goal;
       if (goal) $('found-bar').style.setProperty('--v', Math.min(100, (goal.total / goal.target) * 100) + '%');
+    },
+    /** view: class/play.js event(), or null: nothing out of the ordinary now. */
+    event(view) {
+      strip.hidden = !view; goal = view?.target?.id || null;
+      if (!view) { set(line, ''); return; }
+      set(kick, view.kick); set(time, clock(view.time)); set(line, view.text); strip.classList.toggle('on', view.on);
+      strip.style.setProperty('--v', Math.round((view.time / view.of) * 100) + '%');
+      way.hidden = !goal; if (goal) way.setAttribute('aria-label', `돌발 미션 길 안내: ${view.target.name}`);
     },
     playing(on) { emotes.hidden = !on; },
     freeze(on) { sheet.hidden = !on; app.inert = on; },

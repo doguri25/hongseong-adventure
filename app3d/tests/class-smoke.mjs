@@ -1,15 +1,16 @@
 // The browser check of class play (학급 접속): a teacher's page and two students on the built site (dist/), against the
 // stand-in for the class services (fake-rtdb.mjs), so nothing leaves this machine.
-//   npm run build && SMOKE_OUT=<dir> SMOKE_ONLY=lesson,modes,phone,land,tablet node app3d/tests/class-smoke.mjs
+//   npm run build && SMOKE_OUT=<dir> SMOKE_ONLY=lesson,modes,call,phone,land,tablet node app3d/tests/class-smoke.mjs
 // lesson: 선생님 화면 → QR → both come in, see each other, greet, open a chest together, stamp, talk to a villager, are
 // stopped, called together, one reloads and one leaves, the end and the ranking. modes: 보물찾기 and 땅 뺏기 in one game.
+// call: the 돌발 미션, from the notice to the place it calls to and the points there.
 // phone, land, tablet: the start, HUD, 우리 반 and end on a phone (both ways round) and a tablet; phone also the teacher's page. Exit code 1 when a check failed.
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath } from 'node:url'; import { createRequire } from 'node:module';
 import { start } from './fake-rtdb.mjs';
 const require = createRequire(import.meta.url), { chromium } = (() => { try { return require('playwright'); } catch { return createRequire('/opt/')('playwright'); } })();
 
 const DIST = path.resolve(fileURLToPath(import.meta.url), '../../../dist'), SUB = '/hongseong-adventure/', OUT = process.env.SMOKE_OUT || path.join(process.cwd(), 'class-smoke');
-const ONLY = (process.env.SMOKE_ONLY || 'lesson,modes,phone,land,tablet').split(',');
+const ONLY = (process.env.SMOKE_ONLY || 'lesson,modes,call,phone,land,tablet').split(',');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.glb': 'model/gltf-binary' };
 const site = http.createServer((q, r) => {
   let p = decodeURIComponent(q.url.split('?')[0]); if (p.startsWith(SUB)) p = p.slice(SUB.length); if (!p || p.endsWith('/')) p += 'index.html';
@@ -59,7 +60,7 @@ async function lesson() {
   const db = await start(), T = await page(db, 'teacher', BASE + 'teacher.html', { viewport: { width: 1280, height: 900 } });
   check(await T.textContent('#scope').then((t) => t.startsWith('홍성읍 안의 장소만')), 'the teacher page opens with 홍성읍 and 미션 탐방 chosen');
   await T.click('#r [data-v="홍성읍"]'); check(await T.getAttribute('#r [data-v="홍성읍"]', 'aria-pressed') === 'true', 'the last 읍·면 cannot be switched off');
-  await T.click('#r [data-v="홍북읍"]'); await T.click('#g [data-v="t"]'); await T.click('#x [data-v="q"]'); await T.click('#x [data-v="e"]'); await T.click('#make');   // no 돌발 퀴즈 or 깜짝 임무: they come at chance times
+  await T.click('#r [data-v="홍북읍"]'); await T.click('#g [data-v="t"]'); await T.click('#x [data-v="q"]'); await T.click('#x [data-v="e"]'); await T.click('#make');   // no 돌발 퀴즈 or 돌발 미션: they come at times of their own
   const link = await T.inputValue('#link'), q = new URL(link).searchParams, room = q.get('room');
   check(link.startsWith(BASE + '?') && q.get('g') === 'mt' && q.get('r') === '홍성읍,홍북읍' && /^HS[A-Z2-9]{5}$/.test(room) && !q.get('x').includes('q'), 'QR 만들기 makes the class link ' + decodeURIComponent(link.slice(BASE.length)));
   check(await T.locator('#qr svg path').count() > 0 && (await T.textContent('#sum')) === '홍성읍·홍북읍 · 미션 탐방 + 도장 모으기 · 15분', 'the QR and the summary line stand beside it');
@@ -100,8 +101,18 @@ async function lesson() {
   const one = await visit(A, true); check(one.said.startsWith('정답이에요! +'), `a right answer at ${one.name}: "${one.said.slice(0, 60)}"`); await shot(A, 'quiz'); await A.click('#continue-walk'); await idle(A);
   check(!!(await until(() => db.at(`rooms/${room}/flags/p${one.index}`) || Object.keys(db.at(`rooms/${room}/flags`) || {}).length)), 'the first in the class plants a flag there');
   check(!!(await until(async () => (await A.textContent('#found-btn')).replace(/\s+/g, ' ').includes('도장 1 · 반 1/'), 6000)), 'the HUD counts the stamp and the class goal: ' + (await A.textContent('#found-btn')).trim()); await wait(700); await shot(A, 'flag');
-  const two = await visit(A, false); check(two.said.startsWith('아쉬워요.'), `a wrong answer at ${two.name} is told kindly`); await A.click('#continue-walk'); await idle(A);
-  check((await inGame(A, '(G, K, id) => K.E.offer(G.places.find((p) => p.id === id)).ok', two.id)) === false, 'and that place cannot be tried again');
+  const was = await inGame(A, '(G, K) => K.E.score()'), two = await visit(A, false); check(two.said.startsWith('아쉬워요. -20점') && two.said.includes('힌트: '), `a wrong answer at ${two.name} costs 20 points and gives a hint: "${two.said.slice(0, 80)}"`);
+  check((await inGame(A, '(G, K) => K.E.score()')) === was - 20 && !(await A.locator('#place-dialog .options .correct').count()), 'the score is 20 less and the right answer stays hidden');
+  check(await A.isDisabled('#quiz-again') && /^\d+초 뒤에 다시 풀기$/.test(await A.textContent('#quiz-again')), 'the next try counts down: ' + await A.textContent('#quiz-again')); await wait(900); await shot(A, 'wrong');
+  await A.click('#reread'); check(/^\d+초 뒤에 다시 풀 수 있어요$/.test(await A.textContent('#place-reward')), 'the story tells the wait too'); await shot(A, 'wrong-story');
+  check(!!(await until(async () => await A.isVisible('#to-quiz') && (await A.textContent('#to-quiz')).includes('도장 퀴즈'), 30000)), 'and once it is over the quiz can be tried again'); await A.click('#to-quiz');
+  await A.click(`#place-dialog .options button >> nth=${await inGame(A, '(G, K, id) => K.game.quiz(G.places.find((p) => p.id === id)).options.findIndex((o) => o.ok)', two.id)}`); check((await A.textContent('#quiz-feedback')).startsWith('정답이에요! +'), 'right this time: the stamp is there after all'); await A.click('#continue-walk'); await idle(A);
+
+  // the flag A planted first is taken by B, for less
+  await inGame(B, '(G, K) => { for (const o of K.E.land.values()) o.t = Date.now() - 90000; }'); const mark = await inGame(B, '(G, K) => K.E.score()'), take = await visit(B, true, `(G, K, p) => p.id === ${JSON.stringify(one.id)}`); await shot(B, 'steal'); await B.click('#continue-walk');
+  check(!!(await until(() => inGame(B, '(G, K) => K.E.st.steals === 1'), 8000)), `B takes A's flag at ${take.name}`); const won = (await inGame(B, '(G, K) => K.E.score()')) - mark; check([70, 150, 350, 370, 450].includes(won), `for 50 points beside the place's own (${won})`);
+  check(!!(await until(async () => (await A.textContent('#toast')).includes('깃발을 뺏어 갔어요'), 9000)), 'A is told: ' + await A.textContent('#toast')); await shot(A, 'flag-lost');
+  const back = await inGame(A, '(G, K, id) => K.E.offer(G.places.find((p) => p.id === id))', one.id); check(!back.ok && /초 뒤에 도전/.test(back.text), 'and can take it back once its minute is over: ' + back.text);
   check(!!(await until(async () => /하늘\s*\d+점/.test(await T.textContent('#rank')) && /바다/.test(await T.textContent('#rank')), 9000)), 'the teacher\'s ranking shows both with their points');
 
   // a villager
@@ -129,7 +140,7 @@ async function lesson() {
   await inGame(A, '(G, K) => { K.E.st.t0 -= (K.E.st.left - 0.4) * 1000; }'); check(!!(await until(() => A.isVisible('#end-panel'))), 'when the time is up the end opens by itself');
   for (let i = 0; i < 3 && await A.isVisible('#end-panel .options'); i++) { await A.click('#end-panel .options button >> nth=0'); if (!i) await shot(A, 'review'); await A.click('#end-next'); await wait(200); }
   check(!!(await until(() => db.scores.length === 1)), 'the result is saved for the class'); check(!!(await until(async () => /우리 반 \d팀 가운데 \d등/.test(await A.textContent('#end-body')))), 'the ranking tells the place in the class'); await shot(A, 'result');
-  await A.click('#end-journal'); check((await A.locator('.cls-journal li').count()) === 1, '탐방 일지 lists the stamped place'); await shot(A, 'journal'); await A.click('#end-back'); await A.click('#end-free'); await idle(A);
+  await A.click('#end-journal'); check((await A.locator('.cls-journal li').count()) === 2, '탐방 일지 lists the stamped places'); await shot(A, 'journal'); await A.click('#end-back'); await A.click('#end-free'); await idle(A);
   check(!(await A.isVisible('.cls-emotes')) && /내 점수/.test(await A.textContent('#mission')), 'then the county is free to walk'); await A.click('#home-btn'); check(await A.isVisible('#end-panel'), 'and the home button shows the result again');
   check(!!(await until(async () => /마친 팀 1팀/.test(await T.textContent('#st')), 14000)), 'the teacher sees who finished');
   const own = await A.evaluate(() => JSON.parse(localStorage.getItem('hongseong-adventure-v1'))); check(own.coins === 777 && own.discovered.join() === 'library', 'the device\'s own save is as it was');
@@ -157,13 +168,35 @@ async function modes() {
   await db.close();
 }
 
+async function call() {
+  const db = await start(), link = BASE + '?g=t&r=' + encodeURIComponent('홍성읍') + '&min=15&x=nofwbpve&room=HSCALL', A = await page(db, 'A', link, { viewport: { width: 1280, height: 800 } });
+  await ready(A); await join(A, '누리', 0, 3); await closeKlass(A); await idle(A); check(!(await A.isVisible('#class-event')), 'no mission yet');
+  const at = (s) => inGame(A, `(G, K) => { K.E.setClock({ t0: Date.now() - ${s} * 1000 }); return K.E.surprise() && { kind: K.E.surprise().kind, text: K.E.surprise().text, place: K.E.surprise().place?.id }; }`);
+  const m = await at(97); check(m.kind === 'rush' && !!(await until(async () => (await A.textContent('#notice')).includes('돌발 미션!'), 8000)), 'a 돌발 미션 is announced: ' + m.text); await shot(A, 'call-notice');
+  check(await A.isVisible('#class-event') && (await A.textContent('#class-event')).includes(m.text) && /[12]:\d\d/.test(await A.textContent('#class-event')), 'and stands in the mission card with its time: ' + await A.textContent('#class-event'));
+  const goal = await inGame(A, '(G, K, id) => { const p = G.places.find((p) => p.id === id); window.__hs3d.teleport(p.point[0] - 700, p.point[1] + 900); G.cam.yaw = Math.atan2(700, 900); return p.point; }', m.place);
+  await wait(3500); await shot(A, 'call-far'); check(await inGame(A, '(G, K) => K.things.beacon.visible && K.minimapFriends.some((f) => f.goal)'), 'a pillar of light and a dot on the small map show the place');
+  await A.click('#event-go'); check((await inGame(A, '(G) => G.travel.target && [G.travel.target[0], G.travel.target[1]]'))?.every((v, i) => Math.abs(v - goal[i]) < 400), '길 안내 leads there');
+  const before = await inGame(A, '(G, K) => K.E.score()'); await inGame(A, '(G, K, g) => { G.held.clear(); window.__hs3d.teleport(g[0] + 90, g[1] + 60); }', goal);
+  check(!!(await until(() => inGame(A, '(G, K) => K.E.boostLeft() > 80'), 6000)) && (await inGame(A, '(G, K) => K.E.score()')) >= before + 50, 'whoever arrives has 50 points and earns three times as much'); await until(async () => (await A.textContent('#class-event')).includes('3배!'), 4000); await wait(600); await shot(A, 'call-there');
+  const p = await visit(A, true); check(p.said.startsWith('정답이에요! +300점') && p.said.includes('점수 3배!'), `a stamp is 300 there: "${p.said.slice(0, 60)}"`); await shot(A, 'call-quiz'); await A.click('#continue-walk'); await idle(A);
+  await inGame(A, '(G, K) => { K.E.st.boostEnd = 0; }'); const kinds = [];
+  for (const n of [1, 3, 5, 7, 9]) { const q = await at(97 + 180 * n); kinds.push(q.kind); check(!!(await until(async () => (await A.textContent('#class-event')).includes(q.text), 8000)), `the ${n + 1}. mission: ${q.text}`); if (n === 1) await shot(A, 'call-other'); }
+  check(new Set(kinds).size === 5, 'five kinds after one another: ' + kinds.join(', '));
+  await at(97 + 100); check(!!(await until(async () => !(await A.isVisible('#class-event')) || (await A.textContent('#class-event')).includes('오면'), 5000)), 'a mission met is gone from the card');
+  for (const c of browser.contexts()) await c.close();
+  await db.close();
+}
+
 async function device(name, width, height) {
-  const db = await start(), link = BASE + '?g=mtz&min=15&room=HSPHONE';
+  const db = await start(), link = BASE + '?g=mtz&min=15&x=nofwcbvgptdsre&room=HSPHONE';   // no 돌발 퀴즈: a slow device would meet it half way
   {
     const p = await page(db, name, link, { viewport: { width, height }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 }); await ready(p);
     const fit = await p.evaluate(() => { const r = document.getElementById('join-panel').getBoundingClientRect(), b = document.getElementById('join-go').getBoundingClientRect(), body = document.getElementById('join-body'); return { in: r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight + 1 && b.bottom <= innerHeight, wide: body.scrollWidth <= body.clientWidth + 1, small: [...document.querySelectorAll('#join-panel button:not([hidden]), #join-name')].filter((n) => { const q = n.getBoundingClientRect(); return q.width && (q.width < 43.5 || q.height < 43.5); }).length }; });
     check(fit.in && fit.wide && !fit.small, `${name}: the start fits, every button is 44 px or more ${JSON.stringify(fit)}`); await shot(p, name + '-join'); await join(p, name.slice(0, 6), 2, 8); await wait(700); await shot(p, name + '-klass'); await closeKlass(p); await idle(p); await wait(900);
     const bad = await overlaps(p, HUD); check(!bad.length, `${name}: nothing of the HUD lies on something else ${bad.join(', ')}`); await shot(p, name + '-hud');
+    await inGame(p, '(G, K) => K.E.setClock({ t0: Date.now() - 92000 })'); await p.waitForSelector('#class-event:visible'); await wait(3600);
+    const more = await overlaps(p, HUD), tap = await p.evaluate(() => { const r = document.getElementById('event-go').getBoundingClientRect(); return r.width >= 43.5 && r.height >= 43.5; }); check(!more.length && tap, `${name}: a 돌발 미션 fits into the mission card ${more.join(', ')}`); await shot(p, name + '-call');
     // passing a place: 탐방 lights up with its name and nothing stops; in a car and in a plane every button keeps its own room
     for (const [mode, file] of [['walk', 'pass'], ['car', 'car'], ['slowplane', 'plane']]) {
       const lit = await inGame(p, `async (G, K) => { const H = window.__hs3d, q = G.places.find((p) => K.E.offer(p).ok); H.closeDialogs(); H.teleport(q.x, q.y + 12); H.setMode('${mode}'); G.held.clear(); await new Promise((f) => setTimeout(f, ${mode === 'slowplane' ? 2500 : 1200})); return { mode: G.player.mode, tag: document.getElementById('visit-tag').hidden ? '' : document.getElementById('visit-tag').textContent, open: G.dialog.isOpen, paused: G.ctl.paused(), label: document.querySelector('#visit-btn .lbl').textContent }; }`);
@@ -180,7 +213,7 @@ async function device(name, width, height) {
   await db.close();
 }
 
-try { for (const [n, f] of Object.entries({ lesson, modes, phone: () => device('phone', 390, 844), land: () => device('land', 844, 390), tablet: () => device('tablet', 820, 1180) })) if (ONLY.includes(n)) await f(); } catch (e) { failed.push('stopped: ' + (e.stack || e)); console.log('FAIL stopped', e.stack || e); for (const c of browser.contexts()) for (const p of c.pages()) await shot(p, 'stopped-' + p.name).catch(() => {}); }
+try { for (const [n, f] of Object.entries({ lesson, modes, call, phone: () => device('phone', 390, 844), land: () => device('land', 844, 390), tablet: () => device('tablet', 820, 1180) })) if (ONLY.includes(n)) await f(); } catch (e) { failed.push('stopped: ' + (e.stack || e)); console.log('FAIL stopped', e.stack || e); for (const c of browser.contexts()) for (const p of c.pages()) await shot(p, 'stopped-' + p.name).catch(() => {}); }
 for (const e of errors) console.log('page error', e);
 check(!errors.length, 'no page reports an error');
 await browser.close(); site.close(); site.closeAllConnections?.();

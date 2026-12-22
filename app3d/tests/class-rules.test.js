@@ -5,7 +5,8 @@ import { PLACES } from '#game/content.js';
 import { classLink, classSearch, roomCode, AREAS, EXTRAS, COUNTY } from '../src/class/options.js';
 import { encodeAt, decodeAt, characterOf, CHARACTERS, COLORS, flagColor } from '../src/class/wire.js';
 import { playPlaces, groupOf, areaOf, clueOf, buildHunt, buildMissions, hintOf, scatter, seeded, specialOf, amounts } from '../src/class/plan.js';
-import { createEngine, POINTS, SHIELD, COOL, TITLES } from '../src/class/engine.js';
+import { createEngine, POINTS, SHIELD, WAITS, TITLES } from '../src/class/engine.js';
+import { surprises, raises, CYCLE, FIRST, RUSH_TIME, TIME, BOOST, BOOST_TIME } from '../src/class/surprise.js';
 import { EASY, FUNNY } from '../src/class/riddles.js';
 import { MODES as TRAVEL } from '../src/game/session.js';
 
@@ -81,17 +82,45 @@ function engine({ modes = 'm', regs = ['홍성읍'], extras = null, me = 'me0000
 }
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
-test('도장 모으기: 100 a place and 100 for the first flag, half where a friend was first; a wrong answer closes the place', async () => {
-  const g = engine({ modes: 't' }); g.start();
-  const [a, b, c] = g.E.play;
-  assert.equal(g.E.offer(a).ok, true);
+test('도장 모으기: 100 a place, 100 more for the first flag there, 50 for one taken from a friend', async () => {
+  const g = engine({ modes: 't', extras: ['f', 'w'] }); g.start();
+  const [a, b, c] = g.E.play, at = 1e12 + 1000;
+  assert.match(g.E.offer(a).text, /처음 맞히면 깃발을 꽂고 100점/);
   assert.equal(g.E.answer(a, true).gain, 100); await tick(); assert.equal(g.E.score(), 200, 'and the flag');
-  assert.deepEqual(g.puts.find((p) => p[0] === 'flags/' + a.index)[1], { n: '누리', c: 3 });
-  assert.equal(g.E.answer(a, true).gain, 0, 'once');
-  g.E.heard({ flags: { [b.index]: { n: '하늘', c: 1 } } });
-  assert.match(g.E.offer(b).text, /하늘 님이 먼저/); assert.equal(g.E.answer(b, true).gain, 50);
-  g.E.answer(c, false); assert.equal(g.E.offer(c).ok, false); assert.equal(g.E.st.wrong, 1);
-  assert.equal(g.E.score(), 250);
+  assert.deepEqual(g.puts.find((p) => p[0] === 'flags/' + a.index)[1], { n: '누리', c: 3, o: 'me00000000', t: { '.sv': 'timestamp' } });
+  assert.equal(g.E.answer(a, true).gain, 0, 'once'); assert.equal(g.E.offer(a).ok, false);
+  // a friend's flag just planted: the stamp only; an older one: taken with the same answer
+  g.E.heard({ flags: { [b.index]: { n: '하늘', c: 1, o: 'other00000', t: at }, [c.index]: { n: '하늘', c: 1, o: 'other00000', t: at - 90e3 } } });
+  assert.match(g.E.offer(b).text, /지금은 도장만/); assert.equal(g.E.answer(b, true).gain, 100); await tick(); assert.equal(g.E.score(), 300);
+  assert.match(g.E.offer(c).text, /하늘 님 깃발이 있어요. 맞히면 뺏고 50점/); g.E.answer(c, true); await tick();
+  assert.equal(g.puts.at(-1)[0], `flags/${c.index}_1`); assert.equal(g.E.score(), 450); assert.deepEqual([g.E.st.flags, g.E.st.steals, g.E.held()], [2, 1, 2]);
+  // the one still guarded: after a minute, with another question
+  assert.equal(g.E.offer(b).ok, false); assert.equal(g.E.offer(b).wait, SHIELD); g.go(SHIELD + 1);
+  assert.deepEqual([g.E.offer(b).ok, g.E.offer(b).again], [true, true]); assert.notEqual(g.E.question(b).text, b.quiz.question);
+  assert.equal(g.E.answer(b, true).gain, 0); await tick(); assert.equal(g.E.score(), 500); assert.match(g.said().at(-1), /하늘 님 깃발을 뺏었어요! \+50점/); assert.equal(g.E.st.got.length, 3, 'no second stamp');
+  // and taken from this explorer: told, and it can be taken back
+  g.E.heard({ flags: { [a.index + '_1']: { n: '하늘', c: 1, o: 'other00000', t: at + 61e3 } } });
+  assert.match(g.said().at(-1), /하늘 님이 「.+」 깃발을 뺏어 갔어요/); assert.equal(g.E.score(), 500, 'points once earned stay'); assert.equal(g.E.held(), 2);
+  g.go(SHIELD + 1); assert.equal(g.E.offer(a).ok, true);
+});
+
+test('a wrong answer takes 20 points and the quiz waits: 20 s, 40 s, then a minute; the right answer stays hidden', () => {
+  const g = engine({ modes: 't', extras: ['w'] }); g.start();
+  const [a, b] = g.E.play, q = g.E.question(a);
+  assert.ok(q.hint, 'a hint for the next try');
+  assert.deepEqual([g.E.answer(a, false).gain, g.E.score()], [0, 0], 'nothing to take yet, never below 0');
+  assert.deepEqual([g.E.offer(a).ok, g.E.offer(a).wait], [false, WAITS[0]]); assert.equal(g.E.answer(a, true).gain, 0, 'not while it waits');
+  assert.equal(g.E.answer(b, true).gain, 100);
+  for (const wait of [WAITS[1], WAITS[2], WAITS[2]]) { g.go(200); const r = g.E.answer(a, false); assert.deepEqual([r.gain, r.wait], [POINTS.wrong, wait]); g.go(wait - 1); assert.equal(g.E.offer(a).ok, false); }
+  assert.equal(g.E.score(), 40); g.go(1); assert.equal(g.E.offer(a).ok, true); assert.equal(g.E.answer(a, true).gain, 100); assert.equal(g.E.st.wrong, 4);
+  const free = engine({ modes: 't', extras: [] }); free.start(); free.E.answer(b, true); assert.equal(free.E.answer(a, false).gain, 0); assert.equal(free.E.score(), 100); assert.equal(free.E.offer(a).ok, false, 'the wait is there without the cost too');
+});
+
+test('the wait stands still while the class is stopped, and a reload does not end it', () => {
+  const g = engine({ modes: 't', extras: ['w'] }); g.start(); const a = g.E.play[0];
+  g.E.answer(a, false); g.go(5); g.E.heard({ ctl: { pause: true } }); g.go(100); assert.equal(g.E.offer(a).wait, 15); g.E.heard({ ctl: { pause: false } }); assert.equal(g.E.offer(a).wait, 15);
+  const h = engine({ modes: 't', extras: ['w'] }); h.E.restore(JSON.parse(JSON.stringify(g.E.snapshot()))); h.start(); assert.equal(h.E.offer(h.E.play[0]).wait, 15);
+  h.go(15); assert.equal(h.E.answer(h.E.play[0], false).wait, WAITS[1], 'and the second miss is still the second');
 });
 
 test('미션: 300 for each finished, 20 a place; the game ends when every mission is done', () => {
@@ -103,16 +132,16 @@ test('미션: 300 for each finished, 20 a place; the game ends when every missio
   g.E.settle(); assert.equal(g.E.st.over, true); assert.deepEqual(g.out.at(-1), ['over', { why: 'all' }]);
 });
 
-test('보물찾기: the clue moves on, a hint costs 60, another place is told so, a wrong answer loses that treasure', () => {
-  const g = engine({ modes: 'h', extras: [] }); g.start();
+test('보물찾기: the clue moves on, a hint costs 60, another place is told so, a wrong answer keeps the treasure for later', () => {
+  const g = engine({ modes: 'h', extras: ['w'] }); g.start();
   const hunt = g.E.hunt, other = g.E.play.find((p) => !hunt.includes(p));
   assert.equal(g.E.clue().n, 1);
   assert.match(g.E.answer(other, true).lines.join(), /단서의 그곳이 아니에요/);
   assert.equal(g.E.answer(hunt[0], true).gain, 300); assert.equal(g.E.clue().n, 2); assert.equal(g.out.at(-1)[0], 'clue');
   g.E.askHint({ x: 0, y: 0 }); g.E.askHint({ x: 0, y: 0 }); assert.equal(g.E.score(), 240); assert.match(g.E.clue().hint, /글자예요/);
-  assert.match(g.E.answer(hunt[1], false).lines.join(), /놓쳤어요/); assert.equal(g.E.clue().n, 3);
-  for (const p of hunt.slice(2)) g.E.answer(p, true);
-  g.E.settle(); assert.equal(g.E.st.over, true); assert.equal(g.E.found(), hunt.length - 1);
+  assert.equal(g.E.answer(hunt[1], false).gain, -20); assert.equal(g.E.clue().n, 2, 'the same clue'); g.go(WAITS[0]);
+  for (const p of hunt.slice(1)) g.E.answer(p, true);
+  g.E.settle(); assert.equal(g.E.st.over, true); assert.equal(g.E.found(), hunt.length); assert.equal(g.E.score(), 220 + 300 * (hunt.length - 1));
 });
 
 test('a hint points the right way', () => {
@@ -120,20 +149,22 @@ test('a hint points the right way', () => {
   assert.match(hintOf(p, { x: 1000, y: 5000 }, false), /북쪽으로 멀리/); assert.match(hintOf(p, { x: 900, y: 900 }, true), /^홍성읍에 있어요\. .*남동쪽으로 아주 가까워요/);
 });
 
-test('땅 뺏기: land is worth 100 while held, is safe for a minute, and can be taken back with another question', async () => {
-  const g = engine({ modes: 'z', extras: [] }); g.start();
+test('땅 뺏기: land is worth 100 while held, 50 when it was taken from a friend, is safe for a minute and can be taken back', async () => {
+  const g = engine({ modes: 'z', extras: ['w'] }); g.start();
   const p = g.E.play[0], key = String(p.index);
   g.E.answer(p, true); await tick();
   assert.equal(g.E.lands(), 1); assert.equal(g.E.score(), 100); assert.equal(g.E.offer(p).ok, false);
   const now = 1e12 + 1000;
   g.E.heard({ flags: { [key]: { n: '누리', c: 3, o: 'me00000000', t: now }, [key + '_1']: { n: '하늘', c: 1, o: 'other00000', t: now } } });
-  assert.equal(g.E.score(), 0); assert.match(g.said().at(-1), /하늘 님이 「.+」 땅을 가져갔어요/);
+  assert.equal(g.E.score(), 0); assert.match(g.said().at(-1), /하늘 님이 「.+」 땅을 뺏어 갔어요/);
   assert.match(g.E.offer(p).text, /초 뒤에 도전/); assert.equal(g.E.offer(p).ok, false);
-  g.go(SHIELD + 1); const o = g.E.offer(p); assert.deepEqual([o.ok, o.again], [true, true]);
-  const q = g.E.question(p); assert.equal(q.options.filter((x) => x.ok).length, 1); assert.notEqual(q.text, p.quiz.question);
-  g.E.answer(p, false); assert.match(g.E.offer(p).text, new RegExp(COOL + '초 뒤에 다시')); assert.equal(g.E.st.miss.length, 0, 'the place stays open');
-  g.go(COOL + 1); g.E.answer(p, true); await tick();
-  assert.equal(g.puts.at(-1)[0], 'flags/' + key + '_2'); assert.equal(g.E.lands(), 1); assert.equal(g.E.st.steals, 1); assert.equal(g.E.st.got.length, 1);
+  g.go(SHIELD + 1); const o = g.E.offer(p); assert.deepEqual([o.ok, o.again], [true, true]); assert.match(o.text, /뺏고 50점/);
+  const q = g.E.question(p); assert.equal(q.options.filter((x) => x.ok).length, 1); assert.notEqual(q.text, p.quiz.question); assert.equal(q.hint, '', 'another question comes next, so this one is answered');
+  g.E.answer(p, false); assert.equal(g.E.offer(p).wait, WAITS[0]);
+  g.go(WAITS[0]); g.E.answer(p, true); await tick();
+  assert.equal(g.puts.at(-1)[0], 'flags/' + key + '_2'); assert.deepEqual([g.E.lands(), g.E.score(), g.E.st.steals, g.E.st.got.length], [1, 50, 1, 1]);
+  g.E.answer(g.E.play[1], false); assert.equal(g.E.score(), 30, 'a wrong answer costs also the one who has only land');
+  g.E.finish('time'); g.E.heard({ flags: { [key + '_3']: { n: '하늘', c: 1, o: 'other00000', t: now + 500e3 } } }); assert.equal(g.E.close(), 30, 'what is held at the end counts');
 });
 
 test('two at once: the database takes one flag, the other is told', async () => {
@@ -150,19 +181,73 @@ test('the shared chest pays both once, boxes come from a bag, people and special
   let sum = 0; for (let i = 0; i < 10; i++) sum += g.E.openBox(false);
   assert.equal(sum, 50); assert.equal(g.E.st.duds, 3); assert.equal(g.E.score(), 150);
   assert.equal(g.E.greet('a'), 10); assert.equal(g.E.greet('a'), 0); assert.ok(g.E.riddleFor('a')); assert.equal(g.E.riddleAnswer('a', true), 20); assert.equal(g.E.riddleFor('a'), null);
+  assert.equal(g.E.riddleAnswer('b', false), 0, 'no cost where wrong answers cost nothing'); assert.equal(g.E.riddleFor('b'), null); assert.equal(g.E.riddleWait('b'), WAITS[0]); g.go(WAITS[0]); assert.ok(g.E.riddleFor('b'), 'another question after a while');
   for (let i = 0; i < 10; i++) g.E.pick('광천김');
   assert.equal(TITLES[g.E.st.title][1], '특산물 수집가'); assert.equal(g.E.score(), 280);
 });
 
-test('the clock: double points in the last minute, a surprise from the room\'s start, then the end', () => {
-  const g = engine({ modes: 't', extras: ['d', 'e', 'q'], mins: 5 }); g.E.setClock({ skew: 0, t0: 1e12 + 1000 }); g.start();
-  assert.equal(g.E.surprise(), null); g.go(95); assert.equal(g.E.surprise(), 'n');
-  const n = g.E.play.find((p) => groupOf(p) === 'n'), l = g.E.play.filter((p) => groupOf(p) === 'l');
-  assert.equal(g.E.answer(n, true).gain, 200); assert.equal(g.E.answer(l[0], true).gain, 100);
-  assert.ok(!g.out.some((o) => o[0] === 'pop')); g.go(1); g.go(80); assert.ok(g.out.some((o) => o[0] === 'pop'), 'a pop quiz after a while');
-  g.go(80); assert.equal(g.E.lastMinute(), true); assert.equal(g.E.answer(l[1], true).gain, 200);
-  g.go(60); assert.equal(g.E.st.over, true); assert.equal(g.E.st.time, 300); assert.equal(g.E.answer(l[2], true).gain, 0);
-  assert.equal(g.E.close(2, 3), g.E.score()); assert.equal(g.E.score(), 600); assert.equal(g.E.close(3, 3), 600, 'the review counts once');
+test('the clock: a pop quiz now and then, double points in the last minute, then the end', () => {
+  const g = engine({ modes: 't', extras: ['d', 'q'], mins: 5 }); g.start();
+  const [a, b, c, d] = g.E.play; assert.equal(g.E.answer(a, true).gain, 100); assert.equal(g.E.answer(b, true).gain, 100);
+  assert.ok(!g.out.some((o) => o[0] === 'pop')); g.go(1); g.go(80); assert.ok(g.out.some((o) => o[0] === 'pop'), 'a pop quiz after a while'); assert.equal(g.E.popAnswer(false), 0);
+  g.go(160); g.go(1); assert.equal(g.E.lastMinute(), true); assert.equal(g.out.filter((o) => o[0] === 'last').length, 1); assert.equal(g.E.answer(c, true).gain, 200);
+  g.go(60); assert.equal(g.E.st.over, true); assert.equal(g.E.st.time, 300); assert.equal(g.E.answer(d, true).gain, 0);
+  assert.equal(g.E.close(2, 3), g.E.score()); assert.equal(g.E.score(), 500); assert.equal(g.E.close(3, 3), 500, 'the review counts once');
+});
+
+// ---- 돌발 미션
+const ALL = EXTRAS.map((e) => e[0]), room0 = 1e12 + 1000;
+const missionsOf = ({ modes = 't', regs = ['홍성읍'], extras = ALL, room = 'HSTESTA', me = 'me00000000' } = {}) => {
+  const link = classLink(classSearch({ modes, regs, extras, room })), play = playPlaces(MAPPED, regs), hunt = link.has('h') ? buildHunt(play, { room, area: link.area, me, regs: link.regs }) : [];
+  return { play, hunt, at: surprises({ room, play, regs: link.regs, on: link.on, has: link.has, hunt }) };
+};
+
+test('돌발 미션: every other one calls to a place, the rest take turns; the same for the whole class, none that cannot be met', () => {
+  for (const regs of [AREAS, ['홍성읍'], ['은하면'], ['서부면', '결성면']]) for (const modes of ['m', 't', 'h', 'z', 'mthz']) {
+    const a = missionsOf({ modes, regs }), b = missionsOf({ modes, regs, me: 'bbbbbbbbbb' }), kinds = new Set();
+    for (let n = 0; n < 24; n++) {
+      const m = a.at(n); assert.deepEqual([m.kind, m.text, m.k], [b.at(n).kind, b.at(n).text, b.at(n).k], 'every device finds the same');
+      kinds.add(m.kind); assert.ok(m.k >= 2 && m.text.length <= 40 && m.text.includes(m.k + '배'), m.text);
+      if (n % 2 === 0) { assert.equal(m.kind, 'rush'); assert.ok(a.play.includes(m.place) && m.place.category !== '섬' && !a.hunt.includes(m.place), 'a place of the game, not over the sea, no treasure given away'); assert.match(m.text, /(으로|로) 오면 얻는 점수 3배$/); } else assert.notEqual(m.kind, 'rush');
+      if (m.group) assert.ok(a.play.some((p) => raises(m, 'place', p))); if (m.area) assert.ok(regs.includes(m.area));
+    }
+    assert.ok(kinds.has('flag') && kinds.has('goods') && kinds.has('folk') && kinds.has('chest')); assert.equal(kinds.has('area'), regs.length > 1 && modes !== 'z'); assert.equal(kinds.has('one'), modes !== 'z');
+  }
+  const bare = missionsOf({ modes: 'z', extras: ['e'] }); assert.equal(bare.at(1).kind, 'flag');
+  assert.notEqual(missionsOf({ room: 'HSOTHER' }).at(0).place.id + missionsOf({ room: 'HSOTHER' }).at(2).place.id, missionsOf().at(0).place.id + missionsOf().at(2).place.id, 'another class, other places');
+});
+
+test('돌발 미션: from 1:30 of every third minute; whoever arrives earns three times as much for a while', async () => {
+  const g = engine({ modes: 't', extras: ['e', 'f', 'p'], mins: 15 }); g.E.setClock({ skew: 0, t0: room0 }); g.start(); g.go(FIRST - 1);
+  const [a, b, c] = g.E.play; assert.equal(g.E.surprise(), null); assert.equal(g.E.arrive(), false);
+  g.go(1); const m = g.E.surprise(); assert.deepEqual([m.kind, Math.round(m.left)], ['rush', RUSH_TIME]); assert.equal(g.out.filter((o) => o[0] === 'surprise').length, 1);
+  assert.equal(g.E.answer(a, true).gain, 100, 'nothing yet for those on the way'); await tick(); assert.equal(g.E.score(), 200);
+  g.go(20); assert.equal(g.E.arrive(), true); assert.equal(g.E.arrive(), false, 'once'); assert.equal(g.E.score(), 250); assert.deepEqual(g.out.filter((o) => o[0] === 'boost').at(-1)[1], { k: BOOST, time: BOOST_TIME });
+  const kept = JSON.parse(JSON.stringify(g.E.snapshot())), h = engine({ modes: 't', extras: ['e', 'f', 'p'] }); h.E.restore(kept); h.start(); assert.equal(h.E.boostLeft(), BOOST_TIME); assert.deepEqual([...h.E.st.rushed], [0]);
+  assert.equal(g.E.answer(b, true).gain, 300); await tick(); assert.equal(g.E.score(), 850, 'the flag too'); assert.equal(g.E.pick('광천김'), 30);
+  g.go(BOOST_TIME); assert.equal(g.E.boostLeft(), 0); assert.equal(g.E.pick('광천김'), 10); g.go(RUSH_TIME); assert.equal(g.E.surprise()?.n, 1, 'the next one');
+  g.go(TIME); assert.equal(g.E.surprise(), null); g.go(CYCLE - TIME); assert.equal(g.E.surprise().n, 2);
+});
+
+test('돌발 미션: each kind raises what it names and nothing else, and two never multiply', async () => {
+  const g = engine({ modes: 't', extras: ALL, regs: ['홍성읍', '홍북읍'], mins: 60 }); g.E.setClock({ skew: 0, t0: room0 }); g.start(); g.go(FIRST);
+  const seen = {}, took = []; let i = 0;
+  for (let n = 0; n < 14; n++, g.go(CYCLE)) {
+    const m = g.E.surprise(); if (seen[m.kind]) continue; seen[m.kind] = 1;
+    const p = g.E.play.find((q) => !g.E.st.got.includes(q) && raises(m, 'place', q)) || g.E.play.find((q) => !g.E.st.got.includes(q)), other = g.E.play.find((q) => !g.E.st.got.includes(q) && q !== p && !raises(m, 'place', q)), s = g.E.score();
+    const gain = g.E.answer(p, true).gain, flag = await tick() ?? g.E.score() - s - gain, box = g.E.pick('광천김'), hi = g.E.greet('v' + i++), next = other ? g.E.answer(other, true).gain : 100;
+    took.push([m.kind, gain, flag, box, hi, next]); await tick();
+  }
+  const of = Object.fromEntries(took.map(([k, ...v]) => [k, v]));
+  assert.deepEqual(of.group, [200, 200, 10, 10, 100]); assert.deepEqual(of.area, [200, 200, 10, 10, 100]); assert.deepEqual(of.one.slice(0, 4), [300, 100, 10, 10]);
+  assert.deepEqual(of.flag, [100, 200, 10, 10, 100]); assert.deepEqual(of.goods, [100, 100, 30, 10, 100]); assert.deepEqual(of.folk, [100, 100, 10, 30, 100]); assert.deepEqual(of.rush, [100, 100, 10, 10, 100]);
+  g.E.st.boostEnd = Infinity; assert.equal(g.E.times('goods'), 3);
+});
+
+test('돌발 미션 in 땅 뺏기: land keeps its worth, the flag planted in time pays its extra at once', async () => {
+  const g = engine({ modes: 'z', extras: ['e'], mins: 30 }); g.E.setClock({ skew: 0, t0: room0 }); g.start(); g.go(FIRST + CYCLE);
+  assert.equal(g.E.surprise().kind, 'flag'); g.E.answer(g.E.play[0], true); await tick(); assert.equal(g.E.score(), 200); assert.match(g.said().at(-1), /\+100점 · 내 땅 1개/);
+  g.go(TIME); g.E.answer(g.E.play[1], true); await tick(); assert.equal(g.E.score(), 300);
 });
 
 test('the teacher\'s signals: stop and go on without losing time, gather only from now on, ranks shown or not', () => {
@@ -189,8 +274,8 @@ test('coming back after a reload keeps the score, places, time and treasure', ()
   g.E.answer(g.E.hunt[0], true); g.E.answer(g.E.play.find((p) => !g.E.hunt.includes(p)), false);
   const kept = JSON.parse(JSON.stringify(g.E.snapshot())), h = engine({ modes: 'mh', extras: [] });
   h.E.restore(kept); h.E.start(kept.name, kept.ch);
-  assert.deepEqual([h.E.score(), h.E.st.got.length, h.E.st.miss.length, Math.round(h.E.st.left), h.E.clue().n, h.E.st.name], [g.E.score(), 1, 1, 800, 2, '누리']);
-  h.E.restore({ got: ['x', 99999], left: -4, title: 'z' });
+  assert.deepEqual([h.E.score(), h.E.st.got.length, h.E.st.tries.size, Math.round(h.E.st.left), h.E.clue().n, h.E.st.name], [g.E.score(), 1, 1, 800, 2, '누리']);
+  h.E.restore({ got: ['x', 99999], tries: [['x', 1]], cool: [[99999, 5]], miss: [3], left: -4, title: 'z' });
 });
 
 test('every villager quiz has three different answers and a reason', () => {

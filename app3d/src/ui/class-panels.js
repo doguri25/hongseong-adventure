@@ -6,9 +6,9 @@ import { createPanelDialog, button } from './help.js';
 import { quizParts } from './place-dialog.js';
 import { drawPortrait } from './npc.js';
 import { CHARACTERS, COLORS } from '../class/wire.js';
-import { POINTS, POP_TIME, SHIELD } from '../class/engine.js';
+import { POINTS, POP_TIME, SHIELD, WAITS } from '../class/engine.js';
+import { BOOST } from '../class/surprise.js';
 import { clock } from '../class/options.js';
-import { GROUPS } from '../class/plan.js';
 import { rankOf } from '../net/scores.js';
 
 const spacer = () => el('span', { className: 'spacer' }), P = (...c) => el('p', {}, ...c);
@@ -16,14 +16,15 @@ const HOW = {
   m: `정해진 미션을 하나씩 마쳐요. 미션 하나에 ${POINTS.mission}점, 찾아간 장소 하나에 ${POINTS.visit}점이에요.`,
   t: `장소를 찾아가 퀴즈를 맞히면 도장 하나, ${POINTS.stamp}점이에요.`,
   h: `이름을 가린 단서를 읽고 그곳이 어디인지 찾아가요. 보물 하나에 ${POINTS.treasure}점이에요.`,
-  z: `퀴즈를 맞히면 깃발을 꽂아 내 땅으로 만들어요. 땅 하나가 ${POINTS.land}점이고 친구 땅도 뺏을 수 있어요. 새로 꽂은 깃발은 ${SHIELD}초 동안 지켜져요.`,
+  z: `퀴즈를 맞히면 깃발을 꽂아 내 땅으로 만들어요. 처음 꽂은 땅은 ${POINTS.flag}점, 친구에게서 뺏은 땅은 ${POINTS.steal}점이에요. 땅을 뺏기면 그 점수도 사라져요. 새로 꽂은 깃발은 ${SHIELD}초 동안 지켜져요.`,
 };
 const EXTRA_HOW = {
-  o: '왼쪽 위 「안녕」 「박수」 「여기야!」를 누르면 친구들에게 보여요.', f: `우리 반에서 처음 맞힌 곳에는 내 깃발이 꽂히고 ${POINTS.flag}점을 더 받아요.`,
+  o: '왼쪽 위 「안녕」 「박수」 「여기야!」를 누르면 친구들에게 보여요.', f: `우리 반에서 처음 맞힌 곳에는 내 깃발이 꽂히고 ${POINTS.flag}점을 더 받아요. 친구 깃발이 있는 곳에서 맞히면 깃발을 뺏고 ${POINTS.steal}점을 더 받아요. 새로 꽂은 깃발은 ${SHIELD}초 동안 지켜져요.`,
+  w: `퀴즈를 틀리면 ${-POINTS.wrong}점이 깎여요. 마을 사람 퀴즈는 ${-POINTS.riddleWrong}점이에요.`,
   c: `둥근 표시 안에 친구와 둘이 서면 큰 상자가 열려요. 둘 다 ${POINTS.chest}점!`, b: '빛기둥이 선 보물 상자에 다가가면 열려요. 빨간 상자는 점수가 크지만 꽝도 있어요.',
   v: `마을 사람에게 인사하면 ${POINTS.greet}점, 퀴즈를 맞히면 ${POINTS.riddle}점이에요.`, p: `길에 놓인 홍성 특산물을 주우면 하나에 ${POINTS.pick}점이에요.`,
-  g: '우리 반이 함께 모은 도장으로 반 전체 목표를 채워요.', t: '같은 종류의 장소를 많이 찾으면 이름 위에 칭호가 붙어요.', e: '깜짝 임무 때는 정해진 종류의 장소가 점수 두 배예요.',
-  q: `가끔 다녀온 곳의 문제가 갑자기 나와요. 맞히면 ${POINTS.pop}점이에요.`, d: '마지막 1분에는 점수가 두 배예요.', r: `끝나면 다녀온 곳 문제를 세 개 더 풀어요. 맞히면 ${POINTS.review}점씩이에요.`,
+  g: '우리 반이 함께 모은 도장으로 반 전체 목표를 채워요.', t: '같은 종류의 장소를 많이 찾으면 이름 위에 칭호가 붙어요.', e: `3분마다 돌발 미션이 나와요. 「○○로 오면」 미션은 노란 빛기둥이 선 곳에 시간 안에 도착하면 ${POINTS.rush}점을 받고, 1분 30초 동안 얻는 점수가 ${BOOST}배가 돼요.`,
+  q: `가끔 다녀온 곳의 문제가 갑자기 나와요. 맞히면 ${POINTS.pop}점이고 틀려도 깎이지 않아요.`, d: '마지막 1분에는 점수가 두 배예요.', r: `끝나면 다녀온 곳 문제를 세 개 더 풀어요. 맞히면 ${POINTS.review}점씩이에요.`,
 };
 const HELLO = ['안녕! 만나서 반가워.', '어서 와! 오늘은 어디를 다녀왔니?', '안녕! 우리 마을에 온 걸 환영해.'];
 
@@ -71,19 +72,19 @@ export function createClassPanels(doc, ctx) {
     let tab = 'now', key = '';
     const head = (t) => el('h3', { className: 'cls-h' }, t);
 
+    const special = () => (st.over ? [] : [E.boostLeft() && `도착 보상! 지금 얻는 점수가 ${BOOST}배예요.`, E.surprise() && `돌발 미션! ${E.surprise().text}`, E.lastMinute() && '마지막 1분! 얻는 점수가 두 배예요.'].filter(Boolean));
     function now() {
       const out = [nums([['점수', st.over ? st.final ?? E.score() : E.score()], ...(st.over ? st.parts : E.parts())])], c = E.clue();
-      const twice = st.over ? '' : E.lastMinute() ? '마지막 1분! 점수가 두 배예요.' : E.surprise() ? `깜짝 임무! 지금 「${GROUPS[E.surprise()]}」 장소는 점수가 두 배예요.` : '';
-      if (twice) out.push(el('p', { className: 'cls-twice' }, twice));
+      for (const t of special()) out.push(el('p', { className: 'cls-twice' }, t));
       if (!st.over && E.flags.H) out.push(head(c ? `보물 단서 ${c.n} / ${c.of}` : '보물 단서'), el('div', { className: 'speech' }, c ? c.text : '남은 단서가 없어요.', c?.hint ? el('small', {}, '힌트: ' + c.hint) : null),
         c && !c.hint ? el('div', { className: 'links' }, button(`힌트 보기 (${POINTS.hint}점)`, { id: 'klass-hint', onClick: () => { ctx.onHint(); refresh(true); } })) : null);
-      if (E.flags.M) out.push(head('미션'), el('ul', { className: 'cls-list' }, E.missions.map((m) => { const done = E.done(m), lost = E.lost(m); return el('li', { className: done ? 'done' : lost ? 'lost' : '' }, el('span', {}, m.text, lost ? ' (남은 장소가 모자라요)' : ''), el('b', {}, done ? '완료' : `${E.progress(m)} / ${m.need}`)); })));
-      if (E.flags.Z) { const top = E.landTop(); out.push(head('땅이 많은 사람'), top.length ? el('ol', { className: 'cls-list' }, top.map((o, i) => el('li', {}, el('span', {}, `${i + 1}등 ${o.name}`), el('b', {}, `${o.n}개`)))) : P('아직 깃발이 꽂힌 곳이 없어요.')); }
+      if (E.flags.M) out.push(head('미션'), el('ul', { className: 'cls-list' }, E.missions.map((m) => { const done = E.done(m); return el('li', { className: done ? 'done' : '' }, el('span', {}, m.text), el('b', {}, done ? '완료' : `${E.progress(m)} / ${m.need}`)); })));
+      if (E.flags.Z || E.flags.F) { const top = E.landTop(); out.push(head(E.flags.Z ? '땅이 많은 사람' : '깃발이 많은 사람'), top.length ? el('ol', { className: 'cls-list' }, top.map((o, i) => el('li', {}, el('span', {}, `${i + 1}등 ${o.name}`), el('b', {}, `${o.n}개`)))) : P('아직 깃발이 꽂힌 곳이 없어요.')); }
       if (E.flags.T && !E.flags.M && !E.flags.H) out.push(head('할 일'), P('지도의 표지를 찾아가 이야기를 읽고 퀴즈를 맞혀요. 도장을 많이 모을수록 점수가 올라가요.'));
       if (E.goal) { const bar = el('span', { className: 'gauge', 'aria-hidden': 'true' }, el('i')); bar.firstChild.style.setProperty('--v', Math.min(100, (E.goal.total / E.goal.target) * 100) + '%'); out.push(head('반 전체 목표'), P(`우리 반 도장 ${E.goal.total} / ${E.goal.target}`, E.goal.total >= E.goal.target ? ' · 목표를 채웠어요!' : ''), bar); }
       return out.filter(Boolean);
     }
-    const how = () => [...[...'mhtz'].filter((m) => link.has(m)).map((m) => P(HOW[m])), P('이야기를 끝까지 읽으면 퀴즈가 나와요. 퀴즈는 장소마다 한 번만 풀 수 있어요.'), el('ul', { className: 'cls-dots' }, link.extras.filter((k) => EXTRA_HOW[k] && !(('oc'.includes(k)) && !link.on('n'))).map((k) => el('li', {}, EXTRA_HOW[k]))),
+    const how = () => [...[...'mhtz'].filter((m) => link.has(m)).map((m) => P(HOW[m])), P(`이야기를 끝까지 읽으면 퀴즈가 나와요. 틀리면 ${WAITS[0]}초를 기다렸다가 다시 풀 수 있고, 같은 곳에서 또 틀리면 기다리는 시간이 길어져요.`), el('ul', { className: 'cls-dots' }, link.extras.filter((k) => EXTRA_HOW[k] && !(('oc'.includes(k)) && !link.on('n'))).map((k) => el('li', {}, EXTRA_HOW[k]))),
       P('장소 앞을 지나가면 「탐방」 단추가 밝아져요. 누르면 멈춰서 이야기가 열리고, 누르지 않으면 그냥 지나가요.'),
       P('화면 왼쪽을 누른 채 끌면 움직이고, 오른쪽을 끌면 둘러봐요. 땅이나 표지를 누르면 그곳으로 가요. 비행기는 스틱을 민 쪽으로 돌고, 「내리기」를 누르면 땅에 내려요. 오른쪽 아래 「탈것」에서 자전거, 자동차, 비행기로 바꿀 수 있어요.')];
     function settings() {
@@ -97,7 +98,7 @@ export function createClassPanels(doc, ctx) {
     function refresh(force = false) {
       if (!d.isOpen) return;
       d.blurb.textContent = st.over ? '활동이 끝났어요' : `남은 시간 ${clock(Math.ceil(st.left))} · ${link.area}`;
-      const k = tab === 'now' ? JSON.stringify([E.score(), E.surprise(), E.lastMinute(), E.parts(), E.clue(), E.missions.map((m) => [E.progress(m), E.lost(m)]), E.landTop(), E.goal, st.over]) : tab;
+      const k = tab === 'now' ? JSON.stringify([E.score(), special(), E.parts(), E.clue(), E.missions.map((m) => E.progress(m)), E.landTop(), E.goal, st.over]) : tab;
       if (!force && k === key) return;
       key = k;
       const on = doc.activeElement, id = d.body.contains(on) ? on.id : '';
@@ -122,9 +123,9 @@ export function createClassPanels(doc, ctx) {
     d.body.append(el('div', { className: 'npc-talk' }, pic, text));
     let npc = null, question = null;
     function talk() {
-      const gain = link.on('v') ? E.greet(npc.id) : 0, q = question = link.on('v') ? E.riddleFor(npc.id) : null, story = [npc.history, npc.story].filter(Boolean).join(' ').trim();
-      text.replaceChildren(el('h3', {}, HELLO[npc.id.length % HELLO.length]), ...(gain ? [el('p', {}, el('span', { className: 'badge ok' }, `인사 +${gain}점`))] : []), el('p', { className: 'npc-speech', id: 'npc-speech' }, story), el('p', { className: 'note' }, '게임 속 가상의 길잡이예요.'));
-      d.footer.replaceChildren(spacer(), ...(q ? [button('나중에', { onClick: () => ctl.close() }), button(`퀴즈 풀기 (+${POINTS.riddle}점)`, { id: 'npc-quiz', primary: true, onClick: () => ask(q) })] : [resume('npc-done')]));
+      const gain = link.on('v') ? E.greet(npc.id) : 0, wait = link.on('v') ? E.riddleWait(npc.id) : 0, q = question = link.on('v') ? E.riddleFor(npc.id) : null, story = [npc.history, npc.story].filter(Boolean).join(' ').trim();
+      text.replaceChildren(el('h3', {}, HELLO[npc.id.length % HELLO.length]), ...(gain ? [el('p', {}, el('span', { className: 'badge ok' }, `인사 +${gain}점`))] : []), el('p', { className: 'npc-speech', id: 'npc-speech' }, story), ...(wait ? [P(`${wait}초 뒤에 다시 오면 다른 문제를 낼게.`)] : []), el('p', { className: 'note' }, '게임 속 가상의 길잡이예요.'));
+      d.footer.replaceChildren(spacer(), ...(q ? [button('나중에', { onClick: () => ctl.close() }), button(`퀴즈 풀기 (+${POINTS.riddle * E.times('folk')}점)`, { id: 'npc-quiz', primary: true, onClick: () => ask(q) })] : [resume('npc-done')]));
       if (gain) ctx.sound.play('coin');
     }
     function ask(q) {
@@ -132,7 +133,7 @@ export function createClassPanels(doc, ctx) {
       text.replaceChildren(el('div', { className: 'quiz' }, ...quizParts(el, q, (right) => {
         const gain = E.riddleAnswer(npc.id, right);
         ctx.sound.play(right ? 'correct' : 'retry');
-        feedback.hidden = false; feedback.dataset.tone = right ? 'ok' : 'no'; feedback.textContent = `${right ? `정답이야!${gain ? ` +${gain}점` : ''}` : '아쉬워.'} ${q.why}`;
+        feedback.hidden = false; feedback.dataset.tone = right ? 'ok' : 'no'; feedback.textContent = `${right ? `정답이야!${gain ? ` +${gain}점` : ''}` : `아쉬워.${gain ? ` ${gain}점.` : ''}`} ${q.why}${right || !st.on ? '' : ` ${WAITS[0]}초 뒤에 오면 다른 문제를 낼게.`}`;
         d.footer.replaceChildren(spacer(), resume('npc-done')); doc.getElementById('npc-done').focus({ preventScroll: true }); feedback.scrollIntoView?.({ block: 'nearest' });
       }, 'npc-question'), feedback));
       d.footer.replaceChildren(spacer()); text.querySelector('.options button')?.focus({ preventScroll: true });
@@ -156,7 +157,7 @@ export function createClassPanels(doc, ctx) {
       d.footer.replaceChildren(spacer(), resume('pop-done')); doc.getElementById('pop-done').focus({ preventScroll: true }); d.fixed = false; feedback.scrollIntoView?.({ block: 'nearest' });
     }
     return {
-      open({ question }) { q = question; left = POP_TIME; open = true; d.fixed = true; feedback.hidden = true; d.blurb.textContent = `맞히면 ${POINTS.pop}점`; box.replaceChildren(...quizParts(el, q, (right) => { if (open) done(right); }, 'pop-question')); d.footer.replaceChildren(spacer()); d.body.scrollTop = 0; d.show(box.querySelector('.options button')); bar.firstChild.style.setProperty('--v', '100%'); },
+      open({ question }) { q = question; left = POP_TIME; open = true; d.fixed = true; feedback.hidden = true; d.blurb.textContent = `맞히면 ${POINTS.pop * E.times('pop')}점, 틀려도 깎이지 않아요`; box.replaceChildren(...quizParts(el, q, (right) => { if (open) done(right); }, 'pop-question')); d.footer.replaceChildren(spacer()); d.body.scrollTop = 0; d.show(box.querySelector('.options button')); bar.firstChild.style.setProperty('--v', '100%'); },
       hide() { open = false; d.hide(); }, get isOpen() { return d.isOpen; },
       /** dt s have passed (not while the class is stopped). */
       step(dt) { if (!open) return; left -= dt; bar.firstChild.style.setProperty('--v', Math.max(0, (left / POP_TIME) * 100) + '%'); if (left <= 0) { for (const b of box.querySelectorAll('.options button')) { b.disabled = true; } [...box.querySelectorAll('.options button')].forEach((b, i) => { if (q.options[i].ok) b.classList.add('correct'); }); done(false, true); } },

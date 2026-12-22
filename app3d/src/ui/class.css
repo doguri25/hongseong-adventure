@@ -6,6 +6,18 @@
 .cls-emotes .chip:hover { background-color: var(--accent-soft); }
 .cls-emotes .chip:active { transform: scale(.95); }
 
+/* the 돌발 미션 of the moment, at the foot of the mission card (it stays when the card is folded); the line on top runs out with the time */
+.cls-event { position: relative; display: flex; align-items: center; gap: 10px; margin: 6px 0 0; padding: 8px 8px 7px 12px; border-radius: 14px; overflow: hidden; background: rgba(255, 212, 94, .16); }
+.cls-event[hidden] { display: none; }
+.cls-event::before { content: ''; position: absolute; left: 0; top: 0; height: 3px; width: var(--v, 100%); background: var(--warn); }
+.cls-event .txt { flex: 1; min-width: 0; }
+.cls-event small { display: block; font-size: 13px; font-weight: 700; color: var(--warn); font-variant-numeric: tabular-nums; }
+.cls-event b { display: block; font-size: 16px; line-height: 1.35; color: #fff; word-break: keep-all; overflow-wrap: anywhere; }
+.cls-event .btn { flex: none; min-height: 44px; padding: 6px 14px; font-size: 15px; }
+.cls-event.on { background: rgba(53, 224, 138, .18); }
+.cls-event.on::before { background: var(--ok); }
+.cls-event.on small { color: var(--ok); }
+
 .cls-tags { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 1; }
 .cls-tag { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: center; gap: 3px; will-change: transform; }
 .cls-tag > div { display: flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px; background: rgba(14, 16, 30, .74); border: 1px solid rgba(255, 255, 255, .28); font-size: 13px; font-weight: 700; line-height: 1.45; white-space: nowrap; color: #fff; }
@@ -36,7 +48,6 @@
 .cls-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 12px; border-radius: 12px; background: rgba(255, 255, 255, .06); line-height: 1.45; word-break: keep-all; }
 .cls-list li b { flex: none; font-variant-numeric: tabular-nums; color: var(--cyan); }
 .cls-list li.done b { color: var(--ok); }
-.cls-list li.lost { opacity: .6; }
 .cls-dots { margin: 0 0 12px; padding-left: 20px; }
 .cls-dots li { margin: 0 0 5px; word-break: keep-all; }
 .klass .gauge { display: block; }
