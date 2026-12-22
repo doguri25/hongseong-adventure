@@ -5,13 +5,13 @@
 // terrainLod: distances (m) where terrain chunks switch from 25 m to 50 m and from 50 m to 100 m spacing.
 // ground: painted ground texture sizes (px) for the county-wide base level and the near level (fixed at boot).
 export const QUALITY = {
-  high: { label: '높음', dpr: 2, cap: 2.6e6, shadow: 2048, bloom: true, msaa: 4,
+  high: { label: '높음', dpr: 2, cap: 2.6e6, shadow: 2048, bloom: true, msaa: 4, mirror: true,
     props: { treeCap: 2400, treeLoad: 4000, treeDrop: 5000, lampRadius: 2000, lampShadow: true, near: 760, step: 14, nearShadow: true },
     terrainLod: [3000, 8000], ground: { base: 4096, near: 2048 } },
-  medium: { label: '보통', dpr: 1.5, cap: 1.8e6, shadow: 2048, bloom: true, msaa: 2,
+  medium: { label: '보통', dpr: 1.5, cap: 1.8e6, shadow: 2048, bloom: true, msaa: 2, mirror: false,
     props: { treeCap: 1700, treeLoad: 3200, treeDrop: 4200, lampRadius: 1600, lampShadow: false, near: 600, step: 15.5, nearShadow: true },
     terrainLod: [2500, 6500], ground: { base: 2048, near: 2048 } },
-  low: { label: '낮음', dpr: 1.25, cap: 1.2e6, shadow: 1024, bloom: false, msaa: 0,
+  low: { label: '낮음', dpr: 1.25, cap: 1.2e6, shadow: 1024, bloom: false, msaa: 0, mirror: false,
     props: { treeCap: 800, treeLoad: 2400, treeDrop: 3200, lampRadius: 1200, lampShadow: false, near: 420, step: 19, nearShadow: false },
     terrainLod: [2000, 5000], ground: { base: 2048, near: 1024 } },
 };
@@ -27,20 +27,21 @@ export function autoStartKey({ coarse = false, deviceMemory } = {}) {
 }
 
 // The live quality state: mode ('auto' | 'high' | 'medium' | 'low'), key (the preset it started from), the resolution
-// scale and the four things automatic quality may switch down: bloom, msaa samples, shadow map size (0 = off) and the
+// scale and the five things automatic quality may switch down: mirror (render/mirror.js), bloom, msaa samples, shadow map size (0 = off) and the
 // geometry budget (props: a QUALITY key whose props and terrainLod apply).
 export function qualityState(mode, autoKey = 'high') {
   const key = mode === 'auto' ? (QUALITY[autoKey] ? autoKey : 'high') : mode, Q = QUALITY[key];
-  return { mode, key, scale: 1, bloom: Q.bloom, msaa: Q.msaa, shadow: Q.shadow, props: key };
+  return { mode, key, scale: 1, mirror: Q.mirror, bloom: Q.bloom, msaa: Q.msaa, shadow: Q.shadow, props: key };
 }
 
-// medianMs over the last window. Explicit modes never change. Too slow (> 26 ms): resolution first (down to 0.6),
-// then bloom off, then MSAA off, then shadows 1024, then shadows off, then the low geometry budget; then it stays.
+// medianMs over the last window. Explicit modes never change. Too slow (> 26 ms): first without the shade and the
+// mirrored things of render/mirror.js, then resolution (down to 0.6), then bloom off, then MSAA off, then shadows 1024, then shadows off, then the low geometry budget; then it stays.
 // Fast again (< 15 ms) only wins resolution back: the other steps are one-way, so the ladder cannot oscillate
 // through expensive rebuilds.
 export function nextQuality(state, medianMs) {
   if (state.mode !== 'auto') return state;
   if (medianMs > 26) {
+    if (state.mirror) return { ...state, mirror: false };
     if (state.scale > 0.6) return { ...state, scale: Math.max(0.6, r2(state.scale - 0.14)) };
     if (state.bloom) return { ...state, bloom: false };
     if (state.msaa > 0) return { ...state, msaa: 0 };

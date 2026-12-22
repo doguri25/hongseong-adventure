@@ -39,7 +39,7 @@ test('only finished tiles show: a missing column at the far side costs that colu
 });
 
 test('the index finds everything near a tile, in the map order', () => {
-  const f = [[0, 0, 5000, 5000], [900, 900, 910, 910], [1020, 100, 1040, 120], [3000, 3000, 3010, 3010]].map((bounds, n) => ({ bounds, n }));
+  const f = [[0, 0, 5000, 5000], [900, 900, 910, 910], [1020, 100, 1040, 120], [3000, 3000, 3010, 3010]].map((bounds, n) => ({ bounds, n, tags: {}, points: [] }));
   const ix = makeIndex(f, [{ bounds: [130, 10, 140, 20] }]);
   const at = pickIndex(ix, 896, 896, 1024, 1024);
   assert.deepEqual(at.features.map((x) => x.n), [0, 1]);

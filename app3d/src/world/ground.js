@@ -3,9 +3,10 @@
 // tile that comes into the window takes the slot of the one that left on the far side, so moving only ever paints and
 // uploads the few new tiles (in a worker, ground-worker.js), never a whole picture.
 import * as THREE from 'three';
-import { clouded, airUniforms } from '../render/air.js';
-import { BOUNDS, M_LON, M_LAT } from '../frame.js';
-import { paintRegion, makeMasks, makePatterns, makeIndex, pickIndex, slimFeatures, slimBuildings, noiseCanvas, MEADOW_COLOR } from './paint.js';
+import { clouded } from '../render/air.js';
+import { WATERY, wateryHead, wateryUniforms } from '../render/watery.js';
+import { BOUNDS, CX, CY, M_LON, M_LAT } from '../frame.js';
+import { paintRegion, makeMasks, makePatterns, makeIndex, pickIndex, slimFeatures, slimBuildings, noiseCanvas, MEADOW_COLOR, SHALE } from './paint.js';
 
 export const W = (BOUNDS[2] - BOUNDS[0]) * M_LON;
 export const H = (BOUNDS[3] - BOUNDS[1]) * M_LAT;
@@ -55,16 +56,42 @@ export function finishedRect(o, has, at, n = N) {
   }
 }
 
-const FRAG_HEAD = `uniform sampler2D uBase, uMid, uRoad, uNear, uDetail;
-uniform vec4 uMidRect, uRoadRect, uNearRect; uniform vec2 uCounty; uniform vec4 uStrength;
+const FRAG_HEAD = `uniform sampler2D uMid, uRoad, uNear, uDetail;   // uBase: render/watery.js declares it
+uniform vec4 uMidRect, uRoadRect, uNearRect; uniform vec2 uCounty; uniform vec4 uStrength; uniform vec3 uStream;
 float levelFade(vec2 p, vec4 r, float w) { vec2 a = min(p - r.xy, r.zw - p); return smoothstep(0.0, w, min(a.x, a.y)); }
 `;
 const FRAG_BODY = `
+  wateryAt();
   vec2 gp = vec2(vMapUv.x * uCounty.x, (1.0 - vMapUv.y) * uCounty.y);
-  vec3 gcol = diffuseColor.rgb;
-  gcol = mix(gcol, texture2D(uBase, vec2(gp.x / uCounty.x, gp.y / uCounty.y)).rgb, uStrength.x);
-${[['Mid', 'y', 'mid'], ['Road', 'z', 'road'], ['Near', 'w', 'near']].map(([n, c, k]) => `  gcol = mix(gcol, texture2D(u${n}, gp / ${(LEVELS[k].tile * N).toFixed(1)}).rgb, levelFade(gp, u${n}Rect, ${(LEVELS[k].tile * FADE).toFixed(1)}) * uStrength.${c});`).join('\n')}
-  diffuseColor.rgb = gcol * mix(.86, 1.1, texture2D(uDetail, vMapUv * 380.0).r) * mix(.92, 1.05, texture2D(uDetail, vMapUv * 41.0).r);`;
+  vec4 g4 = mix(vec4(diffuseColor.rgb, 1.0), texture2D(uBase, vec2(gp.x / uCounty.x, gp.y / uCounty.y)), uStrength.x);
+${[['Mid', 'y', 'mid'], ['Road', 'z', 'road'], ['Near', 'w', 'near']].map(([n, c, k]) => `  g4 = mix(g4, texture2D(u${n}, gp / ${(LEVELS[k].tile * N).toFixed(1)}), levelFade(gp, u${n}Rect, ${(LEVELS[k].tile * FADE).toFixed(1)}) * uStrength.${c});`).join('\n')}
+  float grain = texture2D(uDetail, vMapUv * 380.0).r;
+  vec3 gcol = g4.rgb * mix(.86, 1.1, grain) * mix(.92, 1.05, texture2D(uDetail, vMapUv * 41.0).r);
+  float wWet = 0.0, wFoam = 0.0, wDeep = (1.0 - g4.a) * ${(1 / (1 - SHALE)).toFixed(4)}, damp = 0.0; vec3 wN = vec3(0.0, 1.0, 0.0);
+  if (wDeep > 0.012) {   // a stream or a pond
+    float rag = (ripple(vec2(0.0), 31.0).b - 0.5) * (1.0 - 0.8 * smoothstep(120.0, 420.0, wFar)), d = clamp(wDeep + rag * 0.36 * smoothstep(0.0, 0.25, wDeep) * (1.0 - wDeep), 0.0, 1.0), net = netOfLight(11.0);
+    wWet = smoothstep(0.07, 0.2, d); damp = smoothstep(0.0, 0.07, d);
+    vec2 slope = ripple(vec2(.034, .021), 17.0).xy + textureGrad(uWaves, wAt.zx / 27.0 - vec2(.018, -.024) * uFlow, wDx.yx / 27.0, wDy.yx / 27.0).yx - 1.0;
+    wN = normalize(vec3(slope.x * 0.3, 1.0, slope.y * 0.3));
+    vec3 bed = gcol * (0.62 + 0.55 * grain) * (1.0 + 1.3 * net * (1.0 - 0.85 * d));
+    vec3 body = mix(bed * vec3(0.62, 0.80, 0.74), uStream * (1.0 + 0.22 * net), smoothstep(0.12, 0.85, d) * 0.86);
+    wFoam = smoothstep(0.30, 0.16, d) * smoothstep(0.45, 0.9, ripple(vec2(.02, .013), 9.0).a + rag * 0.6) * 0.6;
+    gcol = mix(gcol * (1.0 - 0.38 * damp), mix(body, vec3(0.88, 0.93, 0.93), wFoam), wWet);
+  } else if (wAt.y < 5.0) {   // the beach, wet where the waves run up, and the bed of the sea with the light that dances on it
+    float off = shoreOff(); if (off > 74.0 && wAt.y < -0.5) { gl_FragColor = vec4(0.0, 0.05, 0.1, 1.0); return; }   // too deep to be seen (world/water.js)
+    if (off > -14.0) { float wash = 0.5 + 0.5 * sin(uFlow * .55 + textureLod(uAirNoise, wAt.xz / 700.0 + uFlow * .002, 0.0).r * 24.0);
+    damp = smoothstep(-13.0, -3.0 - 3.0 * wash, off) * smoothstep(5.0, 1.0, wAt.y);
+    gcol *= (1.0 - 0.34 * damp) * (off > 1.0 ? 1.0 + 1.1 * netOfLight(19.0) * smoothstep(1.0, 9.0, off) : 1.0); }
+  }
+  vec2 bump = vec2(0.0);
+  #ifndef WATER_LITE
+  float close = 1.0 - smoothstep(120.0, 620.0, wFar), soft = close * (1.0 - wWet) * smoothstep(0.03, 0.14, max(gcol.r, gcol.g) - gcol.b);   // grass, fields and sand; not asphalt and paving
+  if (soft > 0.0) {   // tufts and furrows that catch the sun on one side
+    vec2 u = wAt.xz / 41.0, x = wDx / 41.0, y = wDy / 41.0; vec3 h = textureGrad(uDetail, u, x, y).rgb;
+    bump = (0.5 - h.gb) * 0.9 * soft; gcol *= 1.0 + (h.r - 0.5) * 0.34 * soft;
+  }
+  #endif
+  diffuseColor.rgb = gcol;`;
 
 // One picture: its texture, which tile each slot holds, and the tiles on their way.
 class Level {
@@ -113,6 +140,13 @@ class Level {
   }
 }
 
+// the noise with its slope: red the height, green and blue how it rises to the right and downwards (0.5 is level)
+function relief(canvas) {
+  const n = canvas.width, d = canvas.getContext('2d').getImageData(0, 0, n, n).data, out = new Uint8Array(n * n * 4), at = (x, y) => d[(((y + n) % n) * n + (x + n) % n) * 4];
+  for (let y = 0, k = 0; y < n; y++) for (let x = 0; x < n; x++, k += 4) { out[k] = at(x, y); out[k + 1] = 128 + Math.max(-127, Math.min(127, (at(x + 2, y) - at(x - 1, y)) * 2)); out[k + 2] = 128 + Math.max(-127, Math.min(127, (at(x, y + 2) - at(x, y - 1)) * 2)); out[k + 3] = 255; }
+  const t = new THREE.DataTexture(out, n, n); t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true; return t;
+}
+
 export class Ground {
   constructor(renderer, field, features, buildings, { low = false, sizes, texts = null } = {}) {
     this.renderer = renderer; this.field = field; this.low = low;
@@ -123,21 +157,28 @@ export class Ground {
       base: new Level('base', S.base, Math.round(S.base * H / W / N) * N, aniso),
       mid: new Level('mid', 2048, 2048, aniso), road: new Level('road', S.near, S.near, aniso), near: new Level('near', S.near, S.near, aniso),
     };
-    const detail = new THREE.CanvasTexture(noiseCanvas((w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h }), 256, 16, 3.1));
+    const detail = relief(noiseCanvas((w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h }), 256, 16, 3.1));
     detail.wrapS = detail.wrapT = THREE.RepeatWrapping; detail.anisotropy = aniso;
     const uniforms = this.uniforms = {
       uBase: { value: L.base.tex }, uMid: { value: L.mid.tex }, uRoad: { value: L.road.tex }, uNear: { value: L.near.tex }, uDetail: { value: detail },
       uMidRect: { value: L.mid.rect }, uRoadRect: { value: L.road.rect }, uNearRect: { value: L.near.rect },
-      uCounty: { value: new THREE.Vector2(W, H) }, uStrength: { value: new THREE.Vector4(0, 0, 0, 0) },
+      uCounty: { value: new THREE.Vector2(W, H) }, uStream: { value: new THREE.Color(0x24636a) }, uStrength: { value: new THREE.Vector4(0, 0, 0, 0) },
     };
     this.material = clouded(new THREE.MeshStandardMaterial({ color: new THREE.Color(MEADOW_COLOR), roughness: 0.96, metalness: 0 }));
     // the vertex UVs only reach the fragment stage through a map; give the material a tiny placeholder so vMapUv exists
     this.material.map = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
     this.material.map.needsUpdate = true;
     this.material.onBeforeCompile = (s) => {
-      Object.assign(s.uniforms, uniforms); airUniforms(s);
-      s.fragmentShader = FRAG_HEAD + s.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>' + FRAG_BODY);
+      Object.assign(s.uniforms, uniforms); wateryUniforms(s);
+      s.fragmentShader = s.fragmentShader.replace('void main() {', FRAG_HEAD + wateryHead() + 'void main() {').replace('#include <map_fragment>', '#include <map_fragment>' + FRAG_BODY)
+        .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(mix(roughness, 0.42, damp), 0.12 + 0.5 * wFoam, wWet);')
+        .replace('#include <normal_fragment_maps>', 'normal = normalize(mix(normal, (viewMatrix * vec4(wN, 0.0)).xyz, wWet) + (viewMatrix * vec4(bump.x, 0.0, bump.y, 0.0)).xyz);')
+        .replace('#include <opaque_fragment>', `if (wWet > 0.0) outgoingLight = mix(outgoingLight, waterLight(totalDiffuse, min(reflectedLight.directSpecular, vec3(2.2)), wN, wFoam, vec4(vec3(0.10, 0.15, 0.06) * uHillLight, 0.8 * smoothstep(0.75, 0.15, wDeep))), wWet);
+#include <opaque_fragment>
+  gl_FragColor.a = 1.0 - wWet;   // how little water there is (render/post.js)`);
     };
+
+    WATERY.uBase.value = L.base.tex; WATERY.uCountyMap.value.set(CX / W, CY / H, 1 / W, 1 / H);
 
     this.t = typeof performance !== 'undefined' ? performance.now() : 0;
     this.arrived = []; this.worker = null; this.fallback = null; this.drawn = 0; this.run = 0;

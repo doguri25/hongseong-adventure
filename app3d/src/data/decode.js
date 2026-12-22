@@ -35,10 +35,31 @@ function boundsOf(pts) {
   return [a, b, c, d];
 }
 
+// A stream's line, bent softly through all of its points (they lie some 70 m apart): a curve with as much pull at each
+// point as the shorter of its two sides allows, so that it never swings out.
+const WATERWAYS = new Set(['river', 'canal', 'stream', 'drain', 'ditch']);
+export function bend(pts, step = 14) {
+  if (pts.length < 3) return pts;
+  const n = pts.length, len = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]), out = [pts[0]];
+  const pull = pts.map((p, i) => {
+    if (!i || i === n - 1) return [0, 0];
+    const a = pts[i - 1], b = pts[i + 1], l = len(a, b) || 1, m = Math.min(len(a, p), len(p, b)); return [(b[0] - a[0]) / l * m, (b[1] - a[1]) / l * m];
+  });
+  for (let i = 1; i < n; i++) {
+    const a = pts[i - 1], b = pts[i], k = Math.min(6, Math.ceil(len(a, b) / step));
+    for (let j = 1; j < k; j++) {
+      const t = j / k, t2 = t * t, t3 = t2 * t, h1 = t3 - 2 * t2 + t, h2 = 3 * t2 - 2 * t3, h3 = t3 - t2;
+      out.push([0, 1].map((c) => a[c] * (1 - h2) + b[c] * h2 + pull[i - 1][c] * h1 + pull[i][c] * h3));
+    }
+    out.push(b);
+  }
+  return out;
+}
+
 export function decodeFeatures(json) {
   const q = json.q ?? 0.1;
   return json.items.map((it) => {
-    const points = walk(it.p, q);
+    const raw = walk(it.p, q), points = WATERWAYS.has(it.t.waterway) && it.k !== 'water' ? bend(raw) : raw;
     return { kind: it.k, tags: it.t, points, holes: (it.h || []).map((h) => walk(h, q)), bounds: boundsOf(points) };
   });
 }

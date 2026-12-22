@@ -81,6 +81,15 @@ export function injectWind(shader, uniforms) {
     .replace('#include <begin_vertex>', '#include <begin_vertex>' + WIND_GLSL);
 }
 
+// Leaves let the sun through: a tree between the eye and the sun glows at its edges, and its far side is never quite dark.
+export function injectLeaves(shader) {
+  shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+  #if NUM_DIR_LIGHTS > 0
+  { vec3 leafL = directionalLights[ 0 ].direction; float leafT = pow( max( dot( - geometryViewDir, leafL ), 0.0 ), 5.0 ) * 0.5 + max( dot( - normal, leafL ), 0.0 ) * 0.16;
+    reflectedLight.directDiffuse += diffuseColor.rgb * vec3( 1.05, 1.1, 0.7 ) * directionalLights[ 0 ].color * leafT * RECIPROCAL_PI * smoothstep( 0.0, 0.05, diffuseColor.g - diffuseColor.b ); }
+  #endif`);
+}
+
 export const PINE_TONES = ['#2f5a2a', '#3b6a31', '#2a4f27', '#45753a'];
 const BROAD_TONES = ['#4f8a3a', '#5f9a44', '#6b9e46', '#88a94a', '#c3a443', '#c46e3a'];
 const PINES = PINE_TONES.map((c) => new THREE.Color(c)), BROADS = BROAD_TONES.map((c) => new THREE.Color(c));
@@ -102,7 +111,7 @@ export class Props {
     // one wind height for both trees (they share the material): the taller bounding-box top, computed once
     this.pine.computeBoundingBox(); this.broad.computeBoundingBox();
     this.wind = { uWindTime: { value: 0 }, uWindAmp: { value: 0 }, uTreeH: { value: Math.max(this.pine.boundingBox.max.y, this.broad.boundingBox.max.y) } };
-    this.treeMat.onBeforeCompile = (sh) => { airUniforms(sh); injectWind(sh, this.wind); if (hole) injectHole(sh, hole); };
+    this.treeMat.onBeforeCompile = (sh) => { airUniforms(sh); injectWind(sh, this.wind); injectLeaves(sh); if (hole) injectHole(sh, hole); };
     this.treeDepthMat = new THREE.MeshDepthMaterial();   // the shadows sway with the trees (no self-shadow flicker)
     this.treeDepthMat.onBeforeCompile = (sh) => injectWind(sh, this.wind);
     this.lamps = this._buildLamps(graph, collider, townRings || []);

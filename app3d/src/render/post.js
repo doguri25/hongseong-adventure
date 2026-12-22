@@ -4,18 +4,21 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { MirrorPass } from './mirror.js';
 import gradeFrag from '../shaders/grade.frag?raw';
 
 const FLASH_S = 0.6;
 
-// quality: {msaa, bloom} (a QUALITY preset or the live quality state). The multisampled target is fixed at creation:
-// a change of msaa means dispose() and a new chain. Every chain (any msaa / bloom) has the grade pass, so flash() and
+// quality: {msaa, bloom, mirror} (a QUALITY preset or the live quality state). The multisampled target and the mirror
+// pass (render/mirror.js) are fixed at creation: a change of either means dispose() and a new chain. Every chain (any msaa / bloom) has the grade pass, so flash() and
 // setSpeed() work on all of them.
 export function createPost(renderer, scene, camera, quality) {
   const size = renderer.getDrawingBufferSize(new THREE.Vector2());
   const rt = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: quality.msaa });
+  if (quality.mirror) rt.depthTexture = new THREE.DepthTexture(size.x, size.y, THREE.UnsignedIntType);   // read by the mirror pass
   const composer = new EffectComposer(renderer, rt);
   composer.addPass(new RenderPass(scene, camera));
+  if (quality.mirror) composer.addPass(new MirrorPass(camera, size.x, size.y));
   const bloom = new UnrealBloomPass(new THREE.Vector2(Math.min(size.x, 1280) / 2, Math.min(size.y, 800) / 2), 0.18, 0.45, 0.9);
   bloom.enabled = quality.bloom;
   composer.addPass(bloom);

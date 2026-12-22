@@ -6,14 +6,14 @@ import { clouded, airUniforms } from '../render/air.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CX, CY } from '../frame.js';
 import { CELL, KINDS } from '../sim/greenery.js';
-import { colorize, injectWind, PINE_TONES } from './props.js';
+import { colorize, injectWind, injectLeaves, PINE_TONES } from './props.js';
 import { injectHole } from './buildings.js';
 import { advance } from './slices.js';
 
 const tones = (o) => Object.fromEntries(Object.entries(o).map(([k, l]) => [k, l.map((c) => new THREE.Color(c))]));
 const FLY = [60, 170];   // m above the ground: from full reach to none
 const TONES = tones({ pine: PINE_TONES, broad: ['#5f9a44', '#74a84a', '#5a8f42', '#86ab49', '#d3a93a', '#d9803c'], tuft: ['#8db257', '#a3bd63', '#cbbd6a', '#7ea34e'], bale: ['#f1f3ee', '#e6ebe6'], cabbage: ['#8fbf62', '#a3cc74', '#7fb158'], cow: ['#b5703a', '#a8632f', '#c07d46'] });
-const INJECT_NEAR = (sh, uniforms) => {
+export const INJECT_NEAR = (sh, uniforms) => {
   Object.assign(sh.uniforms, uniforms);
   sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform vec3 uNear;')
     .replace('#include <project_vertex>', `{ vec2 nearP = (modelMatrix * instanceMatrix)[3].xz; transformed *= 1.0 - smoothstep(uNear.z * 0.8, uNear.z, distance(nearP, uNear.xy)); }\n#include <project_vertex>`);
@@ -41,7 +41,7 @@ export class Greenery {
   constructor(scene, field, sim, { wind, hole, budget }) {
     Object.assign(this, { scene, field, sim, budget: { near: 0, step: 14, nearShadow: false, ...budget }, cells: new Map(), near: { uNear: { value: new THREE.Vector3(0, 0, 1) } } });
     this.shapes = greeneryShapes();
-    const mat = (name, sway) => { const m = clouded(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: true })); m.onBeforeCompile = (sh) => { airUniforms(sh); if (sway) injectWind(sh, wind); INJECT_NEAR(sh, this.near); injectHole(sh, hole); }; m.customProgramCacheKey = () => 'near-' + name; return m; };
+    const mat = (name, sway) => { const m = clouded(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: true })); m.onBeforeCompile = (sh) => { airUniforms(sh); if (sway) { injectWind(sh, wind); injectLeaves(sh); } INJECT_NEAR(sh, this.near); injectHole(sh, hole); }; m.customProgramCacheKey = () => 'near-' + name; return m; };
     this.mats = { sway: mat('sway', true), still: mat('still', false) };
     this.depth = new THREE.MeshDepthMaterial(); this.depth.onBeforeCompile = (sh) => { injectWind(sh, wind); INJECT_NEAR(sh, this.near); }; this.depth.customProgramCacheKey = () => 'near-depth';
   }

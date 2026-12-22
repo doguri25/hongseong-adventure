@@ -22,6 +22,7 @@ import { Buildings } from './world/buildings.js';
 import { LANDMARKS } from './data/landmarks.js';
 import { Props } from './world/props.js';
 import { Greenery } from './world/greenery.js';
+import { Banks } from './world/banks.js';
 import { createGreenery } from './sim/greenery.js';
 import { roadClearance, ROAD_WIDTH } from './sim/roads.js';
 import { PlaceLayer, mappedPlaces, loadLabelFonts } from './world/places.js';
@@ -32,6 +33,7 @@ import { loadActorAssets, loadCar } from './world/actor-assets.js';
 import { createSky } from './render/sky.js';
 import { TIMES } from './render/times.js';
 import { airLite } from './render/air.js';
+import { waterySky, wateryLight } from './render/watery.js';
 import { createLighting } from './render/lighting.js';
 import { createPost } from './render/post.js';
 import { QUALITY, nextQuality, qualityState, autoStartKey, pixelRatio, watchContextLoss, rememberQuality } from './render/quality.js';
@@ -66,7 +68,8 @@ import { playPlaces } from './class/plan.js';
 import { STORAGE_KEY } from '#game/core.js';
 import { districtAt, distance, canVisit } from '#game/geography.js';
 import { createNavigator } from './sim/walkgraph.js';
-import { WaterGuard, blocksWater } from '#game/water.js';
+import { blocksWater } from '#game/water.js';
+import { Waters } from './sim/water.js';
 import { GameAudio, Narrator } from '#game/audio.js';
 
 const $ = (id) => document.getElementById(id);
@@ -237,7 +240,7 @@ async function boot() {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(52, innerWidth / innerHeight, 1, 42000);
   airLite(low);
-  const sky = createSky(scene, renderer);
+  const sky = createSky(scene, renderer); waterySky(sky.uniforms);
   const lighting = createLighting(scene); lighting.lampOn(!low);
   lighting.sun.castShadow = qstate.shadow > 0;
 
@@ -250,7 +253,7 @@ async function boot() {
   const terrain = new Terrain(scene, field, ground.material, QUALITY[qstate.props].terrainLod);
   const water = createWater(scene, lakeLevels, field);
   // the light the first picture has, so that the shaders are made for it: the GPU's compilers work beside the rest of the loading
-  lighting.setTime(sky.applyTime(TIMES[extra.time] ? extra.time : 'day'));
+  const light = sky.applyTime(TIMES[extra.time] ? extra.time : 'day'); lighting.setTime(light); wateryLight(light);
   const shaders = shaderWarmer(renderer, scene, camera);
 
   await step('건물을 세우는 중');
@@ -271,7 +274,7 @@ async function boot() {
   await step('걷는 길을 잇는 중');
   const navigator = createNavigator(features);
   await step('물길을 살피는 중');
-  const waterGuard = new WaterGuard(features);
+  const waterGuard = new Waters(features);
   const services = { field, navigator, water: waterGuard, waterY: waterSurface(waterGuard, lakeLevels), graph, collider, bounds: MOVE_BOUNDS };
 
   await step('나무와 가로등을 심는 중');
@@ -281,6 +284,8 @@ async function boot() {
     field, density: props.density, clearance: roadClearance(features, { all: true }).clearance, collider, isWater: props.isWater, edges: graph.edges, widths: ROAD_WIDTH,
     homes: [...homes, ...buildingList.filter((b) => b.ring.length >= 4)], keep: [...placePoints.map((p) => [p.x, p.y]), ...villagers.map((n) => n.point)],
   }), { wind: props.wind, hole: buildings.hole, budget: QUALITY[qstate.props].props });
+
+  const banks = new Banks(scene, field, waterGuard, collider, props.wind);
 
   await step('탐험가와 탈것을 준비하는 중');
   const reduced = REDUCED || state.motion === false;
@@ -316,7 +321,7 @@ async function boot() {
   const post = { current: null };
   G = {
     audio, narrator, sound, travel: createTravel(), note: null,
-    renderer, scene, camera, shaders, sky, lighting, ground, terrain, water, buildings, collider, props, greenery, placeLayer, places, npcLayer, actors, effects, minimap,
+    renderer, scene, camera, shaders, sky, lighting, ground, terrain, water, buildings, collider, props, greenery, banks, placeLayer, places, npcLayer, actors, effects, minimap,
     field, features, graph, navigator, waterGuard, services, world, state, extra, player, cam, held, docks, byId, post,
     Q, qstate, autoKey, view: null, missionPoint: null, turn: null, voyage: null, timeKey: extra.time, running: false,
     frameTimes: [], lastCheck: 0, slow: slowWatch(), pausedAt: 0, momentUntil: 0, announcedAt: -1, fps: 0, passed: null, saveAt: 0, hudAt: 0, waterNoteAt: -1e9, passSoundAt: -1e9, flyH: 0, speedFx: 0, tapRing: null, rendered: false,
@@ -499,6 +504,7 @@ function tick(dt, t, still = dt, draw = true) {
   G.buildings.setHole(camera.position, holePoint, HOLE[player.mode] || 62);
   focusPoint.set(cr.target[0], cr.target[1], cr.target[2]);
   G.greenery.update(camera.position, focusPoint, G.voyage ? 1e4 : G.flyH, QUALITY[G.qstate.props].props, until);
+  G.banks.update(focusPoint, QUALITY[G.qstate.props].props.near, G.voyage ? 1e4 : G.flyH, until);
   G.props.update(camera.position, QUALITY[G.qstate.props].props, focusPoint, until);
   G.buildings.update(camera.position, focusPoint, G.high, Math.max(until, performance.now() + 1.5));
   G.props.setWind(t, reducedMotion());
@@ -703,7 +709,7 @@ function setCamera(mode) { if (live() && (mode === 'tilt' || mode === 'follow') 
 function applyTime(key, lit = false) {
   if (!G) return null;
   const k = TIMES[key] ? key : 'day', T = lit ? TIMES[k] : G.sky.applyTime(k);
-  G.lighting.setTime(T);
+  G.lighting.setTime(T); wateryLight(T);
   G.post.current?.setTime(T);
   G.buildings.setNight(T.windows);
   G.props.setNight(T.lamps, T.night > 0.5 ? 0.4 : T.dusk > 0.5 ? 0.12 : 0);
@@ -738,8 +744,8 @@ function applyQuality(next) {
   if (next === prev) return;
   G.qstate = next; G.Q = QUALITY[next.key]; G.lighting.lampOn(next.key !== 'low'); lightLamp();
   document.documentElement.classList.toggle('q-low', next.key === 'low');
-  const rebuild = next.msaa !== prev.msaa;
-  if (rebuild) {   // the render target's multisampling is fixed at creation: a new post chain, the old one freed
+  const rebuild = next.msaa !== prev.msaa || next.mirror !== prev.mirror;
+  if (rebuild) {   // the render target's multisampling and its depth are fixed at creation: a new post chain, the old one freed
     G.post.current.dispose();
     G.post.current = createPost(G.renderer, G.scene, G.camera, next);
     G.post.current.setTime(TIMES[G.timeKey]);

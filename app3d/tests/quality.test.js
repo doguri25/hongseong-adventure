@@ -7,12 +7,15 @@ test('QUALITY presets', () => {
   assert.deepEqual([QUALITY.high.cap, QUALITY.medium.cap, QUALITY.low.cap], [2.6e6, 1.8e6, 1.2e6]);
   assert.deepEqual([QUALITY.high.shadow, QUALITY.medium.shadow, QUALITY.low.shadow], [2048, 2048, 1024]);
   assert.deepEqual([QUALITY.high.bloom, QUALITY.medium.bloom, QUALITY.low.bloom], [true, true, false]);
+  assert.deepEqual([QUALITY.high.mirror, QUALITY.medium.mirror, QUALITY.low.mirror], [true, false, false]);
   assert.deepEqual([QUALITY.high.msaa, QUALITY.medium.msaa, QUALITY.low.msaa], [4, 2, 0]);
 });
 
-test('autoQualitySteps: resolution, bloom, MSAA, shadow 1024, shadows off, low geometry, then the floor', () => {
+test('autoQualitySteps: the mirrored things, resolution, bloom, MSAA, shadow 1024, shadows off, low geometry, then the floor', () => {
   let s = qualityState('auto', 'high');
-  assert.deepEqual(s, { mode: 'auto', key: 'high', scale: 1, bloom: true, msaa: 4, shadow: 2048, props: 'high' });
+  assert.deepEqual(s, { mode: 'auto', key: 'high', scale: 1, mirror: true, bloom: true, msaa: 4, shadow: 2048, props: 'high' });
+  s = nextQuality(s, 40);
+  assert.deepEqual([s.mirror, s.scale, s.bloom], [false, 1, true]);
   const seen = [];
   for (let i = 0; i < 3; i++) { s = nextQuality(s, 40); seen.push(s.scale); }
   assert.deepEqual(seen, [0.86, 0.72, 0.6]);
@@ -64,7 +67,7 @@ test('auto starts on medium on touch or <= 4 GB devices, low at <= 2 GB, high ot
   assert.equal(autoStartKey(), 'high');
   assert.equal(qualityState('auto', 'medium').key, 'medium');
   assert.equal(qualityState('auto', 'nope').key, 'high');
-  assert.deepEqual(qualityState('low'), { mode: 'low', key: 'low', scale: 1, bloom: false, msaa: 0, shadow: 1024, props: 'low' });
+  assert.deepEqual(qualityState('low'), { mode: 'low', key: 'low', scale: 1, mirror: false, bloom: false, msaa: 0, shadow: 1024, props: 'low' });
 });
 
 test('geometry budgets shrink from high to low', () => {

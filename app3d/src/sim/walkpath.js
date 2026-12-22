@@ -16,9 +16,9 @@ function dry(s, p, ends) {
 
 /** Can one walk straight from a to b? s: {collider, water} (sim/collider.js, #game/water.js); ends: of the whole way. */
 export function clearLine(s, a, b, ends = [a, b]) {
-  for (let k = 1, n = Math.ceil(dist(a, b) / 2.5); k <= n; k++) {
+  for (let k = 1, n = Math.ceil(dist(a, b) / 1.25); k <= n; k++) {
     const p = [a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n];
-    if (s.collider.blocked(p[0], p[1], PAD) || (k % 3 ? s.water.blocked(p) : !dry(s, p, ends))) return false;
+    if ((k % 2 === 0 || k === n) && s.collider.blocked(p[0], p[1], PAD) || (k % 4 ? s.water.blocked(p) : !dry(s, p, ends))) return false;
   }
   return true;
 }
@@ -52,20 +52,11 @@ export function standable(s, p) {
   return s.water.blocked([r.x, r.y]) ? null : [r.x, r.y];
 }
 
-/**
- * walkPath(s, from, to) -> the points to walk through after `from`, the last one `to` (or the spot beside it, when `to`
- * lies in a building or in the water); null when there is no way within 200 m round the two. A* over 8 m cells, then the
- * corners that a straight walk can leave out go.
- */
-export function walkPath(s, from, to) {
-  const goal = standable(s, to);
-  if (!goal) return null;
-  const ends = [from, goal];
-  if (clearLine(s, from, goal)) return [goal];
-  const box = [Math.min(from[0], goal[0]) - MARGIN, Math.min(from[1], goal[1]) - MARGIN, Math.max(from[0], goal[0]) + MARGIN, Math.max(from[1], goal[1]) + MARGIN];
+const AHEAD = [1 / 6, 1 / 3, 1 / 2, 2 / 3, 5 / 6];
+// The 8 m squares counted from `from`, inside a box: which are free to stand on, and whether water lies between two of them.
+function squares(s, from, box, ends) {
   const at = (i, j) => [from[0] + i * CELL, from[1] + j * CELL], key = (i, j) => (i + 2048) * 4096 + j + 2048;
-  const free = new Map(), open = [], best = new Map();
-  const wets = new Map();   // the water's outline is long: each cell is looked up once, and the edge only beside a wet one
+  const free = new Map(), wets = new Map();   // the water's outline is long: each cell is looked up once, and the edge only beside a wet one
   const wet = (i, j) => { const k = key(i, j); let v = wets.get(k); if (v === undefined) wets.set(k, v = s.water.blocked(at(i, j))); return v; };
   const ok = (i, j) => {
     const k = key(i, j); let v = free.get(k);
@@ -77,6 +68,31 @@ export function walkPath(s, from, to) {
     }
     return v;
   };
+  // a stream may run between two dry cells: look at the way from one to the next
+  const over = (i, j, di, dj) => { const a = at(i, j); return !!s.water.streamy?.(a) && AHEAD.some((t) => s.water.blocked([a[0] + di * CELL * t, a[1] + dj * CELL * t])); };
+  const step = (i, j, di, dj) => ok(i + di, j + dj) && (!di || !dj || (ok(i + di, j) && ok(i, j + dj))) && !over(i, j, di, dj);
+  return { at, key, step };
+}
+
+/** Everywhere one can walk to from `from` without going more than R m away: (point) -> true when a spot beside it is. */
+export function reachFrom(s, from, R) {
+  const { key, step } = squares(s, from, [from[0] - R, from[1] - R, from[0] + R, from[1] + R], [from, from]), seen = new Set([key(0, 0)]), list = [[0, 0]];
+  for (let n = 0; n < list.length && n < MAX_CELLS; n++) { const [i, j] = list[n]; for (const [di, dj] of STEPS) { const k = key(i + di, j + dj); if (!seen.has(k) && step(i, j, di, dj)) { seen.add(k); list.push([i + di, j + dj]); } } }
+  return (p) => { const i = Math.round((p[0] - from[0]) / CELL), j = Math.round((p[1] - from[1]) / CELL); return seen.has(key(i, j)); };
+}
+
+/**
+ * walkPath(s, from, to) -> the points to walk through after `from`, the last one `to` (or the spot beside it, when `to`
+ * lies in a building or in the water); null when there is no way within `margin` m round the two. A* over 8 m cells, then the
+ * corners that a straight walk can leave out go.
+ */
+export function walkPath(s, from, to, margin = MARGIN) {
+  const goal = standable(s, to);
+  if (!goal) return null;
+  const ends = [from, goal];
+  if (clearLine(s, from, goal)) return [goal];
+  const box = [Math.min(from[0], goal[0]) - margin, Math.min(from[1], goal[1]) - margin, Math.max(from[0], goal[0]) + margin, Math.max(from[1], goal[1]) + margin];
+  const { at, key, step } = squares(s, from, box, ends), open = [], best = new Map();
   const push = (n) => { let i = open.length; open.push(n); while (i) { const j = (i - 1) >> 1; if (open[j].f <= n.f) break; open[i] = open[j]; i = j; } open[i] = n; };
   const pop = () => {
     const head = open[0], n = open.pop();
@@ -93,9 +109,8 @@ export function walkPath(s, from, to) {
     if (dist(p, goal) <= CELL * 1.5 && clearLine(s, p, goal, ends)) { end = c; break; }
     for (const [di, dj] of STEPS) {
       const i = c.i + di, j = c.j + dj;
-      if (!ok(i, j) || (di && dj && !(ok(c.i + di, c.j) && ok(c.i, c.j + dj)))) continue;
       const g = c.g + CELL * (di && dj ? Math.SQRT2 : 1), k = key(i, j);
-      if (g >= (best.get(k) ?? Infinity)) continue;
+      if (g >= (best.get(k) ?? Infinity) || !step(c.i, c.j, di, dj)) continue;
       best.set(k, g); push({ i, j, g, f: g + HASTE * dist(at(i, j), goal), prev: c });
     }
   }
@@ -104,9 +119,9 @@ export function walkPath(s, from, to) {
   for (let c = end; c.prev; c = c.prev) pts.unshift(at(c.i, c.j));
   const out = [];
   for (let a = from, k = 0; k < pts.length;) {   // from each corner to a far point in plain sight: leaps, then halvings
-    let m = k, step = 1;
-    for (; m + step < pts.length && clearLine(s, a, pts[m + step], ends); step *= 2) m += step;
-    for (; step >= 1; step /= 2) if (m + step < pts.length && clearLine(s, a, pts[m + step], ends)) m += step;
+    let m = k, leap = 1;
+    for (; m + leap < pts.length && clearLine(s, a, pts[m + leap], ends); leap *= 2) m += leap;
+    for (; leap >= 1; leap /= 2) if (m + leap < pts.length && clearLine(s, a, pts[m + leap], ends)) m += leap;
     out.push(a = pts[m]); k = m + 1;
   }
   return out;

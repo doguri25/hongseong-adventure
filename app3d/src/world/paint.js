@@ -3,6 +3,7 @@
 // (x east, y south); canvas row 0 is the smallest y (north). Ported from spike/3d-naepo/src/main.js.
 
 import { ROAD_WIDTH as W, CROSSWALK, roadMarks } from '../sim/roads.js';
+import { Streams, isStream, isPond, STREAM_WIDTH, BANK } from '../sim/water.js';
 import { TILE, ANGLE, LEVEE, PATCHES, fieldWeight } from '../sim/fields.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -20,7 +21,12 @@ export const LANDUSE = {
   park: '#8ec266', garden: '#93c46c', pitch: '#6fb257', playground: '#c9bf92', wood: '#4d773b', forest: '#4d773b', scrub: '#6f8f4a', farmland: '#a7c564',
   farmyard: '#c7bc90', bare_rock: '#a49e90', cemetery: '#9dbb74', religious: '#d6ccbc', grass: '#9cc56a', meadow: '#a8c86e', landfill: '#b2a78a', school: '#d8cfbd',
 };
-export const SEA_COLOR = '#3f86b3';
+// What the bed of the water looks like: the water itself is drawn over it (world/water.js) or, for the streams and ponds,
+// in the ground's own shader, which reads from the picture's alpha how deep it is there: 1 is land, SHALE the deepest.
+export const SHALE = 0.45;
+const BEDS = { sea: ['#5d7568', [[70, '#76876f'], [44, '#93987a'], [24, '#ada583'], [10, '#bdb08a']], [[16, '#cfc19a'], [6, '#b9a980']]], lake: ['#4f5f49', [[26, '#66704f'], [12, '#85805c']], [[7, '#a9a37a'], [3, '#8d8560']]] };
+const STREAMS = [['river', 6], ['canal', 4], ['stream', 4], ['drain', 3], ['ditch', 3]].map(([kind, steps]) => ({ kind, w: STREAM_WIDTH[kind], steps, fade: 1 - Math.pow(SHALE, 1 / steps) }));
+const DECK = { concrete: ['#8f8a80', '#bdb8ac'], wood: ['#7c6243', '#b08c5e'] };
 export const MEADOW_COLOR = '#93b65e';
 
 export function landuseColor(t) { return LANDUSE[t.landuse] || LANDUSE[t.leisure] || LANDUSE[t.natural] || LANDUSE[t.amenity] || null; }
@@ -52,7 +58,7 @@ export function makeIndex(features, buildings) {
   });
   put(features, 'features'); put(buildings, 'buildings');
   roadMarks(features.filter((f) => f.kind === 'road'));   // each road's own `marks`
-  return { grid, features, buildings };
+  return { grid, features, buildings, streams: new Streams(features) };
 }
 // {features, buildings} of a rectangle, in the map's own order (what is drawn over what)
 export function pickIndex(ix, x0, y0, x1, y1) {
@@ -62,7 +68,9 @@ export function pickIndex(ix, x0, y0, x1, y1) {
     for (const n of c.features) got.features.add(n); for (const n of c.buildings) got.buildings.add(n);
   }
   const list = (key) => [...got[key]].sort((a, b) => a - b).map((n) => ix[key][n]);
-  return { features: list('features'), buildings: list('buildings') };
+  const bridges = [], S = 256;
+  for (let j = Math.floor((y0 - PAD * 2) / S); j <= Math.floor((y1 + PAD * 2) / S); j++) for (let i = Math.floor((x0 - PAD * 2) / S); i <= Math.floor((x1 + PAD * 2) / S); i++) bridges.push(...ix.streams.bridges(i, j));
+  return { features: list('features'), buildings: list('buildings'), bridges };
 }
 
 // DEM masks, one pixel per height node. alpha = forest / paddy weight.
@@ -125,7 +133,7 @@ export function makePatterns(mk) {
 const longer = (l, d) => { const on = (a, b) => { const n = Math.hypot(a[0] - b[0], a[1] - b[1]) || 1; return [a[0] + (a[0] - b[0]) / n * d, a[1] + (a[1] - b[1]) / n * d]; }; return [on(l[0], l[1]), ...l.slice(1, -1), on(l[l.length - 1], l[l.length - 2])]; };
 // opts: {features, buildings, masks, patterns, fine (every detail), lines (the road marks without the rest), mk}
 export function paintRegion(ctx, x0, y0, wx, wy, opts) {
-  const { features: F, buildings = [], masks, patterns: P, fine, lines, mk } = opts;
+  const { features: F, buildings = [], bridges = [], masks, patterns: P, fine, lines, mk } = opts;
   const g = ctx, cw = g.canvas.width, ch = g.canvas.height, sx = cw / wx, sy = ch / wy;
   const x1 = x0 + wx, y1 = y0 + wy;
   const near = (b, pad = PAD) => b[2] >= x0 - pad && b[0] <= x1 + pad && b[3] >= y0 - pad && b[1] <= y1 + pad;
@@ -175,19 +183,34 @@ export function paintRegion(ctx, x0, y0, wx, wy, opts) {
   const around = (kinds, m, col) => { g.strokeStyle = g.fillStyle = col; g.lineWidth = m * 2; for (const b of buildings) { if (!kinds.includes(b.kind || 'map') || !near(b.bounds)) continue; path(b.ring, true); g.fill(); g.stroke(); } };
   around(['map', 'house', 'shop'], 24, '#a3bf69');
   for (const [kind, [m, col]] of Object.entries(YARD)) around([kind], m, col);
-  // water (the sea carries holes for land and islands, so fill evenodd) with a sandy shore
+  // the beds of the sea (it carries holes for land and islands, so fill evenodd) and the lakes, paler up to the shore, with the beach round them
   g.lineCap = g.lineJoin = 'round';
   for (const f of F) {
     if (f.kind !== 'water' && !(f.kind === 'landuse' && isWater(f.tags))) continue;
-    if (!near(f.bounds)) continue;
-    g.fillStyle = SEA_COLOR; fillPoly(f);
-    g.strokeStyle = '#c9c39f'; g.lineWidth = 3; g.stroke();
+    if (!near(f.bounds) || isPond(f)) continue;
+    const [bed, shoal, beach] = BEDS[f.tags.water === 'sea' ? 'sea' : 'lake'];
+    poly(f); for (const [m, col] of beach) { if (strokePx(m) < 0.4) continue; g.strokeStyle = col; g.lineWidth = m * 2; g.stroke(); }
+    g.fillStyle = bed; g.fill('evenodd');
+    g.save(); g.clip('evenodd'); for (const [m, col] of shoal) { if (strokePx(m) < 0.8) continue; g.strokeStyle = col; g.lineWidth = m * 2; g.stroke(); } g.restore();
   }
-  // waterways
-  for (const f of F) {
-    const t = f.tags; if (!t.waterway || t.waterway === 'riverbank' || f.kind === 'water' || !near(f.bounds)) continue;
-    const w = t.waterway === 'river' ? 16 : t.waterway === 'stream' ? 6 : 3.5;
-    path(f.points); g.strokeStyle = '#b9c49a'; g.lineWidth = w + 4; g.stroke(); g.strokeStyle = '#4a8fbb'; g.lineWidth = w; g.stroke();
+  // streams and ponds: grass worn thin, gravel, the bed, and then how deep they are
+  const runs = STREAMS.map((s) => ({ ...s, list: F.filter((f) => f.tags.waterway === s.kind && isStream(f) && near(f.bounds)) })).filter((s) => s.list.length), ponds = F.filter((f) => isPond(f) && near(f.bounds));
+  const along = (s, w) => { g.beginPath(); for (const f of s.list) ring(f.points); g.lineWidth = w; g.stroke(); };
+  for (const [out, col] of [[BANK * 2 + 2, '#9fa673'], [BANK * 0.9, '#b8ad87'], [0, '#8b8566']]) {
+    g.strokeStyle = g.fillStyle = col;
+    for (const s of runs) along(s, s.w + out * (s.w > 5 ? 1 : 0.6));
+    for (const f of ponds) { poly(f); g.lineWidth = Math.max(0.1, out); g.stroke(); g.fill('evenodd'); }
+  }
+  g.globalCompositeOperation = 'destination-out';
+  for (const s of runs) { g.strokeStyle = `rgba(0,0,0,${s.fade})`; for (let k = 0; k < s.steps; k++) along(s, s.w * (1 - k / (s.steps + 0.5))); }
+  g.fillStyle = 'rgba(0,0,0,0.48)'; for (const f of ponds) fillPoly(f);
+  g.globalCompositeOperation = 'source-over';
+  // the bridges' decks, wider than the lanes that cross on them
+  if (strokePx(10) > 1) for (const b of bridges) {
+    const [edge, top] = DECK[['path', 'footway', 'steps', 'track'].includes(b.kind) ? 'wood' : 'concrete'], len = b.len - 1.5;
+    if (b.x < x0 - PAD * 2 || b.x > x1 + PAD * 2 || b.y < y0 - PAD * 2 || b.y > y1 + PAD * 2) continue;
+    for (const [col, m] of [[edge, 0], [top, 0.9]]) { const u = len, v = b.half - m; g.fillStyle = col; g.beginPath(); for (const [a, c] of [[-u, -v], [u, -v], [u, v], [-u, v]]) g.lineTo(b.x + b.ux * a - b.uy * c, b.y + b.uy * a + b.ux * c); g.closePath(); g.fill(); }
+    if (fine && top === DECK.wood[1]) { g.strokeStyle = 'rgba(70,50,30,0.35)'; g.lineWidth = 0.35; g.beginPath(); for (let a = -len + 1.6; a < len; a += 1.6) { const v = b.half - 0.9; g.moveTo(b.x + b.ux * a + b.uy * v, b.y + b.uy * a - b.ux * v); g.lineTo(b.x + b.ux * a - b.uy * v, b.y + b.uy * a + b.ux * v); } g.stroke(); }
   }
   // building footprints (their ambient shadow)
   g.fillStyle = '#9d978c'; g.strokeStyle = '#b8b1a4'; g.lineWidth = 3;

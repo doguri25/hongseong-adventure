@@ -1,8 +1,9 @@
 // Player movement for every travel mode (pure, game frame: x east, y south, metres; heading 0 = north, clockwise).
 // Ground modes sit on field.renderY; flying modes carry `alt` (render metres above sea level) and fly over everything.
 import { createCar, driveCar } from './car.js';
-import { walkPath, roundBuildings, standable } from './walkpath.js';
+import { reachFrom, walkPath, roundBuildings, standable } from './walkpath.js';
 import { VEX } from '../frame.js';
+import { closestOnSegment } from '#game/core.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
@@ -24,7 +25,7 @@ const RADIUS = 5, STEP = 3, CAR_RANGE = 600;
 // A trip up to NEAR m long goes straight across the land (walkpath.js), a longer one along the roads with such a way at
 // both ends; one that cannot get within REACH m of its goal is refused.
 export const ROAD_ROOM = 16, NEAR = 900;
-const REACH = 350, MOVED = 0.02;   // MOVED: m in a step that count as moving
+const REACH = 350, SEEK = 320, MOVED = 0.02;   // SEEK: m to look for a road on the right side of the water; MOVED: m in a step that count as moving
 // Walking and riding ease in and out, and the body (`facing`) turns instead of snapping to each step's
 // heading. FACING_RATE: the most it turns, rad/s (FACING_EASE eases the end of a turn); a reversal of more than
 // QUICK_TURN (rad) spins at QUICK_TURN_RATE times that. WALK_RAMP: the speed's damp rate setting off. DECEL: braking, in
@@ -59,6 +60,9 @@ export function waterSurface(guard, levels = []) {
   return (x, y) => { const f = guard.waterAt([x, y]); return f ? lakes.get(f) ?? 0 : null; };
 }
 
+// Where no plane can come down: the open sea or a lake. Over a stream one lands on its bank (stepOut).
+const atSea = (p, s) => (s.water.open ? s.water.open([p.x, p.y]) : s.water.blocked([p.x, p.y]));
+
 // A landing's descent floor: the ground, or the water surface over water (the sea floor is carved under the water
 // plane, so a landing called off out at sea would otherwise dip under it). Without services.waterY, water is the sea.
 function descentFloor(p, s, ground) {
@@ -88,7 +92,7 @@ export function setMode(p, mode, s) {
     return { ok: true };
   }
   if (wasFlying) {   // landing: descend first, switch on touch-down (WaterGuard decides water, here and at touch-down)
-    if (s.water.blocked([p.x, p.y])) return { ok: false, toast: TOAST.water };
+    if (atSea(p, s)) return { ok: false, toast: TOAST.water };
     p.pending = mode;
     return { ok: true };
   }
@@ -191,7 +195,7 @@ export function stepPlayer(p, input, s, dt) {
     p.alt = Math.max(p.alt, floor + (p.pending ? 0 : 3));
     p.climb = (p.alt - prev) / dt;
     p.bank = damp(p.bank, clamp(-(p.turnRate || 0) * 0.55, -0.75, 0.75), 3, dt);
-    if (p.pending && p.alt - floor < 1.5 && s.water.blocked([p.x, p.y])) {
+    if (p.pending && p.alt - floor < 1.5 && atSea(p, s)) {
       // came down over water (the stick carried it out to sea): call the landing off and climb back
       p.pending = null; p.speed = Math.max(p.speed, vmax * 0.25);
       events.push('landing-cancelled'); toast = TOAST.water;
@@ -256,13 +260,37 @@ function planTrip(p, s, target, maxAccess, bound) {
   const direct = far(at, target) <= NEAR && walkPath(s, at, target);
   if (direct && far(direct.at(-1), target) <= REACH) return direct;
   const r = s.navigator.route(at, target, NEAR);
-  if (!r) return null;
-  const road = r.points, end = road.at(-1), last = far(end, target) <= NEAR ? walkPath(s, end, target) : null;
+  const way = r && byRoad(s, at, target, r, maxAccess);
+  return way && way.there ? way : round(s, at, target) || way;
+}
+
+// The nearest road lies across the water, on this side or on that one: by the roads that can be walked to, whichever.
+function round(s, at, target) {
+  const nav = s.navigator, nodes = nav.graph.nodes, goal = standable(s, target); if (!goal || !s.water.streamy || !nav.component) return null;
+  const roads = (q, R) => {   // the spots on the roads round q that one gets to dry, the nearest first
+    const free = reachFrom(s, q, R), list = [], out = [];
+    for (const e of nav.index.query([q[0] - R, q[1] - R, q[0] + R, q[1] + R])) { const c = closestOnSegment(q, nodes[e.a].p, nodes[e.b].p); list.push({ c, d: Math.hypot(c[0] - q[0], c[1] - q[1]), part: nav.component[e.a] }); }
+    list.sort((a, b) => a.d - b.d);
+    for (const o of list) if (out.length < 5 && !out.some((u) => u.part === o.part && Math.hypot(u.c[0] - o.c[0], u.c[1] - o.c[1]) < 40) && free(o.c)) out.push(o);
+    return out.length || R > SEEK ? out : roads(q, 2 * SEEK);
+  };
+  const from = roads(at, SEEK), to = from.length ? roads(goal, SEEK) : [];
+  const leg = (o, a, b) => (o.leg === undefined ? (o.leg = walkPath(s, a, b, 2 * SEEK)) : o.leg);
+  for (const a of from) for (const b of to) {
+    if (a.part !== b.part || !leg(a, at, a.c) || !leg(b, b.c, goal)) continue;
+    const r = nav.route(a.c, b.c, 5); if (r) return [...a.leg, ...roundBuildings(s, r.points), ...b.leg];
+  }
+  return null;
+}
+
+// Out to the road way r, along it, and from its end on to the target (`there`: all the way to it).
+function byRoad(s, at, target, r, maxAccess) {
+  const far = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]), road = r.points, end = road.at(-1), last = far(end, target) <= NEAR ? walkPath(s, end, target) : null;
   const there = !!last && far(last.at(-1), target) <= REACH;
   if (!there && far(end, target) > maxAccess) return null;
   // out to the road: with no way found, straight on, but never into water (one who stands in it already may come out)
   const join = walkPath(s, at, road[0]) || (s.water.blocked(at) || !s.water.clip(at, road[0]).blocked ? [road[0]] : null);
-  return join && [...join, ...roundBuildings(s, road), ...(there ? last : [])];
+  return join && Object.assign([...join, ...roundBuildings(s, road), ...(there ? last : [])], { there });
 }
 
 // The trip's last point stays in p.routeAccess (game/travel.js opens the place there).
@@ -302,6 +330,10 @@ function followRoute(p, s, vmax, dt, events) {
       let clip;
       if (wet(p, s)) { const ok = wetStepOk(p, s, step); clip = { position: ok ? step : [p.x, p.y], blocked: !ok }; }
       else clip = s.water.clip([p.x, p.y], step);
+      if (clip.blocked && (p.slip = (p.slip || 0) + 1) < 90) {   // the corner of a bank or a bridge cut a little short: round it
+        const way = alongBank(s, [p.x, p.y], step[0] - p.x, step[1] - p.y);
+        if (way) { travelled += budget; p.x = way[0]; p.y = way[1]; break; }
+      } else if (!clip.blocked) p.slip = 0;
       travelled += Math.hypot(clip.position[0] - p.x, clip.position[1] - p.y);
       p.x = clip.position[0]; p.y = clip.position[1];
       if (clip.blocked) { p.route = null; events.push('water'); break; }
@@ -314,6 +346,14 @@ function followRoute(p, s, vmax, dt, events) {
   // the ramp's speed while the way was clear, 0 at the end or where water cut it short
   p.speed = stopped ? 0 : travelled < ramp.dist - 1e-6 ? Math.min(ramp.v, travelled / dt) : ramp.v;
   p.vx = Math.sin(p.heading) * p.speed; p.vy = -Math.cos(p.heading) * p.speed;
+}
+
+// The water's edge leads the walker along: the step turned by as little as it takes to stay dry, and as much shorter;
+// null when it points straight at the water.
+const TURNS = [15, 30, 45, 60, 72].flatMap((a) => [a, -a]).map((a) => [Math.cos(a * Math.PI / 180), Math.sin(a * Math.PI / 180)]);
+function alongBank(s, from, dx, dy) {
+  for (const [c, n] of TURNS) { const to = [from[0] + (dx * c - dy * n) * c, from[1] + (dx * n + dy * c) * c]; if (!s.water.clip(from, to).blocked) return to; }
+  return null;
 }
 
 // The stick, and once it is let go a short glide to a stop: anywhere on dry land, sliding along the buildings.
@@ -356,11 +396,9 @@ function roam(p, s, st, manual, bound, vmax, dt, events) {
   if (wet(p, s)) {   // standing on water: any step toward land is allowed, none further out
     if (want && !wetStepOk(p, s, [nx, ny])) { events.push('water'); nx = p.x; ny = p.y; p.vx *= 0.3; p.vy *= 0.3; }
   } else if (s.water.clip(from, [nx, ny]).blocked) {
-    events.push('water');
-    const slideX = s.water.clip(from, [nx, p.y]), slideY = s.water.clip(from, [p.x, ny]);
-    if (!slideX.blocked) ny = p.y;
-    else if (!slideY.blocked) nx = p.x;
-    else { const clip = s.water.clip(from, [nx, ny]); nx = clip.position[0]; ny = clip.position[1]; p.vx *= 0.3; p.vy *= 0.3; }
+    const way = alongBank(s, from, nx - from[0], ny - from[1]);
+    if (way) [nx, ny] = way;
+    else { events.push('water'); [nx, ny] = s.water.clip(from, [nx, ny]).position; p.vx *= 0.3; p.vy *= 0.3; }
   }
   p.x = nx; p.y = ny;
   const ddx = nx - from[0], ddy = ny - from[1], d = Math.hypot(ddx, ddy), v = Math.hypot(p.vx, p.vy);
