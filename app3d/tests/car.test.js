@@ -166,6 +166,13 @@ test('turning round does not jump the car across the road', () => {
   assert.ok(turned && Math.abs(car.y + 4.5) < 0.5, `in the other lane: ${car.y}`);
 });
 
+test('held left beside a building, the car draws in from it but does not cross to the other lane', () => {
+  const car = straight(), wall = createCollider([[[-2000, -60], [-1500, -60], [-1500, -12], [-2000, -12]]]);
+  let right = -99;
+  for (let i = 0; i < 900 && car.x < -1300; i++) { driveCar(car, stick(-45), 100, DT, null, wall); if (car.x > -2200) right = Math.max(right, car.y); }
+  assert.ok(car.x >= -1300 && right < -4, `kept left: ${right}`);
+});
+
 test('a building beside the road keeps the car in its lane, not in the wall', () => {
   const car = straight(), wall = createCollider([[[-2000, 12], [-1500, 12], [-1500, 60], [-2000, 60]]]);
   let worst = 0;

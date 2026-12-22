@@ -93,6 +93,31 @@ test('a bike in 길로만 mode has room on the road: across it to the edge, alon
   assert.ok(f.y < -200, 'in 자유롭게 mode it leaves the road');
 });
 
+test('no jumps where a road runs through a building: riding in the middle, to the side, stopping, getting off', () => {
+  const s = world();
+  let seed = 11; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  for (let k = 0; k < 60; k++) {
+    const p = createPlayer({ x: 60 + rnd() * 120, y: rnd() * 6 - 3, mode: 'bike' }), vmax = speedMax(p);
+    let a = 0;
+    for (let i = 0; i < 200; i++) {
+      if (i % 20 === 0) a = rnd() * 2 * Math.PI;
+      const x = p.x, y = p.y;
+      stepPlayer(p, { x: Math.cos(a), y: Math.sin(a), camYaw: 0, camMode: 'tilt', target: null }, s, DT);
+      const d = Math.hypot(p.x - x, p.y - y);
+      assert.ok(d <= vmax * DT * 1.05 + 0.35, `ride ${k} step ${i}: ${d.toFixed(2)} m at ${x.toFixed(1)},${y.toFixed(1)}`);
+    }
+  }
+  const p = createPlayer({ x: 120, y: 0, mode: 'bike' });
+  setMode(p, 'walk', s);
+  assert.ok(!s.collider.blocked(p.x, p.y, 4.9), `got off beside the building: ${p.x},${p.y}`);
+  const x = p.x, y = p.y; stepPlayer(p, rest, s, DT); assert.deepEqual([p.x, p.y], [x, y]);
+});
+
+test('a walk through a door-less gap between two buildings: never inside one', () => {
+  const s = { ...world(), collider: createCollider([ring(100, -50, 140, -3), ring(100, 3, 140, 50)]) }, p = createPlayer({ x: 60, y: 1 });
+  for (let i = 0; i < 120; i++) { stepPlayer(p, { ...east, y: Math.sin(i / 7) * 0.4 }, s, DT); assert.ok(!s.collider.blocked(p.x, p.y, 0), `${p.x},${p.y}`); }
+});
+
 test('a bike taken out in a field is not pulled onto a road: it rides freely until it is on one', () => {
   const s = world(), p = createPlayer({ x: -300, y: -200 });
   assert.ok(setMode(p, 'bike', s).ok); assert.deepEqual([p.x, p.y], [-300, -200]);
@@ -140,6 +165,19 @@ test('a trip longer than NEAR takes the roads, and leaves them for its goal', ()
   for (let i = 0; i < 700 && p.route?.length; i++) { stepPlayer(p, tap([500, -80]), s, DT); seen.push([p.x, p.y]); }
   assert.ok(seen.filter(q => Math.abs(q[1]) < 0.01).length > 0.7 * seen.length, 'mostly on the road');
   assert.ok(Math.hypot(p.x - 500, p.y + 80) < 1e-6, `${p.x},${p.y}`);
+});
+
+test('a long trip on foot goes round a building that stands across its road', () => {
+  const s = world(), p = createPlayer({ x: -580, y: 0 });
+  for (let i = 0; i < 800 && !(p.routeKey && !p.route?.length); i++) { stepPlayer(p, tap([560, 0]), s, DT); assert.ok(!s.collider.blocked(p.x, p.y, 0), `not inside it at ${p.x},${p.y}`); }
+  assert.ok(Math.hypot(p.x - 560, p.y) < 1e-6, `${p.x},${p.y}`);
+});
+
+test('a road on the far side of water only: no way, rather than a walk into the water', () => {
+  const s = world(), sea = { blocked: q => q[1] > 900 && q[1] < 1700, waterAt: () => null, nearestLand: q => q, clip: (a, b) => { for (let k = 1; k <= 300; k++) { const q = [a[0] + (b[0] - a[0]) * k / 300, a[1] + (b[1] - a[1]) * k / 300]; if (sea.blocked(q)) return { position: a, blocked: true }; } return { position: b, blocked: false }; } };
+  s.water = sea;
+  const p = createPlayer({ x: 0, y: 1900 }), ev = run(p, tap([500, 0]), s, 5);
+  assert.ok(ev.includes('no-route') && !ev.includes('water') && p.y === 1900, `${ev}`);
 });
 
 test('roads-mode tap target follows a route', () => {

@@ -54,7 +54,7 @@ function walled(car, off, collider) {
 function pose(car, dt, collider) {
   const G = car.graph, p = G.at(car.edge, car.s), tg = G.tangent(car.edge, car.s, car.dir), own = ownLane(car.edge), was = car.lane;
   let lane = car.side ?? own;
-  if (car.side !== null && collider && Math.abs(lane) > Math.abs(own) && walled(car, lane, collider)) lane = own;
+  if (car.side !== null && collider && Math.abs(lane) > Math.abs(own) && walled(car, lane, collider)) lane = Math.sign(lane) * Math.abs(own);   // in from the wall, on the side it is on
   car.lane = was === null || !dt ? lane : damp(was, lane, car.side === null ? 3 : 8, dt);
   car.x = p[0] - tg[1] * car.lane; car.y = p[1] + tg[0] * car.lane;
   const drift = dt && car.side !== null ? clamp((car.lane - was) / dt / Math.max(car.speed, 40), -0.3, 0.3) : 0;   // the nose points where it goes

@@ -1,7 +1,7 @@
 // Player movement for every travel mode (pure, game frame: x east, y south, metres; heading 0 = north, clockwise).
 // Ground modes sit on field.renderY; flying modes carry `alt` (render metres above sea level) and fly over everything.
 import { createCar, driveCar } from './car.js';
-import { walkPath } from './walkpath.js';
+import { walkPath, roundBuildings, standable } from './walkpath.js';
 import { VEX } from '../frame.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -41,7 +41,7 @@ export function createPlayer({ x, y, mode = 'walk', movementMode = 'roads', spee
   return {
     x, y, h: 0, heading: 0, facing: 0, speed: 0, vx: 0, vy: 0, mode, pending: null, alt: 0, bank: 0, climb: 0, turnRate: 0,
     phase: 0, moving: false, car: null, hint: null, movementMode, speedSetting,
-    route: null, routeKey: null, routeAccess: null, tookOff: false, shore: null,
+    route: null, routeKey: null, routeAccess: null, tookOff: false, shore: null, within: false,
   };
 }
 
@@ -62,6 +62,12 @@ export function waterSurface(guard, levels = []) {
 function descentFloor(p, s, ground) {
   const w = s.waterY ? s.waterY(p.x, p.y) : s.water.waterAt?.([p.x, p.y]) ? 0 : null;
   return w == null ? ground : Math.max(ground, w);
+}
+
+// Getting down over or inside a building (a landing, a car on a road that runs through one): beside its wall.
+function stepOut(p, s) {
+  const q = standable(s, [p.x, p.y]);
+  if (q) [p.x, p.y] = q;
 }
 
 // turnRate on foot is the body's turn (turnBody: a reversal spins at up to QUICK_TURN_RATE x FACING_RATE), not a vehicle's,
@@ -91,6 +97,7 @@ export function setMode(p, mode, s) {
   } else {
     p.car = null; p.hint = null;
     if (mode === 'walk' || mode === 'bike') { p.speed = 0; p.vx = p.vy = 0; }
+    if (mode === 'walk') stepOut(p, s);
   }
   p.mode = mode; p.facing = p.heading; p.turnRate = 0;   // stepping out of a vehicle faces the way it pointed (the ferry steps no boat)
   p.route = null; p.routeKey = null; p.routeAccess = null;
@@ -184,6 +191,7 @@ export function stepPlayer(p, input, s, dt) {
       }
       p.mode = m; p.alt = 0;
       p.route = null; p.routeKey = null; p.routeAccess = null;
+      stepOut(p, s);
       events.push('landed');
     }
   }
@@ -235,9 +243,12 @@ function planTrip(p, s, target, maxAccess, bound) {
   if (direct && far(direct.at(-1), target) <= REACH) return direct;
   const r = s.navigator.route(at, target, NEAR);
   if (!r) return null;
-  const road = r.points, last = far(road.at(-1), target) <= NEAR ? walkPath(s, road.at(-1), target) : null;
-  if (last && far(last.at(-1), target) <= REACH) return [...walkPath(s, at, road[0]) || [road[0]], ...road, ...last];
-  return far(road.at(-1), target) <= maxAccess ? [...walkPath(s, at, road[0]) || [road[0]], ...road] : null;
+  const road = r.points, end = road.at(-1), last = far(end, target) <= NEAR ? walkPath(s, end, target) : null;
+  const there = !!last && far(last.at(-1), target) <= REACH;
+  if (!there && far(end, target) > maxAccess) return null;
+  // out to the road: with no way found, straight on, but never into water (one who stands in it already may come out)
+  const join = walkPath(s, at, road[0]) || (s.water.blocked(at) || !s.water.clip(at, road[0]).blocked ? [road[0]] : null);
+  return join && [...join, ...roundBuildings(s, road), ...(there ? last : [])];
 }
 
 // The trip's last point stays in p.routeAccess (game/travel.js opens the place there).
@@ -303,22 +314,26 @@ function roam(p, s, st, manual, bound, vmax, dt, events) {
     mx = p.vx * k * r.dist; my = p.vy * k * r.dist; p.vx *= k * r.v; p.vy *= k * r.v;
   }
   const want = Math.hypot(mx, my);
-  let onRoad = false, edge = null, hit = false, round = false;   // edge: the middle of the road beside a rider kept to it
+  // one inside a footprint, or right by a wall in the middle of a road, is let out from there, not thrown out
+  p.within = s.collider.blocked(p.x, p.y, p.within ? RADIUS - 0.2 : 0);
+  let onRoad = p.within, edge = null, hit = false, round = false;   // edge: the middle of the road beside a rider kept to it
   if (bound) {
     const n = s.navigator.nearest([p.x, p.y], null, ROAD_ROOM + 1);
-    if (n && n.d <= ROAD_ROOM + 1) { [mx, my] = keepToRoad(p, s, mx, my); onRoad = n.d < 4; edge = n.p; }   // off the roads it rides freely, until it is on one
+    if (n && n.d <= ROAD_ROOM + 1) { [mx, my] = keepToRoad(p, s, mx, my); onRoad ||= n.d < 4; edge = n.p; }   // off the roads it rides freely, until it is on one
   }
   let nx = p.x, ny = p.y;
   const steps = Math.max(1, Math.ceil(Math.hypot(mx, my) / STEP));
   for (let k = 0; k < steps; k++) {
     nx += mx / steps; ny += my / steps;
-    if (onRoad) continue;   // the middle of a road is always open, a footprint across it or not
+    if (onRoad) continue;   // the middle of a road is always open to a rider, a footprint across it or not
     const r = s.collider.resolve(nx, ny, RADIUS);
     if (!r.hit) continue;
     nx = r.x; ny = r.y; hit = true;
     const into = p.vx * r.nx + p.vy * r.ny;   // slide: drop the part of the motion that goes into the wall
     if (into < 0) { p.vx -= r.nx * into; p.vy -= r.ny * into; }
   }
+  if (onRoad) p.within = s.collider.blocked(nx, ny, RADIUS - 0.2);
+  if (hit && s.collider.blocked(nx, ny, 0)) { nx = p.x; ny = p.y; }   // pushed from one wall into the next: no room there
   if (edge && !onRoad && manual) {   // a building at the roadside: ride round it by the middle of the road, not into its wall
     const lost = vmax * st.mag * dt - Math.hypot(nx - p.x, ny - p.y), dx = edge[0] - nx, dy = edge[1] - ny, d = Math.hypot(dx, dy);
     if (hit && lost > 0 && d > 0.1) { round = true; const k = Math.min(1, lost / d); nx += dx * k; ny += dy * k; }
@@ -339,17 +354,29 @@ function roam(p, s, st, manual, bound, vmax, dt, events) {
   if (d > MOVED) p.heading = Math.atan2(ddx, -ddy);
 }
 
-// The step (mx, my) of a rider on a road, kept within ROAD_ROOM of its middle. At the edge it goes on along the road: at
-// full speed for a stick that points roughly along it, standing still for one that points straight off it.
+// The step (mx, my) of a rider on a road, kept within ROAD_ROOM of its middle. At the edge it goes on along the road that
+// leads on best: at full speed for a stick that points roughly along it, standing still for one that points straight off it.
 function keepToRoad(p, s, mx, my) {
+  const nav = s.navigator, nodes = nav.graph.nodes, room = ROAD_ROOM + 1e-6;
+  const middle = (e, x, y) => { const a = nodes[e.a].p, b = nodes[e.b].p, ex = b[0] - a[0], ey = b[1] - a[1], t = clamp(((x - a[0]) * ex + (y - a[1]) * ey) / (ex * ex + ey * ey || 1), 0, 1); return [a[0] + ex * t, a[1] + ey * t]; };
   let x = p.x, y = p.y, left = Math.hypot(mx, my), budget = left, gone = 0;
   if (!left) return [mx, my];
   let ux = mx / left, uy = my / left;
   for (let i = 0; i < 6 && left > 1e-6; i++) {
-    const tx = x + ux * left, ty = y + uy * left, n = s.navigator.nearest([tx, ty], null, ROAD_ROOM + left + 1);
-    if (!n || n.d <= ROAD_ROOM) { x = tx; y = ty; break; }
-    const qx = n.p[0] + (tx - n.p[0]) * ROAD_ROOM / n.d, qy = n.p[1] + (ty - n.p[1]) * ROAD_ROOM / n.d, d = Math.hypot(qx - x, qy - y);
-    if (d < 1e-6) break;
+    const tx = x + ux * left, ty = y + uy * left, n = nav.nearest([tx, ty], null, room);
+    if (n && n.d <= room) { x = tx; y = ty; break; }
+    let best = null, most = 1e-6;   // each stretch of road within reach is a band of its own: stay in one of them
+    for (const e of nav.index.query([x - 20, y - 20, x + 20, y + 20])) {
+      const at = middle(e, x, y), off = Math.hypot(x - at[0], y - at[1]);
+      if (off > ROAD_ROOM + 1) continue;
+      const c = middle(e, tx, ty), r = Math.hypot(tx - c[0], ty - c[1]), k = Math.min(1, ROAD_ROOM / (r || 1));
+      let qx = c[0] + (tx - c[0]) * k, qy = c[1] + (ty - c[1]) * k, d = Math.hypot(qx - x, qy - y);
+      if (d > left) { qx = x + (qx - x) * left / d; qy = y + (qy - y) * left / d; d = left; }
+      const on = (qx - x) * ux + (qy - y) * uy;
+      if (on > most) { most = on; best = [qx, qy, d]; }
+    }
+    if (!best) break;
+    const [qx, qy, d] = best;
     if (!i) budget = Math.max(d, left * clamp((d / left - 0.15) / 0.35, 0, 1));
     ux = (qx - x) / d; uy = (qy - y) / d; x = qx; y = qy; gone += d; left = budget - gone;
   }

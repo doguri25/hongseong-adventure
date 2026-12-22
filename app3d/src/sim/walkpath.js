@@ -23,6 +23,27 @@ export function clearLine(s, a, b, ends = [a, b]) {
   return true;
 }
 
+/**
+ * A road way (points) with the stretches that run through a building led round it. A stretch with no way round stays as
+ * it is: the road is there.
+ */
+export function roundBuildings(s, pts) {
+  const OFF = 30, out = [pts[0]];   // OFF: m before and after the building where the way leaves and rejoins the road
+  for (let i = 1; i < pts.length; i++) {
+    let a = out.at(-1), b = pts[i], d = dist(a, b), d0 = -1, d1 = 0;
+    const on = (m) => [a[0] + (b[0] - a[0]) * m / d, a[1] + (b[1] - a[1]) * m / d];
+    for (let k = 0, n = Math.ceil(d / 4) || 1; d && k <= n; k++) { const q = on(d * k / n); if (s.collider.blocked(q[0], q[1], 1)) { if (d0 < 0) d0 = d * k / n; d1 = d * k / n; } }
+    if (d0 < 0) { out.push(b); continue; }
+    const from = d0 > OFF ? on(d0 - OFF) : a, rest = d - d1 > OFF;
+    let j = i, to = rest ? on(d1 + OFF) : b;
+    while (!rest && j < pts.length - 1 && s.collider.blocked(to[0], to[1], PAD)) to = pts[++j];
+    const way = dist(from, to) < 900 ? walkPath(s, from, to) : null;
+    if (from !== a) out.push(from);
+    if (way) { out.push(...way); if (rest) out.push(b); i = j; } else out.push(b);
+  }
+  return out;
+}
+
 /** The nearest spot one can stand on: outside a building's wall, on the shore for a point in the water; or null. */
 export function standable(s, p) {
   let q = [p[0], p[1]];
