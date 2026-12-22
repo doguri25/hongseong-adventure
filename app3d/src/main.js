@@ -362,7 +362,7 @@ function frame(now) {
   const raw = G.last ? now - G.last : 16.7;
   G.last = now;
   const dt = clamp(raw / 1000, 0.001, 0.05), t = now / 1000;
-  tick(dt, t);
+  tick(dt, t, paused ? clamp(raw / 1000, 0.001, 0.2) : dt);   // the game's step, and the figures': behind a dialog they settle by the clock
   if (!paused) {
     G.frameTimes.push(raw);
     if (now - G.lastCheck > 2000) { autoQuality(); G.lastCheck = now; }
@@ -370,7 +370,7 @@ function frame(now) {
   if (!G.rendered) { G.rendered = true; ready(); }
 }
 
-function tick(dt, t) {
+function tick(dt, t, still = dt) {
   const { player, field, camera } = G;
   if (!G.ctl.paused()) simulate(dt);
 
@@ -394,8 +394,8 @@ function tick(dt, t) {
   G.minimap.draw(player, G.travel.target || G.missionPoint, G.cam.yaw);
 
   // actors and world layers
-  G.actors.update(player, cr, dt, t, field);
-  G.npcLayer.update(player, t, cr, dt);
+  G.actors.update(player, cr, still, t, field);
+  G.npcLayer.update(player, t, cr, still);
   G.placeLayer.update(cr, player, t);
   G.effects.update(G.voyage ? null : player, dt, t);   // no dust or trails while the ferry sails
   const [gx, gy] = fromRender(G.cam.tx, G.cam.tz);
@@ -841,7 +841,8 @@ function save() {
 // ---------- ready: exposed once the first frame has rendered
 function ready() {
   hud.loaded();
-  setTimeout(() => G.actors.prepare(), 1500);   // the bicycle and the helmet, before the first ride asks for them
+  const ahead = () => { if (G.actors.prepare()) setTimeout(ahead, 400); };   // the bicycle and the helmet, before the first ride asks for them
+  setTimeout(ahead, 1500);
   if (!G.ctl.paused()) {   // the title menu keeps the focus it was given
     try { G.renderer.domElement.focus({ preventScroll: true }); } catch {}
   }

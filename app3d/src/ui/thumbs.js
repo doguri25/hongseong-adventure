@@ -71,8 +71,8 @@ export function createThumbs(renderer, actors, { raf = (f) => requestAnimationFr
   // a character in its outfit: standing (꾸미기), running (걷기) or riding, seen from the front left at eye height. The vehicle
   // cards show the picture at 4:3 (cropped top and bottom), so there the whole figure is kept inside that band
   function stageFigure(id, outfit, how) {
-    const look = LOOKS[id] || LOOKS.explorer, f = studio.figures[look.id] ||= new Figure(look), p = studio.pose, g = new THREE.Group();
-    f.dress(outfitColors(outfit, look.palette)); f.wear(how === 'ride' ? 'helmet' : 'pith');
+    const look = LOOKS[id] || LOOKS.explorer, gear = how === 'ride' ? 'helmet' : 'pith', f = studio.figures[look.id] ||= new Figure(look, { gear }), p = studio.pose, g = new THREE.Group();
+    f.wear(gear); f.dress(outfitColors(outfit, look.palette));
     f.apply(how === 'run' ? runPose(p, 1.25, 1) : how === 'ride' ? ridePose(p, 1.2, 0.6, 0.1) : idlePose(p, 0), 0, { still: true });
     f.group.position.set(0, 0, 0); g.add(f.group);
     if (how === 'ride') {

@@ -1,8 +1,8 @@
-// The faces: eyes, brows, mouth and blush drawn on a canvas and laid on the front of the head as a decal. Four frames in
-// a 2 x 2 sheet: open, blink, happy (^ ^) and talk. Drawn from the 2D character sheets.
+// The faces: eyes, brows, mouth and blush drawn on a canvas and laid on the front of the head as a decal. Three frames in
+// a 2 x 2 sheet: open, blink and happy (^ ^). Drawn from the 2D character sheets.
 import * as THREE from 'three';
 
-export const FACES = { open: [0, 0], blink: [1, 0], happy: [0, 1], talk: [1, 1] };
+export const FACES = { open: [0, 0], blink: [1, 0], happy: [0, 1] };
 const S = 512;   // one frame, FACE_W metres across
 export const FACE_W = 11.4, FACE_H = 11.4;
 
@@ -29,7 +29,7 @@ function eye(g, side, f, frame) {
 function mouth(g, f, frame) {
   const y = f.mouthY, w = f.mouthW;
   if (f.snout) { stroke(g, 8, f.line, (c) => { c.moveTo(256 - w, y - 4); c.quadraticCurveTo(256 - w * 0.5, y + 13, 256, y); c.quadraticCurveTo(256 + w * 0.5, y + 13, 256 + w, y - 4); }); if (frame !== 'happy' && frame !== 'talk') return; }
-  const open = frame === 'talk' ? 1 : frame === 'happy' ? 1.25 : f.smile;
+  const open = frame === 'happy' ? 1.25 : f.smile;
   if (open <= 0) { stroke(g, 8, f.lip, (c) => { c.moveTo(256 - w, y); c.quadraticCurveTo(256, y + w * 0.62, 256 + w, y); }); return; }
   const d = (f.snout ? 20 : 34) * open, top = f.snout ? y + 7 : y, k = f.snout ? w * 0.55 : w;
   const lips = () => { g.beginPath(); g.moveTo(256 - k, top); g.quadraticCurveTo(256, top + 9, 256 + k, top); g.bezierCurveTo(256 + k * 0.95, top + d * 1.45, 256 - k * 0.95, top + d * 1.45, 256 - k, top); g.closePath(); };
@@ -61,7 +61,7 @@ export const FACE = {
   brow: '#6d3f25', browW: 9, browUp: 26, nose: 'rgba(205,120,90,.85)', mouthY: 374, mouthW: 27, smile: 1, lip: '#8a3a2c', blush: 'rgba(255,132,112,.62)', blushX: 176, blushY: 366,
 };
 
-/** The sheet of the four frames; size: pixels across one frame. */
+/** The sheet of the frames; size: pixels across one frame. */
 export function faceTexture(face = {}, size = S) {
   const c = document.createElement('canvas'); c.width = c.height = size * 2;
   const g = c.getContext('2d'), f = { ...FACE, ...face };

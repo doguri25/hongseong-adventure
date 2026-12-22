@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { shopView, pressItem, chooseCharacter, NEED_COINS } from '../src/ui/shop.js';
 import { freshState, purchase } from '#game/core.js';
+import { thumbKey } from '../src/ui/thumbs.js';
 import { SHOP } from '#game/content.js';
 import { SHOP_CATEGORIES, CHARACTERS } from '#game/wardrobe.js';
 
@@ -116,4 +117,15 @@ test('shopView character: the three free characters, the chosen one equipped; ch
   assert.deepEqual(shopView(s, 'character').map((c) => c.equipped), [false, false, true]);
   assert.equal(chooseCharacter(s, 'dragon'), false);
   assert.equal(s.character, 'raccoon');
+});
+
+test('a picture is drawn again for every character and outfit it shows, a vehicle once', () => {
+  const keys = new Set();
+  for (const id of Object.keys(CHARACTERS)) for (const outfit of ['default', 'ocean', 'rose']) {
+    keys.add(thumbKey({ kind: 'character', id, outfit }));
+    for (const mode of ['walk', 'bike']) keys.add(thumbKey({ kind: 'vehicle', mode, character: id, outfit }));
+  }
+  assert.equal(keys.size, Object.keys(CHARACTERS).length * 3 * 3);
+  assert.equal(thumbKey({ kind: 'character', id: 'boy' }), thumbKey({ kind: 'character', id: 'boy', outfit: 'default' }));
+  assert.equal(thumbKey({ kind: 'vehicle', mode: 'car', character: 'boy', outfit: 'rose' }), thumbKey({ kind: 'vehicle', mode: 'car' }));
 });

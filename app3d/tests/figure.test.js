@@ -21,6 +21,8 @@ function checkGeometry(g, label, bones, max) {
   for (const k of ['position', 'normal', 'color', 'skinWeight', 'ink']) assert.ok(g.attributes[k].count === n && g.attributes[k].array.every(Number.isFinite), `${label}: ${k}`);
   assert.ok(g.index.array.every((i) => i >= 0 && i < n), `${label}: indices`);
   assert.ok(g.attributes.skinIndex.array.every((i) => i < bones), `${label}: bones`);
+  const N = g.attributes.normal;
+  for (let i = 0; i < n; i++) assert.ok(Math.hypot(N.getX(i), N.getY(i), N.getZ(i)) > 0.5, `${label}: the normal of ${i}`);
   const w = g.attributes.skinWeight.array;
   for (let i = 0; i < n; i++) assert.ok(near(w[i * 4] + w[i * 4 + 1], 1, 1e-6) && w[i * 4] >= 0 && w[i * 4 + 1] >= 0, `${label}: weights of ${i}`);
   assert.ok(g.index.count / 3 <= max, `${label}: ${g.index.count / 3} triangles`);
@@ -48,14 +50,37 @@ test('every villager of the game has a figure of its own drawing', () => {
   for (const n of createNpcs(mapped, { nearest: () => null })) assert.ok(FOLK[n.sprite], `${n.id}: ${n.sprite}`);
 });
 
-// the height of a sole over the hip joint: thigh and shank as M.runPose bends them
-const sole = (p, k) => -(M.THIGH * Math.cos(p['leg' + k][0]) + M.SHANK * Math.cos(p['leg' + k][0] + p['shin' + k][0]));
+// the lowest point of the boots as they are drawn: the skinned mesh itself
+function lowest(f) {
+  const body = Object.values(f.bodies).find((g) => g.visible).children[0], P = body.geometry.attributes.position, v = new THREE.Vector3();
+  f.group.updateMatrixWorld(true); f.skeleton.update();
+  f.low ||= Array.from({ length: P.count }, (_, i) => i).filter((i) => P.getY(i) < 3.2);
+  let y = Infinity;
+  for (const i of f.low) { v.fromBufferAttribute(P, i); body.applyBoneTransform(i, v); y = Math.min(y, v.y); }
+  return y;
+}
 
-test('runPose: the lower foot is on the ground at every phase and pace, the legs half a cycle apart', () => {
+test('running, the drawn boots stand on the ground at every phase and pace, neither in it nor over it', () => {
+  const p = M.createPose(), q = M.createPose(), m = M.createPose();
+  for (const look of Object.values(LOOKS)) {
+    const f = new Figure(look);
+    for (const calm of [false, true]) for (const pace of [0, 0.4, 0.75, 1]) for (let k = 0; k < 24; k++) {
+      f.apply(M.runPose(p, k / 24 * TAU, pace, calm), 0, { still: true });
+      const y = lowest(f) - p.lift;
+      assert.ok(y > -0.35 && y < 0.35, `${look.id} calm ${calm} pace ${pace} phase ${k}/24: ${y.toFixed(2)} m`);
+    }
+    // and while the run fades into standing
+    for (const w of [0.25, 0.5, 0.75]) for (let k = 0; k < 12; k++) {
+      M.mixPose(m, M.idlePose(q, 1, 0, true), M.runPose(p, k / 12 * TAU, 1, true), w); m.sink = M.standing(m); f.apply(m, 0, { still: true });
+      const y = lowest(f); assert.ok(y > -0.35 && y < 0.35, `${look.id} ${w} of the run, phase ${k}/12: ${y.toFixed(2)} m`);
+    }
+  }
+});
+
+test('runPose: the legs half a cycle apart, the knees bending back, no jump where the phase wraps', () => {
   const p = M.createPose(), q = M.createPose();
   for (let f = 0; f < TAU; f += 0.05) for (const pace of [0, 0.3, 1, 1.6]) {
     M.runPose(p, f, pace); M.runPose(q, f + Math.PI, pace);
-    assert.ok(near(M.HIP - p.sink + Math.max(-1e9, Math.min(sole(p, 'R'), sole(p, 'L'))), 0, 1e-9), `phase ${f}`);
     for (const [a, b] of [['legR', 'legL'], ['shinR', 'shinL'], ['armR', 'armL']]) assert.ok(near(p[a][0], q[b][0]), `${a} at ${f} is ${b} half a cycle on`);
     assert.ok(p.shinR[0] <= 0 && p.shinL[0] <= 0, 'knees bend back only');
     assert.ok(p.lift >= 0 && p.lift <= 1.5 + 1e-9);
@@ -107,6 +132,21 @@ test('gestures begin and end at the pose they are played over; blinks are short 
     for (let t = 0; t < 300; t += 0.01) { if (M.blinking(t, seed)) { shut++; longest = Math.max(longest, ++run); } else run = 0; }
     assert.ok(shut / 30000 > 0.02 && shut / 30000 < 0.09, `shut ${shut / 300} % of the time`);
     assert.ok(longest <= 20, `${longest / 100} s at most`);
+  }
+});
+
+test('a gesture told to settle fades out from where it is, without a jump, whenever that comes', () => {
+  const p = M.createPose(), f = new Figure(LOOKS.explorer), dt = 1 / 60, at = () => ['armR', 'armL', 'foreR', 'head', 'chest'].flatMap((j) => { const r = f.bones[j].rotation; return [r.x, r.y, r.z]; });
+  for (const name of ['wave', 'look', 'stretch', 'cheer']) for (const after of [0.05, 0.4, 1.2]) {
+    let t = 5; f.gesture = null; f.play(name, t);
+    const step = () => { f.apply(M.idlePose(p, 0, 0, true), t += dt); return at(); };
+    let last = step();
+    while (t < 5 + after) last = step();
+    f.settle(t); f.settle(t + 0.01);
+    const end = t + M.EASE_OUT; let most = 0;
+    while (t < end + 0.05) { const now = step(); most = Math.max(most, ...now.map((v, i) => Math.abs(v - last[i]))); last = now; }
+    assert.ok(most < 0.3, `${name} settled after ${after} s: ${most.toFixed(2)} rad in one frame`);
+    assert.equal(f.gesture, null, `${name} is over ${M.EASE_OUT} s later`);
   }
 });
 

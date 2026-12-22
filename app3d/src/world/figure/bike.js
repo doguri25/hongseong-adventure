@@ -52,7 +52,7 @@ function build() {
   }
   // the fork, the stem, the swept bars with their grips, the lamp and the basket: all of it turns with 'steer'
   for (const k of [1, -1]) bar([k * 0.62, 7.0, -4.95], [k * 0.62, WHEEL_R, AXLE_F], 0.26, 'frame', 'steer');
-  bar([-0.62, 7.0, -4.95], [0.62, 7.0, -4.95], 0.3, 'frame', 'steer'); bar([0, 6.9, -4.95], [0, 10.1, -4.15], 0.34, 'frame', 'steer');
+  s.add(tube([-0.62, 7.0, -4.95], [0, 7.0, -4.95], [0.62, 7.0, -4.95], 0.3, { seg: 10, rows: 2, tip: false, out: [0, 1, 0] }), 'frame', 'steer'); bar([0, 6.9, -4.95], [0, 10.1, -4.15], 0.34, 'frame', 'steer');
   for (const k of [1, -1]) {
     s.add(tube([0, 10.0, -4.2], [k * 3.4, 11.3, -5.4], [k * GRIP[0], GRIP[1], GRIP[2] - 0.7], 0.2, { seg: 8, rows: 10, tip: false }), 'metal', 'steer', { ink: 0.7 });
     bar([k * GRIP[0], GRIP[1] + 0.02, GRIP[2] - 0.9], [k * (GRIP[0] + 0.12), GRIP[1] - 0.12, GRIP[2] + 0.75], 0.34, 'grip', 'steer');

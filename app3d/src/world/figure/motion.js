@@ -7,7 +7,9 @@ export const JOINTS = ['hips', 'chest', 'head', 'armR', 'foreR', 'armL', 'foreL'
 const EXTRA = ['lift', 'sink', 'packY', 'gearY', 'chestS', 'reachR', 'reachL'];
 const TAU = Math.PI * 2, clamp01 = (v) => Math.max(0, Math.min(1, v)), mix = (a, b, w) => a + (b - a) * w;
 const ease = (v) => { const t = clamp01(v); return t * t * (3 - 2 * t); };
-export const THIGH = 2.2, SHANK = 3.4, HIP = 5.6;   // hip to knee, knee to sole, the hip joint's height (figure/looks.js BONES)
+export const THIGH = 2.2, SHANK = 3.4, HIP = 5.6, ANKLE = 2.1;   // hip to knee, knee to sole, the hip joint's height, knee to ankle (figure/looks.js BONES)
+// where a boot meets the ground, from the ankle: [forward, down] of the tip of the toe, the ball of the foot and the heel
+export const SOLE = [[2.65, 0.98], [2.2, 1.24], [-1.15, 1.24]];
 
 export function createPose() { const p = {}; for (const j of JOINTS) p[j] = [0, 0, 0]; for (const e of EXTRA) p[e] = 0; return p; }
 const set = (p, j, x, y, z) => { const a = p[j]; a[0] = x; a[1] = y; a[2] = z; };
@@ -33,7 +35,7 @@ export function runPose(p, phase, pace, calm = false) {
   const s = Math.sin(phase), c = Math.cos(phase), k = clamp01(pace), q = calm ? 0 : 1, reach = mix(0.5, 0.92, k);
   for (const [side, sn, cs] of [['R', s, c], ['L', -s, -c]]) {
     const thigh = reach * sn + 0.12 * k, knee = -(0.12 + mix(0.55, 1.45, k) * Math.pow(Math.max(0, cs * 0.94 - sn * 0.34), 1.3) + 0.25 * k * Math.max(0, -sn) * Math.max(0, cs));
-    set(p, 'leg' + side, thigh, 0, 0); set(p, 'shin' + side, knee, 0, 0); set(p, 'foot' + side, 0.42 * reach * sn - 0.1 * k, 0, 0);
+    set(p, 'leg' + side, thigh, 0, 0); set(p, 'shin' + side, knee, 0, 0); set(p, 'foot' + side, -0.6 * Math.tanh(thigh + knee), 0, 0);   // the ankle gives: heel first in front, off the toe behind
     const out = side === 'R' ? 1 : -1;
     set(p, 'arm' + side, -reach * 0.95 * sn + 0.1 * k, 0, out * mix(0.26, 0.34, k)); set(p, 'fore' + side, mix(0.4, 1.35, k) - 0.3 * sn, -out * 0.35 * k, 0);
   }
@@ -48,11 +50,15 @@ export function runPose(p, phase, pace, calm = false) {
   set(p, 'earR', q * 0.22 * k + 0.08 * beat, 0, 0); set(p, 'earL', q * 0.22 * k + 0.08 * beat, 0, 0);
   return p;
 }
-// how far the hips come down so that the lower foot is on the ground
-function standing(p) {
-  const at = (a, b) => THIGH * Math.cos(a) + SHANK * Math.cos(a + b);
-  return THIGH + SHANK - Math.max(at(p.legR[0], p.shinR[0]), at(p.legL[0], p.shinL[0]));
+// how far the hips come down so that the lowest point of the two boots is on the ground
+function reachDown(leg, shin, foot) {
+  const a = leg[0], b = a + shin[0], c = b + foot[0], cos = Math.cos(c), sin = Math.sin(c);
+  let low = -Infinity;
+  for (let i = 0; i < SOLE.length; i++) low = Math.max(low, SOLE[i][1] * cos - SOLE[i][0] * sin);
+  return THIGH * Math.cos(a) + ANKLE * Math.cos(b) + low;
 }
+/** The `sink` that stands a pose of the legs on the ground (after mixing two poses, say). */
+export const standing = (p) => HIP - Math.max(reachDown(p.legR, p.shinR, p.footR), reachDown(p.legL, p.shinL, p.footL));
 
 /** Standing: a slow breath, the weight going from foot to foot, the head looking about. seed sets one figure apart from another. */
 export function idlePose(p, t, seed = 0, calm = false) {
@@ -87,7 +93,6 @@ export function ridePose(p, phase, pace, steer = 0, calm = false) {
 // The bike the figure sits on (figure/bike.js), in the figure's side view with the hip joint as the origin: [forward,
 // up] of the crank axle, the crank's length, and the ankle's height over the pedal.
 export const CRANK = { at: [1.5, -3.9], r: 0.95, sole: 1.0 };
-export const ANKLE = 2.1;   // knee to ankle
 /** Hip and knee angles that put the ankle over the pedal at crank angle f (0 = pedal forward, turning over the top and down in front). */
 export function pedalLeg(f) {
   const x = CRANK.at[0] + CRANK.r * Math.cos(f), y = CRANK.at[1] - CRANK.r * Math.sin(f) + CRANK.sole;
@@ -108,8 +113,8 @@ export const GESTURES = {
   look: { time: 3.4, face: null, pose(p, u) { p.reachR = 0.75; set(p, 'armR', 2.0, 0, 0.95); set(p, 'foreR', 0.9, 0.5, -0.35); p.head[1] = 0.55 * Math.sin(u * TAU); p.chest[1] = 0.22 * Math.sin(u * TAU); p.chest[0] = -0.08; } },
   stretch: { time: 2.8, face: 'blink', pose(p, u) { const h = Math.sin(Math.PI * u); p.reachR = p.reachL = 0.9; set(p, 'armR', 0.1, 0, 2.3); set(p, 'armL', 0.1, 0, -2.3); set(p, 'foreR', 0, 0, 0.35); set(p, 'foreL', 0, 0, -0.35); p.chest[0] = 0.14 * h; p.head[0] = 0.2 * h; p.chestS = 0.03 * h; } },
 };
-/** How far a gesture is in: 0 → 1 → 0 over its time (0.22 s in, EASE_OUT s out). */
-export const EASE_OUT = 0.35, gestureWeight = (age, time) => ease(age / 0.22) * ease((time - age) / EASE_OUT);
+/** How far a gesture is in: 0 → 1 → 0 over its time (0.22 s in, EASE_OUT s out); left: the seconds until a settled one has gone. */
+export const EASE_OUT = 0.35, gestureWeight = (age, time, left = Infinity) => ease(age / 0.22) * ease((time - age) / EASE_OUT) * ease(left / EASE_OUT);
 
 /** The blink: true for BLINK seconds now and then, two at once sometimes; the times follow from t and seed alone. */
 export function blinking(t, seed = 0) {

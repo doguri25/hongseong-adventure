@@ -1800,6 +1800,15 @@ async function checkWardrobeFx(page, name, spec, shot, sheets) {
     const saved = JSON.parse(localStorage.getItem('hongseong-adventure-v1')).equipped, A = W.actors;
     return { trail: S.equipped.trail, ring: S.equipped.ring, saved: [saved.trail, saved.ring], glyph: A.fx.trail?.glyph || null, fxRing: A.fx.ring, ringColour: '#' + A.ring.material.color.getHexString() };
   }, ids);
+  // the character cards wear what the explorer wears: the picture changes with the 탐험복 and comes back without it
+  const cards = async (outfit) => {
+    await wear([['outfit', 'outfit-ocean', outfit]]);
+    await page.evaluate(() => document.querySelector('#pane-wardrobe [data-cat="character"]').click());
+    await sleep(1500);
+    return page.evaluate(() => [...document.querySelectorAll('#pane-wardrobe .card.char canvas')].map((c) => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let h = 0; for (let i = 0; i < d.length; i++) h = (Math.imul(h, 31) + d[i]) | 0; return h; }));
+  };
+  const plainCards = await cards(false), oceanCards = await cards(true), backCards = await cards(false);
+  check(plainCards.length === 3 && plainCards.every((h, i) => h !== oceanCards[i] && h === backCards[i]), `${name}: the three character cards put the 바다빛 탐험복 on and take it off again (${plainCards.join('/')} → ${oceanCards.join('/')} → ${backCards.join('/')})`);
   const on = await wear([['trail', 'trail-heart', true], ['ring', 'ring-sea', true]]);
   check(on.trail === 'heart' && on.ring === 'sea' && on.saved.join() === 'heart,sea' && on.glyph === TRAILS.heart.glyph && on.fxRing === RINGS.sea && on.ringColour === RINGS.sea,
     `${name}: 하트 발자국 and 바다 위치 고리 put on in 꾸미기 reach the explorer at once and are saved (${JSON.stringify(on)})`);
@@ -2092,6 +2101,15 @@ async function checkMotion(page, name, spec) {
   // the per-frame log and its helpers (window.__motion)
   await page.evaluate(() => {
     const W = window.__hs3d.world, A = W.actors, P = W.player, L = W.npcLayer;
+    // the lowest point of the boots as drawn (the skinned mesh), over the ground under the figure, the bounce taken off
+    const v = A.body.position.clone(), soles = new Map();
+    const sole = () => {
+      const m = Object.values(A.figure.bodies).find((g) => g.visible).children[0], at = m.geometry.attributes.position;
+      if (!soles.has(m)) soles.set(m, Array.from({ length: at.count }, (_, i) => i).filter((i) => at.getY(i) < 1.2));
+      let y = Infinity;
+      for (const i of soles.get(m)) { m.getVertexPosition(i, v); v.applyMatrix4(m.matrixWorld); y = Math.min(y, v.y); }
+      return y - A.body.position.y - A.figure.bones.root.position.y;
+    };
     const M = window.__motion = { log: [], gen: 0, hook: null, npc: null, raf: null, held: [] };
     M.start = () => {
       const gen = ++M.gen;
@@ -2105,7 +2123,7 @@ async function checkMotion(page, name, spec) {
           now, sync: W.last === now, last: W.last, gt: (prev ? prev.gt : 0) + dt, paused: W.ctl.paused(), input: Math.hypot(inp.x, inp.y),
           moving: P.moving, speed: P.speed, x: P.x, y: P.y, facing: P.facing, yaw: W.cam.yaw, phase: P.phase,
           // the figure as posed: its heading, how much of the run is in it, the right thigh, the bounce, the lean, the breath
-          head: -A.body.rotation.y, stride: A.gait.stride, leg: B.legR.rotation.x, lift: B.root.position.y, foot: A.body.position.y - W.field.renderY(P.x, P.y), roll: A.body.rotation.z, breath: B.chest.scale.y - 1, shadow: A.shadow.scale.x, act: A.figure.gesture?.name || null,
+          head: -A.body.rotation.y, stride: A.gait.stride, leg: B.legR.rotation.x, lift: B.root.position.y, foot: sole(), ground: A.body.position.y - W.field.renderY(P.x, P.y), roll: A.body.rotation.z, breath: B.chest.scale.y - 1, shadow: A.shadow.scale.x, act: A.figure.gesture?.name || null,
         };
         if (M.npc !== null) {   // the watched villager, and every one in 3D now
           const it = L.items[M.npc], dx = P.x - it.npc.point[0], dy = P.y - it.npc.point[1], f = it.figure, shown = L.items.filter((n) => n.figure?.group.visible);
@@ -2208,11 +2226,11 @@ async function checkMotion(page, name, spec) {
     const a = walk[Math.max(0, i0)], b = win[win.length - 1] || a, dx = b.x - a.x, dy = b.y - a.y;
     const d = {
       offHeading: deg(Math.max(0, ...win.map((e) => Math.abs(wrap(e.head - e.facing))))), offRoad: deg(Math.max(0, ...win.map((e) => Math.abs(wrap(e.head - dir))))), turn: deg(Math.max(0, ...steps(win, (e, q) => wrap(e.head - q.head)))), frames: win.length, secs: win.length ? +(b.gt - win[0].gt).toFixed(2) : 0,
-      strides: +(turned(win) / (2 * Math.PI)).toFixed(1), foot: most(walk, (e) => e.foot), along: Math.round(dx * Math.sin(dir) - dy * Math.cos(dir)), aside: Math.round(Math.abs(dx * Math.cos(dir) + dy * Math.sin(dir))), speed: +b.speed.toFixed(1), unsynced: unsynced(walk),
+      strides: +(turned(win) / (2 * Math.PI)).toFixed(1), foot: most(walk, (e) => e.foot), ground: most(walk, (e) => e.ground), along: Math.round(dx * Math.sin(dir) - dy * Math.cos(dir)), aside: Math.round(Math.abs(dx * Math.cos(dir) + dy * Math.sin(dir))), speed: +b.speed.toFixed(1), unsynced: unsynced(walk),
     };
     result.diagonal = d;
-    check(d.offHeading < 0.2 && d.offRoad < 15 && d.turn <= 15 && d.strides > 2 && d.foot === 0 && d.secs >= 2.9 && d.along > 150 && d.aside < 30 && d.unsynced === 0,
-      `${name}: walking a road that runs across the screen for ${d.secs} s of game time after the first 0.3 s, the body heads along it (within ${d.offRoad}°), turns ${d.turn}° a frame at most (<= 15) and keeps on the ground, ${d.strides} strides (${JSON.stringify(d)})`);
+    check(d.offHeading < 0.2 && d.offRoad < 15 && d.turn <= 15 && d.strides > 2 && d.foot < 0.6 && d.ground === 0 && d.secs >= 2.9 && d.along > 150 && d.aside < 30 && d.unsynced === 0,
+      `${name}: walking a road that runs across the screen for ${d.secs} s of game time after the first 0.3 s, the body heads along it (within ${d.offRoad}°), turns ${d.turn}° a frame at most (<= 15) and its lower boot keeps on the ground (within ${d.foot} m), ${d.strides} strides (${JSON.stringify(d)})`);
     // motion on, the control for 움직임 줄이기 below: the steps bounce and the body leans into the first turn
     result.normal = { bounce: most(win, (e) => e.lift), lean: most(walk, (e) => e.roll) };
 
@@ -2304,7 +2322,7 @@ async function checkMotion(page, name, spec) {
     await page.waitForFunction(() => { const l = window.__motion.log; return l.length > 10 && l.slice(-6).every((e) => !e.moving && e.input === 0); }, null, { timeout: 180000, polling: 100 });
     const quietWalk = await stopLog();
     const w0 = quietWalk.findIndex((e) => e.input > 0), w1 = quietWalk.findLastIndex((e) => e.input > 0);
-    const notPlain = (e) => e.lift !== 0 || e.roll !== 0 || e.breath !== 0 || e.foot !== 0 || e.act || Math.abs(e.shadow - 7.5) > 1e-9;   // actors.js shadowSize 7.5
+    const notPlain = (e) => e.lift !== 0 || e.roll !== 0 || e.breath !== 0 || Math.abs(e.foot) > 0.6 || e.ground !== 0 || e.act || Math.abs(e.shadow - 7.5) > 1e-9;   // actors.js shadowSize 7.5
     const legs = w0 < 0 ? [] : quietWalk.slice(w0, w1 + 1).map((e) => Math.sign(e.leg));
     const plain = { walked: w0 < 0 ? 0 : +(quietWalk[w1].gt - quietWalk[w0].gt).toFixed(2), frames: quietWalk.length, notPlain: quietWalk.filter(notPlain).length, swings: legs.filter((v, i) => i && v !== legs[i - 1]).length, unsynced: unsynced(quietWalk) };
     check(plain.walked >= 2 && plain.notPlain === 0 && plain.swings > 3 && plain.unsynced === 0,

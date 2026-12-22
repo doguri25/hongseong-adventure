@@ -84,8 +84,8 @@ export class Figure {
   /** Play a gesture (GESTURES) from time t on; one already playing gives way. */
   play(name, t) { this.gesture = GESTURES[name] ? { name, at: t } : null; }
 
-  /** Let the gesture being played end now, eased out as at its own end. */
-  settle(t) { const g = this.gesture; if (g) g.at = Math.min(g.at, t - GESTURES[g.name].time + EASE_OUT); }
+  /** Let the gesture being played fade out from now, over EASE_OUT s, from wherever it is. */
+  settle(t) { const g = this.gesture; if (g) g.until ??= t + EASE_OUT; }
 
   /**
    * Set the bones from `pose` (figure/motion.js), with the gesture and the blink on top. still: neither (움직임 줄이기);
@@ -93,12 +93,12 @@ export class Figure {
    */
   apply(pose, t, { still = false, face = 'open', legs = 1 } = {}) {
     let p = pose, look = face;
-    const g = this.gesture && !still ? GESTURES[this.gesture.name] : null, age = g ? t - this.gesture.at : 0;
-    if (g && age >= 0 && age < g.time) {
+    const g = this.gesture && !still ? GESTURES[this.gesture.name] : null, age = g ? t - this.gesture.at : 0, left = (g && this.gesture.until || Infinity) - t;
+    if (g && age >= 0 && age < g.time && left > 0) {
       mixPose(this.act, pose, pose, 0); g.pose(this.act, age / g.time);
       if (legs < 1) legsOf(this.act, pose, legs);
-      p = mixPose(this.mixed, pose, this.act, gestureWeight(age, g.time));
-      if (g.face && age > 0.12 && age < g.time - 0.25) look = g.face;
+      p = mixPose(this.mixed, pose, this.act, gestureWeight(age, g.time, left));
+      if (g.face && age > 0.12 && age < g.time - 0.25 && left > 0.25) look = g.face;
     } else this.gesture = null;
     if (look === 'open' && !still && blinking(t, this.seed)) look = 'blink';
     this.expression(look);

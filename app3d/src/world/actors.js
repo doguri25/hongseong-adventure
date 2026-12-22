@@ -11,7 +11,7 @@ import { outfitColors } from './outfit.js';
 import { Figure } from './figure/figure.js';
 import { LOOKS } from './figure/looks.js';
 import { Bike, SEAT } from './figure/bike.js';
-import { createPose, mixPose, runPose, idlePose, ridePose, HIP } from './figure/motion.js';
+import { createPose, mixPose, standing, runPose, idlePose, ridePose, HIP } from './figure/motion.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
@@ -244,8 +244,12 @@ export class Actors {
   }
   setOutfit(id) { this.outfitId = id; if (this.character) this.figureOf(this.character); }
   _bike() { if (!this.bike) { this.bike = new Bike(); this.bike.group.visible = false; this.body.add(this.bike.group); } return this.bike; }
-  /** Make what the first ride needs (the bicycle, the helmet) ahead of time, when the game is idle. */
-  prepare() { this._bike(); const f = this.figure, gear = f.gear; f.wear('helmet'); f.wear(gear); }
+  /** Make what the first ride needs ahead of time, one thing a call (the bicycle, the helmet): true while there is more. */
+  prepare() {
+    if (!this.bike) { this._bike(); return true; }
+    const f = this.figure, gear = f.gear; f.wear('helmet'); f.wear(gear);
+    return false;
+  }
   /** The arrival, from the next frame: a jump with both arms up on foot, a smile on the bike, nothing in a vehicle. */
   cheer() { this.cheering = true; }
 
@@ -268,7 +272,7 @@ export class Actors {
     // a frozen game (a dialog) keeps player.moving from its last step: the body strides only while it gets anywhere
     const moving = !!player.moving && (fresh || Math.hypot(player.x - g.x, player.y - g.y) > 1e-6);
     g.x = player.x; g.y = player.y;
-    if (fresh) { g.mode = mode; g.stride = moving ? 1 : 0; g.pace = ratio; g.roll = g.steer = 0; }
+    if (fresh) { fig.gesture = null; g.mode = mode; g.stride = moving ? 1 : 0; g.pace = ratio; g.roll = g.steer = 0; }
     fig.wear(riding ? 'helmet' : 'pith');
     g.stride = damp(g.stride, +moving, moving ? STRIDE_IN : STRIDE_OUT, dt);
     if (moving) g.pace = damp(g.pace, ratio, PACE_RATE, dt);
@@ -287,7 +291,7 @@ export class Actors {
     if (riding) {
       pose = ridePose(run, player.phase, g.pace * g.stride, g.steer, reduced);
       pose.head[1] += idle.head[1] * (1 - g.stride); pose.chestS = idle.chestS * (1 - g.stride);
-    } else if (g.stride > 1e-3) pose = mixPose(mixed, idle, runPose(run, player.phase, g.pace, reduced), g.stride);
+    } else if (g.stride > 1e-3) { pose = mixPose(mixed, idle, runPose(run, player.phase, g.pace, reduced), g.stride); pose.sink = standing(pose); }
     fig.apply(pose, t, { still: reduced, legs: riding ? 0 : 1 - g.stride });
 
     const facing = bodyFacing(player) ?? yaw + Math.PI;

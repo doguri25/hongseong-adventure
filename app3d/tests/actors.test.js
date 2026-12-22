@@ -221,7 +221,7 @@ test('탐험복 repaints the clothes on every body the character has, and comes 
   const colors = (gear) => a.figure.bodies[gear].children[0].geometry.attributes.color.array.slice();
   a.update(p, CAM(50), 1 / 60, 0, field);
   const ocean = colors('pith');
-  a.prepare(); assert.equal(a.figure.gear, 'pith', 'prepare leaves the headgear as it was'); assert.ok(a.bike && a.figure.bodies.helmet);
+  assert.equal(a.prepare(), true, 'the bicycle first'); assert.equal(a.prepare(), false); assert.equal(a.figure.gear, 'pith', 'prepare leaves the headgear as it was'); assert.ok(a.bike && a.figure.bodies.helmet);
   a.setOutfit('default'); const plain = colors('pith'), helmet = colors('helmet');
   a.setOutfit('rose'); assert.notDeepEqual(colors('pith'), plain); assert.notDeepEqual(colors('helmet'), helmet);
   a.setOutfit('default'); assert.deepEqual(colors('pith'), plain); assert.deepEqual(colors('helmet'), helmet);
@@ -243,4 +243,12 @@ test('the round shade: light beside the sun\'s shadow, full where there is none,
   const up = new THREE.Vector3(0, 1, 0).applyQuaternion(a.shadow.quaternion); assert.ok(up.x < -0.15 && Math.abs(up.z) < 1e-6, `lies on the slope (${up.toArray()})`);
   a.update({ ...p, mode: 'car', heading: 1 }, { yaw: 0 }, 1 / 30, 1.2, field);
   assert.notEqual(a.shadow.material, foot); assert.deepEqual(a.shadow.rotation.toArray().slice(0, 3).map((v) => +v.toFixed(6) + 0), [0, -1, 0]);
+});
+
+test('a gesture does not follow onto the bicycle', () => {
+  const a = make(), p = { ...walker(), moving: false, speed: 0 };
+  a.update(p, CAM(50), 1 / 30, 1, field); a.cheer(); a.update(p, CAM(50), 1 / 30, 1.03, field); a.update(p, CAM(50), 1 / 30, 1.5, field);
+  assert.equal(a.figure.gesture?.name, 'cheer');
+  p.mode = 'bike'; a.update(p, CAM(50), 1 / 30, 1.53, field);
+  assert.equal(a.figure.gesture, null); assert.ok(Math.abs(a.figure.bones.armR.rotation.z) < 0.5, 'hands on the bars');
 });

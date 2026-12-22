@@ -152,6 +152,7 @@ export class Sculpt {
     const P = g.attributes.position, N = g.attributes.normal, start = this.pos.length / 3, p = new THREE.Vector3(), n = new THREE.Vector3(), d = new THREE.Vector3();
     for (let i = 0; i < P.count; i++) {
       p.fromBufferAttribute(P, i); n.fromBufferAttribute(N, i);
+      if (n.lengthSq() < 0.25) n.set(0, 1, 0);   // a vertex of nothing but flat triangles: shaders may not normalize a zero
       this.pos.push(p.x, p.y, p.z); this.nor.push(n.x, n.y, n.z);
       const [a, b, w] = skin ? skin(p) : [bone, bone, 0];
       this.si.push(this._bone(a), this._bone(b), 0, 0); this.sw.push(1 - w, w, 0, 0);
