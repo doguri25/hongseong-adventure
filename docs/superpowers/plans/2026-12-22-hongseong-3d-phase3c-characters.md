@@ -60,7 +60,7 @@
 ### Task 5: Check it in the game
 **Files:** `app3d/tests/smoke.mjs`, this plan's 결과.
 - [ ] Smoke at desktop, phone, tablet and landscape; pictures at tilt and follow, day and night; draw calls and triangles before and after.
-- [ ] One independent final review over the whole range, one fix wave.
+- [x] One independent final review over the whole range, one fix wave.
 
 ---
 
@@ -83,7 +83,7 @@
 
 받는 파일은 약 8 MB 줄었다(걷기·타기 그림 4장). 낮은 사양 태블릿의 실제 프레임은 이 환경에서 잴 수 없었다.
 
-**검토** (독립 검토 1회, 22ec809 이전 05181a4부터 8e97ae8까지): Critical 없음, Important 2, Minor 7. 모두 고쳤고, `effects.js`의 낡은 주석 하나는 3b와 합치면서 고친다.
+**검토** (독립 검토 1회, 05181a4부터 8e97ae8까지): Critical 없음, Important 2, Minor 7. 모두 고쳤고, `effects.js`의 낡은 주석 하나는 3b와 합치면서 고친다.
 - 달릴 때 뒷발 끝이 최대 2 m 묻히던 것: 발뒤꿈치·앞꿈치·발끝을 따져 엉덩이를 내리고 발목을 굽힌다. 그려지는 신발 꼭짓점으로 재서 ±0.35 m 안(실제 묻힘은 0.14 m까지).
 - 몸짓 도중에 걸으면 자세가 한 번에 바뀌던 것: 하던 자리에서 0.35초에 걸쳐 풀린다.
 
