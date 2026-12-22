@@ -4,13 +4,14 @@ const damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
 const wrapAngle = a => { a = (a + Math.PI) % (2 * Math.PI); if (a < 0) a += 2 * Math.PI; return a - Math.PI; };
 const dampAngle = (a, b, k, dt) => a + wrapAngle(b - a) * (1 - Math.exp(-k * dt));
 const VEH_CAR = { accel: 1.0, brake: 2.4 };
+const SIDE_DEAD = 0.4, SIDE_SPEED = 30;   // a stick within 24° of the road only drives on; m/s across it at the most
 const headingOf = d => Math.atan2(d[0], -d[1]);
 
 export function createCar(graph, x, y, heading, maxR = 600) {
   const n = graph.nearest(x, y, maxR); if (!n) return null;
   const tg = graph.tangent(n.edge, n.s, 1), h = headingOf(tg), dir = Math.abs(wrapAngle(h - heading)) < Math.PI / 2 ? 1 : -1;
   const car = { graph, edge: n.edge, s: n.s, dir, lane: null, intent: null, intentLeft: 0, intentT: 0, route: null, goal: null, goalTarget: null, backT: 0, turned: false,
-    x: 0, y: 0, heading: dir > 0 ? h : wrapAngle(h + Math.PI), speed: 0, turnRate: 0, clock: 0, noteAt: -99 };
+    side: null, homing: false, x: 0, y: 0, heading: dir > 0 ? h : wrapAngle(h + Math.PI), speed: 0, turnRate: 0, clock: 0, noteAt: -99 };
   pose(car, 0);
   return car;
 }
@@ -20,17 +21,54 @@ export function haltCar(car) {
   Object.assign(car, { speed: 0, route: null, goal: null, goalTarget: null, intent: null, intentLeft: 0, intentT: 0, backT: 0, turned: false, turnRate: 0 });
 }
 
-function pose(car, dt) {
-  const G = car.graph, p = G.at(car.edge, car.s), tg = G.tangent(car.edge, car.s, car.dir), lane = car.edge.oneway ? 0 : car.edge.half * 0.5;
-  car.lane = car.lane === null || !dt ? lane : damp(car.lane, lane, 3, dt);
+// Where the car runs across the road, in m right of its middle: its own lane, unless the driver steered it elsewhere
+// (car.side), at most sideRoom from the middle; a small road leaves room for a wheel on the grass.
+const ownLane = (e) => (e.oneway ? 0 : e.half * 0.5);
+export const sideRoom = (e) => e.half * 0.6 + 3;
+
+// Steer across the road: `side` -1 (left) .. 1 (right). Let go, the car stays where it is on its own half and eases back
+// to its lane from the other; with no driver (a trip) it keeps to its lane.
+function steer(car, side, manual, dt) {
+  const e = car.edge, lane = ownLane(e), room = sideRoom(e);
+  const push = Math.sign(side) * clamp((Math.abs(side) - SIDE_DEAD) / (1 - SIDE_DEAD), 0, 1);
+  if (push) car.homing = false;
+  if (push && car.speed > 1) car.side = (car.side ?? car.lane) + push * Math.min(car.speed * 0.3, SIDE_SPEED) * dt;
+  else if (car.side !== null && !manual && (car.route || car.goal)) car.side = null;
+  else if (car.side !== null && !e.oneway && (car.homing ||= car.side < 0)) {
+    car.side = damp(car.side, lane, 0.8, dt);
+    if (lane - car.side < 0.3) { car.side = null; car.homing = false; }
+  }
+  if (car.side !== null) car.side = clamp(car.side, -room, room);
+}
+
+// Is there a building beside the road, here or a little way ahead, where the car would run at `off`?
+function walled(car, off, collider) {
+  const G = car.graph;
+  for (const ahead of [0, 0.15, 0.3]) {
+    const s = clamp(car.s + car.dir * car.speed * ahead, 0, car.edge.len), p = G.at(car.edge, s), tg = G.tangent(car.edge, s, car.dir);
+    if (collider.blocked(p[0] - tg[1] * off, p[1] + tg[0] * off, 6)) return true;
+  }
+  return false;
+}
+
+function pose(car, dt, collider) {
+  const G = car.graph, p = G.at(car.edge, car.s), tg = G.tangent(car.edge, car.s, car.dir), own = ownLane(car.edge), was = car.lane;
+  let lane = car.side ?? own;
+  if (car.side !== null && collider && Math.abs(lane) > Math.abs(own) && walled(car, lane, collider)) lane = own;
+  car.lane = was === null || !dt ? lane : damp(was, lane, car.side === null ? 3 : 8, dt);
   car.x = p[0] - tg[1] * car.lane; car.y = p[1] + tg[0] * car.lane;
-  const h = headingOf(tg), prev = car.heading;
+  const drift = dt && car.side !== null ? clamp((car.lane - was) / dt / Math.max(car.speed, 40), -0.3, 0.3) : 0;   // the nose points where it goes
+  const h = headingOf(tg) + drift, prev = car.heading;
   car.heading = dt ? dampAngle(car.heading, h, 9, dt) : h;
   car.turnRate = dt ? wrapAngle(car.heading - prev) / dt : 0;
 }
 
-export function driveCar(car, input, speedMax, dt, bounds) {
+// collider (optional): keeps a car that leaves its lane off the buildings beside the road.
+export function driveCar(car, input, speedMax, dt, bounds, collider = null) {
   const G = car.graph, events = [];
+  let side = input.side || 0;
+  // the car turns round on the spot: what was its right is now its left
+  const turnRound = () => { car.dir = -car.dir; car.lane = -car.lane; car.side = null; car.homing = false; };
   car.clock += dt;
   const travel = G.tangent(car.edge, car.s, car.dir);
   let throttle = clamp(input.throttle || 0, -1, 1);
@@ -42,6 +80,7 @@ export function driveCar(car, input, speedMax, dt, bounds) {
       const sx = Math.sin(input.stickHeading), sy = -Math.cos(input.stickHeading), dot = sx * travel[0] + sy * travel[1];
       if (throttle === 0) throttle = 1;
       else if (dot < -0.35 && throttle > 0) throttle = -throttle;
+      side = dot > 0.35 ? travel[0] * sy - travel[1] * sx : 0;
       if (dot < 0.8) { car.intent = { h: input.stickHeading }; car.intentT = 1.2; }   // stick points along another road: take it at the next junction
     }
   } else if (input.target) {
@@ -50,14 +89,14 @@ export function driveCar(car, input, speedMax, dt, bounds) {
       car.goalTarget = [t[0], t[1]];
       const goal = G.nearest(t[0], t[1], 500), plan = goal && G.route(car, goal, t[0], t[1]);
       if (!plan) events.push('no-route');
-      else { car.goal = goal; car.route = plan.edges; car.intent = null; if (plan.turn) { car.dir = -car.dir; car.speed = 0; } }
+      else { car.goal = goal; car.route = plan.edges; car.intent = null; if (plan.turn) { turnRound(); car.speed = 0; } }
     }
     if (car.goal) { const left = car.edge === car.goal.edge ? Math.abs(car.goal.s - car.s) : 1e9; throttle = clamp(left / 120, 0.25, 1); }
   }
   if (typeof car.intent === 'string') { if ((car.intentLeft -= car.speed * dt) <= 0) car.intent = null; } else if ((car.intentT -= dt) <= 0) car.intent = null;
   // stopped and still holding back: turn round once; let go and hold again to turn round again
   if (throttle < -0.3 && car.speed < 8) {
-    if (!car.turned && (car.backT += dt) > 0.6) { car.dir = -car.dir; car.backT = 0; car.turned = true; car.intent = null; events.push('uturn'); }
+    if (!car.turned && (car.backT += dt) > 0.6) { turnRound(); car.backT = 0; car.turned = true; car.intent = null; events.push('uturn'); }
   } else { car.backT = 0; if (throttle > -0.3) car.turned = false; }
   if (throttle > 0.01) { const t = speedMax * Math.min(1, throttle); car.speed = damp(car.speed, t, car.speed < t ? VEH_CAR.accel : VEH_CAR.brake, dt); }
   else if (throttle < -0.01) car.speed = Math.max(0, damp(car.speed, 0, VEH_CAR.brake * (1.5 + 2.5 * -throttle), dt) - 2 * dt);
@@ -99,7 +138,8 @@ export function driveCar(car, input, speedMax, dt, bounds) {
     const p = G.at(car.edge, car.s);
     if (p[0] < bounds[0] || p[1] < bounds[1] || p[0] > bounds[2] || p[1] > bounds[3]) { car.edge = prevE; car.s = prevS; car.dir = prevDir; car.speed = 0; note('map-edge'); }
   }
-  pose(car, dt);
+  steer(car, side, manual, dt);
+  pose(car, dt, collider);
   const hint = typeof car.intent === 'string' ? car.intent : car.route || car.goal ? 'route' : null;
   return { x: car.x, y: car.y, heading: car.heading, speed: car.speed, hint, events };
 }

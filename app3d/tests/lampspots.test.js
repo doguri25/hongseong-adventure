@@ -16,10 +16,10 @@ const feats = [road([[-600, 0], [0, 0], [600, 0]]), road([[0, -400], [0, 0], [0,
 const building = rect(300, 6, 312, 16);
 const run = (isForest = no) => lampSpots(buildRoadGraph(feats), createCollider([building]), no, yes, isForest);
 
-test('lamps alternate kerbs, 38 m apart, 7.2 m off the centreline', () => {
+test('lamps alternate kerbs, 38 m apart, 11.2 m off the centreline', () => {
   const s = run().filter((p) => Math.abs(p.y) < 20 && p.x > 30 && p.x < 280).sort((a, b) => a.x - b.x);
   assert.ok(s.length >= 5);
-  for (const p of s) assert.ok(Math.abs(Math.abs(p.y) - 7.2) < 1e-6);
+  for (const p of s) assert.ok(Math.abs(Math.abs(p.y) - 11.2) < 1e-6);
   for (let i = 1; i < s.length; i++) {
     assert.ok(Math.abs(s[i].x - s[i - 1].x - 38) < 1, 'spacing ' + (s[i].x - s[i - 1].x));
     assert.notEqual(Math.sign(s[i].y), Math.sign(s[i - 1].y));

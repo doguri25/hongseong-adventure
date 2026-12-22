@@ -9,7 +9,7 @@ import { createPanelDialog, button } from './help.js';
 import { activeQuest, DIRECT_BONUS } from '#game/quests.js';
 
 export const TOPICS = [['region', '지역 이야기'], ['help', '게임 도움'], ['mission', '미션 도움']];
-const HELP_TEXT = '오른쪽 아래 ‘탈것’에서 걷기, 자전거, 자동차, 슈퍼카, 느린 비행기, 비행기를 고를 수 있어. 설정의 걷기 방식이 ‘길로만’이면 길을 따라가고, ‘자유롭게’이면 길 밖으로도 다녀. 물 위는 비행기로 이동하고 죽도는 남당항에서 배로 갈 수 있어. 가까운 장소는 E 키나 탐방 버튼으로 살펴보렴.';
+const HELP_TEXT = '오른쪽 아래 ‘탈것’에서 걷기, 자전거, 자동차, 슈퍼카, 느린 비행기, 비행기를 고를 수 있어. 걸을 때는 길이 아니어도 어디든 갈 수 있어. 자전거는 설정의 자전거 방식이 ‘길로만’이면 길 위로 다니고, ‘자유롭게’이면 길 밖으로도 다녀. 물 위는 비행기로 이동하고 죽도는 남당항에서 배로 갈 수 있어. 가까운 장소는 E 키나 탐방 버튼으로 살펴보렴.';
 const ALL_DONE = '오늘의 미션을 모두 마쳤구나! 새 미션을 받아 또 다른 장소를 만나 보자.';
 const NOTE = '게임 속 가상의 길잡이예요.';
 // the copula after a name: 남당항이야, 카페야 (the 2D line always says 이야); a name not ending in Hangul keeps 이야

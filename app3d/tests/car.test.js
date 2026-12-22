@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildRoadGraph } from '../src/sim/roadgraph.js';
-import { createCar, driveCar, haltCar } from '../src/sim/car.js';
+import { createCar, driveCar, haltCar, sideRoom } from '../src/sim/car.js';
+import { createCollider } from '../src/sim/collider.js';
 
 const DT = 1 / 30, HALF = Math.PI / 2;
 const road = (points, extra = {}, highway = 'tertiary') => ({ kind: 'road', tags: { highway, ...extra }, points });
@@ -34,8 +35,7 @@ test('keeps to the right lane through a curve', () => {
     }
     worst = Math.max(worst, d); best = Math.min(best, d);
   }
-  assert.ok(worst <= 5.05, `worst ${worst}`);
-  assert.ok(best >= 2.2 && worst <= 2.8 + 0.3, `lane ${best}..${worst}`);
+  assert.ok(best >= 4.2 && worst <= 4.8, `its lane is 4.5 m right of the middle of an 18 m road: ${best}..${worst}`);
 });
 
 test('booked right turn is taken at the junction', () => {
@@ -133,4 +133,42 @@ test('haltCar stops a moving car and clears its route, goal and booked turn; it 
   const s0 = car.s;
   for (let i = 0; i < 30; i++) driveCar(car, idle, 300, DT, null);
   assert.equal(car.s, s0);
+});
+
+// room on the road: the stick moves the car across it, not only along it
+const straight = (extra = {}) => { const g = buildRoadGraph([road([[-3000, 0], [3000, 0]], extra)]), car = createCar(g, -2900, 0, HALF); run(car, { ...idle, throttle: 1 }, 60); return car; };
+const EAST = { ...idle, stickHeading: HALF, throttle: 1 }, stick = (deg) => ({ ...EAST, stickHeading: HALF + deg * Math.PI / 180 });
+
+test('a stick aslant steers the car across the road, to its edge at most, and there it stays', () => {
+  const car = straight(), room = sideRoom(car.edge);
+  assert.ok(Math.abs(car.y - 4.5) < 0.05, `in its lane ${car.y}`);
+  run(car, stick(15), 60); assert.ok(Math.abs(car.y - 4.5) < 0.05, 'a stick a little off the road only drives on');
+  let y = car.y;
+  for (let i = 0; i < 45; i++) { const { out } = run(car, stick(45), 1); assert.ok(out.y >= y - 1e-9 && out.y - y < 1.2, `no jump: ${out.y - y}`); y = out.y; }
+  assert.ok(room > 7 && Math.abs(car.y - room) < 0.3, `at the right edge: ${car.y} of ${room}`);
+  assert.ok(car.speed > 60 && Math.abs(wrap(car.heading - HALF)) < 0.05, 'driving on');
+  run(car, EAST, 90); assert.ok(Math.abs(car.y - room) < 0.1, `let go it stays: ${car.y}`);
+  run(car, stick(-45), 60); assert.ok(car.y < -room + 0.5, `and over to the left edge: ${car.y}`);
+  run(car, EAST, 150); assert.ok(Math.abs(car.y - 4.5) < 0.4, `from the wrong side it eases back to its lane: ${car.y}`);
+  run(car, { ...idle, throttle: 1, side: 1 }, 60); assert.ok(Math.abs(car.y - room) < 0.3, `the follow camera's stick to the right: ${car.y}`);
+});
+
+test('a trip keeps the car in its lane', () => {
+  const car = straight(); run(car, stick(-45), 60);
+  assert.ok(car.y < 0);
+  run(car, { ...idle, target: [2000, 0] }, 90); assert.ok(Math.abs(car.y - 4.5) < 0.2, `${car.y}`);
+});
+
+test('turning round does not jump the car across the road', () => {
+  const car = straight(); run(car, idle, 200);
+  let y = car.y, turned = false;
+  for (let i = 0; i < 60; i++) { const { out, events } = run(car, { ...idle, throttle: -1 }, 1); turned ||= events.includes('uturn'); assert.ok(Math.abs(out.y - y) < 1.2, `${out.y - y} m in a frame`); y = out.y; }
+  assert.ok(turned && Math.abs(car.y + 4.5) < 0.5, `in the other lane: ${car.y}`);
+});
+
+test('a building beside the road keeps the car in its lane, not in the wall', () => {
+  const car = straight(), wall = createCollider([[[-2000, 12], [-1500, 12], [-1500, 60], [-2000, 60]]]);
+  let worst = 0;
+  for (let i = 0; i < 700 && car.x < -1400; i++) { driveCar(car, stick(45), 100, DT, null, wall); if (car.x > -1990 && car.x < -1510) worst = Math.max(worst, car.y); }
+  assert.ok(car.x >= -1400 && worst < 6.1, `beside the wall at ${worst}`);
 });

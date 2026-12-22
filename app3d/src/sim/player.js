@@ -1,6 +1,7 @@
 // Player movement for every travel mode (pure, game frame: x east, y south, metres; heading 0 = north, clockwise).
 // Ground modes sit on field.renderY; flying modes carry `alt` (render metres above sea level) and fly over everything.
 import { createCar, driveCar } from './car.js';
+import { walkPath } from './walkpath.js';
 import { VEX } from '../frame.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -16,8 +17,13 @@ const FLIGHT = {
 };
 const isFlying = m => m === 'slowplane' || m === 'plane';
 const isCar = m => m === 'car' || m === 'supercar';
-const WALK_ACCEL = 6, RADIUS = 5, STEP = 3, CAR_RANGE = 600, SNAP_RANGE = 350;
-// Roads-mode walking and riding ease in and out, and the body (`facing`) turns instead of snapping to each step's
+const RADIUS = 5, STEP = 3, CAR_RANGE = 600;
+// A walk goes anywhere. The bike in 길로만 mode keeps to the roads with room to spare: ROAD_ROOM m either side of the middle.
+// A trip up to NEAR m long goes straight across the land (walkpath.js), a longer one along the roads with such a way at
+// both ends; one that cannot get within REACH m of its goal is refused.
+export const ROAD_ROOM = 16, NEAR = 900;
+const REACH = 350, MOVED = 0.02;   // MOVED: m in a step that count as moving
+// Walking and riding ease in and out, and the body (`facing`) turns instead of snapping to each step's
 // heading. FACING_RATE: the most it turns, rad/s (FACING_EASE eases the end of a turn); a reversal of more than
 // QUICK_TURN (rad) spins at QUICK_TURN_RATE times that. WALK_RAMP: the speed's damp rate setting off. DECEL: braking, in
 // vmax per second, so full speed stops in 0.35 s (a released stick, a route's end); a trip never slows below CRAWL x vmax
@@ -35,7 +41,7 @@ export function createPlayer({ x, y, mode = 'walk', movementMode = 'roads', spee
   return {
     x, y, h: 0, heading: 0, facing: 0, speed: 0, vx: 0, vy: 0, mode, pending: null, alt: 0, bank: 0, climb: 0, turnRate: 0,
     phase: 0, moving: false, car: null, hint: null, movementMode, speedSetting,
-    roadCursor: null, route: null, routeKey: null, routeAccess: null, tookOff: false, shore: null,
+    route: null, routeKey: null, routeAccess: null, tookOff: false, shore: null,
   };
 }
 
@@ -58,15 +64,6 @@ function descentFloor(p, s, ground) {
   return w == null ? ground : Math.max(ground, w);
 }
 
-// Roads mode keeps walkers on the walking graph: pull them onto the nearest road (as the 2D game does when switching).
-function snapToRoad(p, s) {
-  if (p.movementMode !== 'roads' || (p.mode !== 'walk' && p.mode !== 'bike')) return;
-  const n = s.navigator.nearest([p.x, p.y], null, SNAP_RANGE);
-  // never across water; a walker already standing on water may snap to a dry road (wetStepOk)
-  if (n && (s.water.blocked([p.x, p.y]) ? wetStepOk(p, s, n.p) : !s.water.clip([p.x, p.y], n.p).blocked)) { p.x = n.p[0]; p.y = n.p[1]; }
-  p.roadCursor = null; p.route = null; p.routeKey = null; p.routeAccess = null;
-}
-
 // turnRate on foot is the body's turn (turnBody: a reversal spins at up to QUICK_TURN_RATE x FACING_RATE), not a vehicle's,
 // so every change of mode on the ground starts it at 0; flight damps its own from what it is handed, so a take-off does
 // too (a plane switched in the air keeps its own, as does a landing until touch-down)
@@ -77,7 +74,7 @@ export function setMode(p, mode, s) {
     p.pending = null;
     if (!wasFlying) {
       p.alt = groundH(p, s); p.speed = Math.max(p.speed, 78 * p.speedSetting * FACTOR[mode] * 0.25); p.turnRate = 0;
-      p.tookOff = true; p.car = null; p.roadCursor = null; p.route = null; p.routeKey = null; p.routeAccess = null;
+      p.tookOff = true; p.car = null; p.route = null; p.routeKey = null; p.routeAccess = null;
     }
     p.mode = mode;
     return { ok: true };
@@ -96,8 +93,7 @@ export function setMode(p, mode, s) {
     if (mode === 'walk' || mode === 'bike') { p.speed = 0; p.vx = p.vy = 0; }
   }
   p.mode = mode; p.facing = p.heading; p.turnRate = 0;   // stepping out of a vehicle faces the way it pointed (the ferry steps no boat)
-  p.roadCursor = null; p.route = null; p.routeKey = null; p.routeAccess = null;
-  if (mode === 'walk' || mode === 'bike') snapToRoad(p, s);
+  p.route = null; p.routeKey = null; p.routeAccess = null;
   return { ok: true };
 }
 
@@ -124,13 +120,13 @@ export function stepPlayer(p, input, s, dt) {
   const clampPos = () => { if (bounds) { p.x = clamp(p.x, bounds[0], bounds[2]); p.y = clamp(p.y, bounds[1], bounds[3]); } };
 
   if (isCar(p.mode) && p.car && !p.pending) {
-    const di = { throttle: 0, turn: null, stickHeading: null, target: null };
+    const di = { throttle: 0, turn: null, stickHeading: null, target: null, side: 0 };
     if (input.camMode === 'follow') {
-      di.throttle = st.iy; di.turn = Math.abs(st.ix) > 0.45 ? (st.ix > 0 ? 'right' : 'left') : null;
+      di.throttle = st.iy; di.side = st.ix; di.turn = Math.abs(st.ix) > 0.45 ? (st.ix > 0 ? 'right' : 'left') : null;
     } else if (manual) { di.stickHeading = Math.atan2(dx, -dy); di.throttle = mag; }
     di.target = manual ? null : target;
     if (input.turn) di.turn = input.turn;
-    const r = driveCar(p.car, di, vmax, dt, bounds);
+    const r = driveCar(p.car, di, vmax, dt, bounds, s.collider);
     p.x = r.x; p.y = r.y; p.heading = r.heading; p.speed = r.speed; p.hint = r.hint;
     p.vx = Math.sin(r.heading) * r.speed; p.vy = -Math.cos(r.heading) * r.speed; p.turnRate = p.car.turnRate;
     events.push(...r.events);
@@ -187,14 +183,14 @@ export function stepPlayer(p, input, s, dt) {
         else { m = 'walk'; toast = TOAST.carFallback; }
       }
       p.mode = m; p.alt = 0;
-      if (m === 'walk' || m === 'bike') snapToRoad(p, s);
+      p.route = null; p.routeKey = null; p.routeAccess = null;
       events.push('landed');
     }
   }
   p.h = isFlying(p.mode) ? p.alt : groundH(p, s);
   const moved = Math.hypot(p.x - bx[0], p.y - bx[1]);
   p.phase = (p.phase + (moved / (p.mode === 'bike' ? 30 : 24)) * TAU) % TAU;
-  p.moving = moved > 0.02;
+  p.moving = moved > MOVED;
   turnBody(p, dt);
   return toast ? { events, toast } : { events };
 }
@@ -214,7 +210,7 @@ function turnBody(p, dt) {
   p.turnRate = wrapAngle(p.facing - from) / dt;
 }
 
-// Roads-mode speed over one step: up toward `goal` by WALK_RAMP's damp, or down at `brake` (m/s²) until it gets there.
+// The speed over one step: up toward `goal` by WALK_RAMP's damp, or down at `brake` (m/s²) until it gets there.
 // Returns the end speed and the exact distance covered (closed forms, so a walk ends in the same place at any frame rate).
 function rampSpeed(v, goal, brake, dt) {
   if (goal >= v) { const a = 1 - Math.exp(-WALK_RAMP * dt); return { v: v + (goal - v) * a, dist: goal * dt + (v - goal) * a / WALK_RAMP }; }
@@ -229,104 +225,135 @@ function routeLeft(p, cap) {
   return d;
 }
 
-// input.maxAccess: how far from the target the road route may end (navigator.route; 2D walkTo: 350 m for a place,
-// 800 m for a tapped point, the default). The route's access point, its last point on the road, stays in p.routeAccess.
+// The points of a trip on foot or by bike from here to `target`, or null when there is no way. The bike in 길로만 mode
+// takes the road route only, and ends on the road at its access point. maxAccess: how far from the target that may be
+// (2D walkTo: 350 m for a place, 800 m for a tapped point, the default).
+function planTrip(p, s, target, maxAccess, bound) {
+  const at = [p.x, p.y], far = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  if (bound) return s.navigator.route(at, target, maxAccess)?.points.slice() || null;
+  const direct = far(at, target) <= NEAR && walkPath(s, at, target);
+  if (direct && far(direct.at(-1), target) <= REACH) return direct;
+  const r = s.navigator.route(at, target, NEAR);
+  if (!r) return null;
+  const road = r.points, last = far(road.at(-1), target) <= NEAR ? walkPath(s, road.at(-1), target) : null;
+  if (last && far(last.at(-1), target) <= REACH) return [...walkPath(s, at, road[0]) || [road[0]], ...road, ...last];
+  return far(road.at(-1), target) <= maxAccess ? [...walkPath(s, at, road[0]) || [road[0]], ...road] : null;
+}
+
+// The trip's last point stays in p.routeAccess (game/travel.js opens the place there).
 function walkStep(p, s, input, st, manual, target, vmax, dt, events) {
-  const roads = p.movementMode === 'roads';
-  let { dx, dy, mag } = st;
-  if (manual) { p.route = null; p.routeKey = null; p.routeAccess = null; }
-  const before = [p.x, p.y];
-  if (roads) {
-    // p.speed carries the ramp from step to step (a stop, a dialog's stopPlayer or a mode switch zeroes it)
-    const v0 = Math.min(p.speed, vmax);
-    let ramp = null, travelled = 0, arrived = false;
-    if (!manual && target) {
-      p.roadCursor = null;   // the route leaves the road the stick was on: no glide may start from it once the trip is over
-      const key = target[0] + ',' + target[1];
-      if (p.routeKey !== key) {
-        p.routeKey = key;
-        const r = s.navigator.route([p.x, p.y], target, input.maxAccess || 800);
-        p.route = r ? r.points.slice() : null;
-        p.routeAccess = r ? [r.access[0], r.access[1]] : null;
-        if (!r) events.push('no-route');
-      }
-      if (p.route && p.route.length) {
-        // ease into the route's end: once it lies within braking distance (v0 above √(2·DECEL·vmax·left)), brake to stop
-        // right on it; never slower than a crawl before its last metre, so the trip cannot stall
-        const brake = DECEL * vmax, left = routeLeft(p, vmax * vmax / brake);
-        ramp = v0 * v0 < 2 * brake * left ? rampSpeed(v0, vmax, brake, dt)
-          : rampSpeed(v0, left > 1 ? CRAWL * vmax : 0, v0 * v0 / (2 * left), dt);
-        let budget = ramp.dist;
-        while (p.route.length) {
-          const d0 = p.route[0], d = Math.hypot(d0[0] - p.x, d0[1] - p.y);
-          if (d > budget && budget <= 0) break;   // (a point already reached is passed even with nothing left to spend)
-          const step = d <= budget ? [d0[0], d0[1]] : [p.x + (d0[0] - p.x) * budget / d, p.y + (d0[1] - p.y) * budget / d];
-          let clip;
-          if (wet(p, s)) { const ok = wetStepOk(p, s, step); clip = { position: ok ? step : [p.x, p.y], blocked: !ok }; }
-          else clip = s.water.clip([p.x, p.y], step);
-          travelled += Math.hypot(clip.position[0] - p.x, clip.position[1] - p.y);
-          p.x = clip.position[0]; p.y = clip.position[1];
-          if (clip.blocked) { p.route = null; events.push('water'); break; }
-          if (d <= budget) { p.route.shift(); budget -= d; } else budget = 0;
-        }
-        arrived = !!p.route && !p.route.length;
-      }
-    } else if (manual || (v0 > 0 && p.roadCursor)) {   // the stick; once let go, a glide to a stop along the road it moved on
-      // (only the stick sets roadCursor: a route trip ends at rest, or where water stopped it, and leaves none)
-      const m = Math.max(1, Math.hypot(dx, dy)); dx /= m; dy /= m;
-      ramp = rampSpeed(v0, manual ? vmax * mag : 0, DECEL * vmax, dt);
-      const dir = manual ? [dx, dy] : [Math.sin(p.heading), -Math.cos(p.heading)];
-      const res = s.navigator.move([p.x, p.y], dir, ramp.dist, p.roadCursor);
-      let at = before, ok = true;
-      if (wet(p, s)) { ok = wetStepOk(p, s, res.position); if (ok) { at = res.position; travelled = Math.hypot(at[0] - before[0], at[1] - before[1]); } }
-      else for (const q of res.trace || [res.position]) {
-        const clip = s.water.clip(at, q);
-        travelled += Math.hypot(clip.position[0] - at[0], clip.position[1] - at[1]); at = clip.position;
-        if (clip.blocked) { ok = false; break; }
-      }
-      p.x = at[0]; p.y = at[1]; p.roadCursor = ok ? res.cursor : null;
-      if (!ok) events.push('water');
-    }
-    const ddx = p.x - before[0], ddy = p.y - before[1], d = Math.hypot(ddx, ddy);
-    p.vx = ddx / dt; p.vy = ddy / dt;
-    // the ramp's speed while the way was clear, what was covered when water or a dead end cut it short, 0 on arrival
-    p.speed = !ramp || arrived ? 0 : travelled < ramp.dist - 1e-6 ? Math.min(ramp.v, travelled / dt) : ramp.v;
-    if (d > 0.01) p.heading = Math.atan2(ddx, -ddy);
+  const bound = p.mode === 'bike' && p.movementMode === 'roads';
+  if (manual || !target) {
+    p.route = null; p.routeKey = null; p.routeAccess = null;
+    roam(p, s, st, manual, bound, vmax, dt, events);
   } else {
-    if (!manual && target) {
-      const tx = target[0] - p.x, ty = target[1] - p.y, d = Math.hypot(tx, ty);
-      if (d >= 12) { dx = tx / d; dy = ty / d; mag = clamp(d / 30, 0.35, 1); } else mag = 0;
+    const key = target[0] + ',' + target[1];
+    if (p.routeKey !== key) {
+      p.routeKey = key;
+      const pts = planTrip(p, s, target, input.maxAccess || 800, bound);
+      p.route = pts; p.routeAccess = pts ? [...pts.at(-1)] : null;
+      if (!pts) events.push('no-route');
     }
-    p.vx = damp(p.vx, dx * vmax * mag, WALK_ACCEL, dt); p.vy = damp(p.vy, dy * vmax * mag, WALK_ACCEL, dt);
-    p.speed = Math.hypot(p.vx, p.vy); if (p.speed > 0.5) p.heading = Math.atan2(p.vx, -p.vy);
-    let nx = p.x, ny = p.y;
-    const steps = Math.max(1, Math.ceil(p.speed * dt / STEP));
-    for (let k = 0; k < steps; k++) {
-      nx += p.vx * dt / steps; ny += p.vy * dt / steps;
-      if (s.bounds) { nx = clamp(nx, s.bounds[0], s.bounds[2]); ny = clamp(ny, s.bounds[1], s.bounds[3]); }
-      const r = s.collider.resolve(nx, ny, RADIUS);
-      if (!r.hit) continue;
-      nx = r.x; ny = r.y;
-      const into = p.vx * r.nx + p.vy * r.ny;   // slide: drop the part of the motion that goes into the wall
-      if (into < 0) { p.vx -= r.nx * into; p.vy -= r.ny * into; }
-    }
-    if (wet(p, s)) {   // standing on water: any step toward land is allowed, none further out
-      if (!wetStepOk(p, s, [nx, ny])) { events.push('water'); nx = p.x; ny = p.y; p.vx *= 0.3; p.vy *= 0.3; p.speed *= 0.3; }
-      p.x = nx; p.y = ny;
-      if (s.bounds) { p.x = clamp(p.x, s.bounds[0], s.bounds[2]); p.y = clamp(p.y, s.bounds[1], s.bounds[3]); }
-      return;
-    }
-    const clip = s.water.clip([p.x, p.y], [nx, ny]);
-    if (clip.blocked) {
-      events.push('water');
-      const slideX = s.water.clip([p.x, p.y], [nx, p.y]), slideY = s.water.clip([p.x, p.y], [p.x, ny]);
-      if (!slideX.blocked) ny = p.y;
-      else if (!slideY.blocked) nx = p.x;
-      else { nx = clip.position[0]; ny = clip.position[1]; p.vx *= 0.3; p.vy *= 0.3; p.speed *= 0.3; }
-    }
-    p.x = nx; p.y = ny;
+    followRoute(p, s, vmax, dt, events);
   }
   if (s.bounds) { p.x = clamp(p.x, s.bounds[0], s.bounds[2]); p.y = clamp(p.y, s.bounds[1], s.bounds[3]); }
+}
+
+// p.speed carries the ramp from step to step (a stop, a dialog's stopPlayer or a mode switch zeroes it)
+function followRoute(p, s, vmax, dt, events) {
+  const before = [p.x, p.y], v0 = Math.min(p.speed, vmax);
+  let ramp = null, travelled = 0, stopped = !p.route?.length;
+  if (!stopped) {
+    // ease into the route's end: once it lies within braking distance (v0 above √(2·DECEL·vmax·left)), brake to stop
+    // right on it; never slower than a crawl before its last metre, so the trip cannot stall
+    const brake = DECEL * vmax, left = routeLeft(p, vmax * vmax / brake);
+    ramp = v0 * v0 < 2 * brake * left ? rampSpeed(v0, vmax, brake, dt)
+      : rampSpeed(v0, left > 1 ? CRAWL * vmax : 0, v0 * v0 / (2 * left), dt);
+    let budget = ramp.dist;
+    while (p.route.length) {
+      const d0 = p.route[0], d = Math.hypot(d0[0] - p.x, d0[1] - p.y);
+      if (d > budget && budget <= 0) break;   // (a point already reached is passed even with nothing left to spend)
+      const step = d <= budget ? [d0[0], d0[1]] : [p.x + (d0[0] - p.x) * budget / d, p.y + (d0[1] - p.y) * budget / d];
+      let clip;
+      if (wet(p, s)) { const ok = wetStepOk(p, s, step); clip = { position: ok ? step : [p.x, p.y], blocked: !ok }; }
+      else clip = s.water.clip([p.x, p.y], step);
+      travelled += Math.hypot(clip.position[0] - p.x, clip.position[1] - p.y);
+      p.x = clip.position[0]; p.y = clip.position[1];
+      if (clip.blocked) { p.route = null; events.push('water'); break; }
+      if (d <= budget) { p.route.shift(); budget -= d; } else budget = 0;
+    }
+    stopped = !p.route?.length;
+  }
+  const ddx = p.x - before[0], ddy = p.y - before[1];
+  if (Math.hypot(ddx, ddy) > MOVED) p.heading = Math.atan2(ddx, -ddy);
+  // the ramp's speed while the way was clear, 0 at the end or where water cut it short
+  p.speed = stopped ? 0 : travelled < ramp.dist - 1e-6 ? Math.min(ramp.v, travelled / dt) : ramp.v;
+  p.vx = Math.sin(p.heading) * p.speed; p.vy = -Math.cos(p.heading) * p.speed;
+}
+
+// The stick, and once it is let go a short glide to a stop: anywhere on dry land, sliding along the buildings.
+function roam(p, s, st, manual, bound, vmax, dt, events) {
+  let mx, my;   // the way of this step; closed forms, so that every frame rate walks the same
+  if (manual) {
+    const tx = st.dx * vmax * st.mag, ty = st.dy * vmax * st.mag, a = 1 - Math.exp(-WALK_RAMP * dt);
+    mx = tx * dt + (p.vx - tx) * a / WALK_RAMP; my = ty * dt + (p.vy - ty) * a / WALK_RAMP;
+    p.vx += (tx - p.vx) * a; p.vy += (ty - p.vy) * a;
+  } else {
+    const v = Math.hypot(p.vx, p.vy), r = rampSpeed(v, 0, DECEL * vmax, dt), k = v ? 1 / v : 0;
+    mx = p.vx * k * r.dist; my = p.vy * k * r.dist; p.vx *= k * r.v; p.vy *= k * r.v;
+  }
+  const want = Math.hypot(mx, my);
+  let onRoad = false, edge = null, hit = false, round = false;   // edge: the middle of the road beside a rider kept to it
+  if (bound) {
+    const n = s.navigator.nearest([p.x, p.y], null, ROAD_ROOM + 1);
+    if (n && n.d <= ROAD_ROOM + 1) { [mx, my] = keepToRoad(p, s, mx, my); onRoad = n.d < 4; edge = n.p; }   // off the roads it rides freely, until it is on one
+  }
+  let nx = p.x, ny = p.y;
+  const steps = Math.max(1, Math.ceil(Math.hypot(mx, my) / STEP));
+  for (let k = 0; k < steps; k++) {
+    nx += mx / steps; ny += my / steps;
+    if (onRoad) continue;   // the middle of a road is always open, a footprint across it or not
+    const r = s.collider.resolve(nx, ny, RADIUS);
+    if (!r.hit) continue;
+    nx = r.x; ny = r.y; hit = true;
+    const into = p.vx * r.nx + p.vy * r.ny;   // slide: drop the part of the motion that goes into the wall
+    if (into < 0) { p.vx -= r.nx * into; p.vy -= r.ny * into; }
+  }
+  if (edge && !onRoad && manual) {   // a building at the roadside: ride round it by the middle of the road, not into its wall
+    const lost = vmax * st.mag * dt - Math.hypot(nx - p.x, ny - p.y), dx = edge[0] - nx, dy = edge[1] - ny, d = Math.hypot(dx, dy);
+    if (hit && lost > 0 && d > 0.1) { round = true; const k = Math.min(1, lost / d); nx += dx * k; ny += dy * k; }
+  }
+  const from = [p.x, p.y];
+  if (wet(p, s)) {   // standing on water: any step toward land is allowed, none further out
+    if (want && !wetStepOk(p, s, [nx, ny])) { events.push('water'); nx = p.x; ny = p.y; p.vx *= 0.3; p.vy *= 0.3; }
+  } else if (s.water.clip(from, [nx, ny]).blocked) {
+    events.push('water');
+    const slideX = s.water.clip(from, [nx, p.y]), slideY = s.water.clip(from, [p.x, ny]);
+    if (!slideX.blocked) ny = p.y;
+    else if (!slideY.blocked) nx = p.x;
+    else { const clip = s.water.clip(from, [nx, ny]); nx = clip.position[0]; ny = clip.position[1]; p.vx *= 0.3; p.vy *= 0.3; }
+  }
+  p.x = nx; p.y = ny;
+  const ddx = nx - from[0], ddy = ny - from[1], d = Math.hypot(ddx, ddy), v = Math.hypot(p.vx, p.vy);
+  p.speed = round ? Math.min(vmax, d / dt) : d < want - 1e-6 ? Math.min(v, d / dt) : v;   // what was covered when a wall, water or the road's edge cut it short
+  if (d > MOVED) p.heading = Math.atan2(ddx, -ddy);
+}
+
+// The step (mx, my) of a rider on a road, kept within ROAD_ROOM of its middle. At the edge it goes on along the road: at
+// full speed for a stick that points roughly along it, standing still for one that points straight off it.
+function keepToRoad(p, s, mx, my) {
+  let x = p.x, y = p.y, left = Math.hypot(mx, my), budget = left, gone = 0;
+  if (!left) return [mx, my];
+  let ux = mx / left, uy = my / left;
+  for (let i = 0; i < 6 && left > 1e-6; i++) {
+    const tx = x + ux * left, ty = y + uy * left, n = s.navigator.nearest([tx, ty], null, ROAD_ROOM + left + 1);
+    if (!n || n.d <= ROAD_ROOM) { x = tx; y = ty; break; }
+    const qx = n.p[0] + (tx - n.p[0]) * ROAD_ROOM / n.d, qy = n.p[1] + (ty - n.p[1]) * ROAD_ROOM / n.d, d = Math.hypot(qx - x, qy - y);
+    if (d < 1e-6) break;
+    if (!i) budget = Math.max(d, left * clamp((d / left - 0.15) / 0.35, 0, 1));
+    ux = (qx - x) / d; uy = (qy - y) / d; x = qx; y = qy; gone += d; left = budget - gone;
+  }
+  return [x - p.x, y - p.y];
 }
 
 // A walker should never stand on water, but an old save or a bug can put one there: rather than freeze (every step

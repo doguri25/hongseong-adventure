@@ -49,7 +49,7 @@ test('roadClearance subtracts half width and ignores footways', () => {
     { kind: 'water', tags: {}, points: [[0, 20], [100, 20]] },
   ];
   const r = roadClearance(f);
-  assert.ok(Math.abs(r.clearance(50, 20) - 13.5) < 1e-9);
+  assert.ok(Math.abs(r.clearance(50, 20) - (20 - 22.1 / 2)) < 1e-9);
   assert.ok(r.clearance(50, 50) > 30);
   assert.ok(r.clearance(50, 0) < 0);
 });

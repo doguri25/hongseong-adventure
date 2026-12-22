@@ -24,10 +24,10 @@ test('npcTalk region: the district history then the NPC story (2D showNpc)', () 
   assert.equal(bare.text, guide.story, 'no leading space without a history');
 });
 
-test('npcTalk help: how to explore, in the 3D controls (탈것, 걷기 방식, the ferry, E and 탐방)', () => {
+test('npcTalk help: how to explore, in the 3D controls (탈것, 자전거 방식, the ferry, E and 탐방)', () => {
   const t = npcTalk(guide, 'help', { state: freshState(), places: mapped });
   assert.equal(t.heading, '어떻게 탐방할까요?');
-  for (const w of ['탈것', '느린 비행기', '길로만', '자유롭게', '죽도는 남당항에서 배로 갈 수 있어', 'E 키', '탐방 버튼']) assert.ok(t.text.includes(w), w);
+  for (const w of ['탈것', '느린 비행기', '길이 아니어도 어디든', '자전거 방식', '길로만', '자유롭게', '죽도는 남당항에서 배로 갈 수 있어', 'E 키', '탐방 버튼']) assert.ok(t.text.includes(w), w);
 });
 
 test('npcTalk mission: the active target with the direct bonus and 미션 시작, or 새 미션 받기 when all are done', () => {

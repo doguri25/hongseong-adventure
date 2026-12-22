@@ -2,15 +2,17 @@
 // every canvas comes from the `mk(w, h)` factory the caller supplies. Coordinates are game-frame metres
 // (x east, y south); canvas row 0 is the smallest y (north). Ported from spike/3d-naepo/src/main.js.
 
+import { ROAD_WIDTH as W } from '../sim/roads.js';
+
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 export const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 export const hash = (n) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
 
 export const ROAD = {
-  motorway: [24, '#585b60', 1], trunk: [20, '#5a5d62', 1], primary: [16, '#5c5f64', 1], secondary: [13, '#5f6267', 1], tertiary: [10, '#64676b', 1],
-  motorway_link: [9, '#5c5f64', 1], trunk_link: [9, '#5c5f64', 1], primary_link: [8, '#5f6267', 1], secondary_link: [8, '#5f6267', 1], tertiary_link: [7, '#64676b', 1],
-  unclassified: [7, '#6a6c70', 1], residential: [7, '#6b6d71', 1], living_street: [6, '#7a7a78', 1], service: [4.5, '#76787a', 1], pedestrian: [6, '#d9cdb4', 0],
-  track: [3.2, '#b7a27a', 0], path: [2, '#d8cba9', 0], footway: [2.2, '#ddd0b2', 0], cycleway: [2.4, '#c58d7a', 0], steps: [2, '#cbbfa8', 0], construction: [6, '#b9ad94', 0],
+  motorway: [W.motorway, '#585b60', 1], trunk: [W.trunk, '#5a5d62', 1], primary: [W.primary, '#5c5f64', 1], secondary: [W.secondary, '#5f6267', 1], tertiary: [W.tertiary, '#64676b', 1],
+  motorway_link: [W.motorway_link, '#5c5f64', 1], trunk_link: [W.trunk_link, '#5c5f64', 1], primary_link: [W.primary_link, '#5f6267', 1], secondary_link: [W.secondary_link, '#5f6267', 1], tertiary_link: [W.tertiary_link, '#64676b', 1],
+  unclassified: [W.unclassified, '#6a6c70', 1], residential: [W.residential, '#6b6d71', 1], living_street: [W.living_street, '#7a7a78', 1], service: [W.service, '#76787a', 1], pedestrian: [W.pedestrian, '#d9cdb4', 0],
+  track: [W.track, '#b7a27a', 0], path: [W.path, '#d8cba9', 0], footway: [W.footway, '#ddd0b2', 0], cycleway: [W.cycleway, '#c58d7a', 0], steps: [W.steps, '#cbbfa8', 0], construction: [W.construction, '#b9ad94', 0],
 };
 export const LANDUSE = {
   residential: '#d5d0c3', commercial: '#d9cbc2', retail: '#d9cbc2', industrial: '#cbc7c1', construction: '#cbb894', greenfield: '#b4c784', brownfield: '#bdb197',
@@ -171,7 +173,7 @@ export function paintRegion(ctx, x0, y0, wx, wy, opts) {
     for (const f of roads) {
       const h = f.tags.highway, major = ['primary', 'secondary', 'trunk', 'motorway'].includes(h), minor = ['tertiary', 'residential', 'unclassified'].includes(h);
       if (!major && !minor) continue;
-      path(f.points); g.setLineDash(major ? [] : [3, 5]); g.strokeStyle = major ? '#e7c445' : '#ecebe4'; g.lineWidth = major ? 0.35 : 0.22; g.stroke();
+      path(f.points); g.setLineDash(major ? [] : [5, 8]); g.strokeStyle = major ? '#e7c445' : '#ecebe4'; g.lineWidth = major ? 0.55 : 0.4; g.stroke();
     }
     g.setLineDash([]); g.lineCap = 'round';
     const rnd = (k) => hash(k + x0 * 0.013 + y0 * 0.007);

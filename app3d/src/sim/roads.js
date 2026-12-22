@@ -1,11 +1,14 @@
 // Road clearance index (pure, game frame). Clearance = distance to the nearest drivable road edge (centreline minus half width).
-export const ROAD_WIDTH = {
+// The widths are the real ones (m) made roomier: the explorer is 24 m tall and a car 39 m long, so that at its real 7 m a
+// village street was half as wide as the car. Small streets grow about twofold, big roads half as much again.
+const REAL = {
   motorway: 24, trunk: 20, primary: 16, secondary: 13, tertiary: 10,
   motorway_link: 9, trunk_link: 9, primary_link: 8, secondary_link: 8, tertiary_link: 7,
   unclassified: 7, residential: 7, living_street: 6, service: 4.5, pedestrian: 6, construction: 6,
   track: 3.2, path: 2, footway: 2.2, cycleway: 2.4, steps: 2,
 };
 const SKIP = new Set(['track', 'path', 'footway', 'cycleway', 'steps']);
+export const ROAD_WIDTH = Object.fromEntries(Object.entries(REAL).map(([k, w]) => [k, Math.round((SKIP.has(k) ? w * 1.5 + 1.5 : w * 1.35 + 4.5) * 10) / 10]));
 
 export function roadClearance(features) {
   const C = 60, grid = new Map(), key = (i, j) => i * 100000 + j;

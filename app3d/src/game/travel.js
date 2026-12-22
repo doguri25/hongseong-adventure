@@ -39,21 +39,21 @@ export function endTrip(t, player = null) {
   return was;
 }
 
-/** The road route's reach for this trip (navigator.route's maxAccess). */
+/** How far from its goal this trip may end (sim/player.js input.maxAccess). */
 export const accessLimit = (t) => (t.place ? PLACE_ACCESS : TAP_ACCESS);
 
 const isFlying = (m) => m === 'slowplane' || m === 'plane';
 /**
- * The trip's end this step (player: sim/player.js after stepPlayer; events: its events): on foot in 길로만 mode with its
- * road route planned, where the route runs out (its braked end, at rest) or water stopped it, and otherwise (free
- * mode, a route not planned yet) within 12 m of the target; a plane over the spot; a car's 'arrived' at the car road
+ * The trip's end this step (player: sim/player.js after stepPlayer; events: its events): on foot or by bike where the
+ * planned way runs out (its braked end, at rest), at once when there is none or water stopped it, and with nothing
+ * planned yet within 12 m of the target; a plane over the spot; a car's 'arrived' at the car road
  * point nearest the target.
  */
 export function tripEnded(t, p, events = []) {
   if (!t.target) return false;
   if (events.includes('arrived')) return true;
   const d = Math.hypot(t.target[0] - p.x, t.target[1] - p.y);
-  if (p.mode === 'walk' || p.mode === 'bike') return p.movementMode === 'roads' && p.routeKey != null ? !p.route?.length : d < 12;
+  if (p.mode === 'walk' || p.mode === 'bike') return p.routeKey != null ? !p.route?.length : d < 12;
   return isFlying(p.mode) && d < p.speed * 0.4 + 20;
 }
 
@@ -97,11 +97,11 @@ export function tripStep(t, { entered = [], ended = false, at = [0, 0], access =
 
 /**
  * The 2D navigate toast (world.js l.104) for a guided trip, told for the 3D vehicles (player: {mode, movementMode}):
- * flying 날아가요; on roads (길로만 on foot, a car on its roads) 근처 길까지 따라가요; else 이동해요. The 2D "이동 속도"
+ * flying 날아가요; on roads (a car, the bike in 길로만 mode) 근처 길까지 따라가요; else 이동해요. The 2D "이동 속도"
  * buttons are the 3D 탈것.
  */
 export function tripToast(place, p) {
-  const name = place.name, obj = josa(name, 'obj'), road = p.mode === 'car' || p.mode === 'supercar' || p.movementMode === 'roads';
+  const name = place.name, obj = josa(name, 'obj'), road = p.mode === 'car' || p.mode === 'supercar' || (p.mode === 'bike' && p.movementMode === 'roads');
   const go = isFlying(p.mode) ? `${obj} 향해 날아가요.` : road ? ' 근처 길까지 따라가요.' : `${obj} 향해 이동해요.`;
   return `${name}${go} 멀면 탈것을 바꾸어 보세요.`;
 }

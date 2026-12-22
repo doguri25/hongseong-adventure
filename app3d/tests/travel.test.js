@@ -137,13 +137,14 @@ test('the trip to the pier opens nothing on the way, the ferry at the pier, and 
 
 test('the trip toast is the 2D navigate wording, told for the 3D vehicles', () => {
   const walker = (movementMode) => ({ mode: 'walk', movementMode });
-  assert.equal(tripToast(school, walker('roads')), '홍성초등학교 근처 길까지 따라가요. 멀면 탈것을 바꾸어 보세요.');
+  assert.equal(tripToast(school, walker('roads')), '홍성초등학교를 향해 이동해요. 멀면 탈것을 바꾸어 보세요.', 'a walk goes to the place itself');
+  assert.equal(tripToast(school, { mode: 'bike', movementMode: 'roads' }), '홍성초등학교 근처 길까지 따라가요. 멀면 탈것을 바꾸어 보세요.');
   assert.equal(tripToast(school, { mode: 'car', movementMode: 'free' }), '홍성초등학교 근처 길까지 따라가요. 멀면 탈것을 바꾸어 보세요.', 'a car keeps to its roads');
   assert.equal(tripToast(school, { mode: 'plane', movementMode: 'roads' }), '홍성초등학교를 향해 날아가요. 멀면 탈것을 바꾸어 보세요.');
   assert.equal(tripToast(park, walker('free')), '3.1공원을 향해 이동해요. 멀면 탈것을 바꾸어 보세요.');
 });
 
-test('tripEnded: within 12 m on foot (in roads mode only with no route), a road route run out or stopped by water, a plane over the spot, a car arrived', () => {
+test('tripEnded: within 12 m on foot with no way planned yet, a way run out or stopped by water, a plane over the spot, a car arrived', () => {
   const t = createTravel(), at = (x, extra = {}) => ({ x, y: 1000, mode: 'walk', movementMode: 'free', speed: 0, routeKey: null, route: null, ...extra });
   assert.equal(tripEnded(t, at(1000), []), false, 'no trip');
   startTrip(t, school.point, { place: school });
@@ -203,7 +204,7 @@ test('in roads mode a tap on a road ends at the braked route end, at rest, whate
   for (const mode of ['walk', 'bike']) for (const stickFirst of [false, true]) for (const dt of [1 / 120, 1 / 30, 1 / 10]) {
     const label = `${mode}${stickFirst ? ' after the stick' : ''} at dt 1/${Math.round(1 / dt)}`;
     const s = roadWorld(), p = createPlayer({ x: -560, y: 0, mode, movementMode: 'roads' }), t = createTravel(), vmax = speedMax(p);
-    if (stickFirst) {   // east with the stick, then let go and glide to a stop: p.roadCursor holds the road it was on
+    if (stickFirst) {   // east with the stick, then let go and glide to a stop: the glide is over before the trip
       for (let i = Math.round(0.5 / dt); i > 0; i--) stepPlayer(p, { ...rest, x: 1 }, s, dt);
       for (let i = Math.round(1 / dt); i > 0; i--) stepPlayer(p, rest, s, dt);
       assert.ok(p.speed === 0 && p.x > -560, `${label}: the stick moved it and it stopped`);

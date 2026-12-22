@@ -691,7 +691,7 @@ function applySetting(key, value) {
   else if (key === 'voice') { s.voiceURI = String(value).slice(0, 300); G.ctl.narrator.cancel(); }
   else if (key === 'motion') { s.motion = value !== 'off'; applyMotion(); }
   else if (key === 'speed') { const v = Number(value); if (SPEEDS.includes(v)) s.speed = p.speedSetting = v; }
-  else if (key === 'movement') { s.movementMode = p.movementMode = value === 'free' ? 'free' : 'roads'; clearTarget(); p.roadCursor = null; }
+  else if (key === 'movement') { s.movementMode = p.movementMode = value === 'free' ? 'free' : 'roads'; clearTarget(); }
   else return false;
   G.sound.setting(key, s);
   save();
@@ -873,7 +873,7 @@ function ready() {
     teleport: (x, y) => {
       if (G.voyage) return false;
       const [px, py] = startPosition({ locations: { county: unproject([x, y]) } }, { water: G.waterGuard, collider: G.collider, bounds: G.world.bounds, start: G.world.start });
-      Object.assign(G.player, { mode: 'walk', pending: null, x: px, y: py, h: G.field.renderY(px, py), vx: 0, vy: 0, speed: 0, alt: 0, bank: 0, climb: 0, turnRate: 0, hint: null, route: null, routeKey: null, roadCursor: null, car: null });
+      Object.assign(G.player, { mode: 'walk', pending: null, x: px, y: py, h: G.field.renderY(px, py), vx: 0, vy: 0, speed: 0, alt: 0, bank: 0, climb: 0, turnRate: 0, hint: null, route: null, routeKey: null, car: null });
       G.extra.travel = 'walk';
       clearTarget(); G.cam.tx = null; G.held.clear();
       arrivals(G.places, [px, py], [px, py], G.held, 'walk', G.collider);

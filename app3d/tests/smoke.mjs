@@ -44,7 +44,7 @@
 // The phase-2a fix wave adds: 설정 › 기록's 이어하기 파일 불러오기 (the 수첩's file chooser) and a reset or an import that
 // cannot be written (both say 이 기기에 저장하지 못했어요. and keep the progress); audio and voice errors above an open
 // dialog; the QR's first focus wholly in view, ring included; the ferry dialog's at-the-pier wording; and, at the desktop and tablet
-// (checkGuided), a guided walk in 길로만 mode to 홍성초등학교 that opens it at the route end, and a guided trip through
+// (checkGuided), a guided walk to 홍성초등학교 that goes to the school itself and opens it there, and a guided trip through
 // 홍성읍 that opens only its target and keeps the 직행 bonus.
 // Phase 2b Task 3, the start choice (checkViews, contexts of its own): ?view=2d opens /2d/ and remembers it
 // (localStorage['hongseong-view-v1']), and the 2D shows the progress made in the 3D (its discovery count and 수첩 badge);
@@ -1659,9 +1659,9 @@ async function checkTalk(page, name, spec, shot) {
   await back();
 }
 
-// Fix wave C1 / I1 (game/travel.js, the 2D navigate / walkTo): in 길로만 mode on foot, a guided trip to 홍성초등학교 (its
-// point 90 m off the walking roads) from about 500 m away ends on the road and opens the school there as a physical
-// visit; a guided trip through 홍성읍 opens only its target, holding the places it passes, and keeps the 직행 bonus.
+// Fix wave C1 / I1 (game/travel.js, the 2D navigate / walkTo): on foot, whatever the movement setting, a guided trip to
+// 홍성초등학교 (its point 90 m off the walking roads) from about 500 m away leaves the road and opens the school as a
+// physical visit; a guided trip through 홍성읍 opens only its target, holding the places it passes, and keeps the 직행 bonus.
 async function checkGuided(page, name) {
   const SCHOOL = 'facility-way-1099643232', POST = 'facility-node-368879955', POST_FROM = [23296, 9877];
   const home = await page.evaluate(() => { const W = window.__hs3d.world; for (let i = 0; i < 4 && W.ctl.paused(); i++) window.__hs3d.closeDialogs(); window.__hs3d.setMode('walk'); return [W.player.x, W.player.y]; });
@@ -1694,10 +1694,10 @@ async function checkGuided(page, name) {
     for (let i = 0; i < 4 && W.ctl.paused(); i++) window.__hs3d.closeDialogs();
     return r;
   }, { id, from });
-  // the school: roads mode, ~500 m away; it opens physically at the route end, 90 m from its point
+  // the school, ~500 m away: it opens physically as the explorer comes up to it, nearer than the road does
   const school = await walk(SCHOOL, null);
-  check(!!school.start && school.go === 'route' && school.toast.startsWith('홍성초등학교 근처 길까지 따라가요.') && school.kind === 'place' && school.place === SCHOOL && school.physical === true,
-    `${name}: in 길로만 mode a guided walk to 홍성초등학교 from ${school.d} m opens it at the route end, ${school.gap} m from its point (${JSON.stringify({ ...school, direct: undefined })})`);
+  check(!!school.start && school.go === 'route' && school.toast.startsWith('홍성초등학교를 향해 이동해요.') && school.gap < 90 && school.kind === 'place' && school.place === SCHOOL && school.physical === true,
+    `${name}: a guided walk to 홍성초등학교 from ${school.d} m leaves the road and opens it ${school.gap} m from its point (${JSON.stringify({ ...school, direct: undefined })})`);
   // the pass-by: 홍성우체국 as today's active mission, from a road at the other side of 홍주읍성 (~950 m through town)
   await page.evaluate((id) => {
     const W = window.__hs3d.world, q = W.state.dailyQuests;
@@ -1714,6 +1714,45 @@ async function checkGuided(page, name) {
 // screen; its brand, tab row, tabs and scroll box, and in the open pane every block, card and the parts of each card
 // (each clipped to the scroll box, so what is scrolled away does not count) inside the panel and clear of one
 // another (overlaps() as ui/dom.js; parts nested in one another do not count); no button label wider than its button.
+// Room to move (owner, 2026-12-22): on foot the keys lead straight off a road into the fields, in 길로만 mode too; a car
+// held aslant goes over to the side of its road, no farther than the road has room, and stays there when let go.
+async function checkRoom(page, name) {
+  const home = await page.evaluate(() => { const W = window.__hs3d.world; for (let i = 0; i < 4 && W.ctl.paused(); i++) window.__hs3d.closeDialogs(); window.__hs3d.setMode('walk'); return { at: [W.player.x, W.player.y], yaw: W.view.userYaw, cam: W.cam.mode }; });
+  const road = await page.evaluate(() => {
+    const W = window.__hs3d.world, far = (q) => W.places.every((p) => Math.hypot(p.point[0] - q[0], p.point[1] - q[1]) > 300);
+    if (W.cam.mode !== 'tilt') window.__hs3d.toggleCamera();
+    W.state.movementMode = W.player.movementMode = 'roads'; W.target = null;
+    for (const e of W.graph.edges) {
+      if (e.len < 700 || e.oneway) continue;
+      const s0 = e.len * 0.3, at = W.graph.at(e, s0), t = W.graph.tangent(e, s0, 1), on = [0.3, 0.5, 0.8].map((k) => W.graph.tangent(e, e.len * k, 1));
+      if (on.some((q) => q[0] * t[0] + q[1] * t[1] < 0.9) || !far(at) || !far(W.graph.at(e, e.len * 0.8))) continue;
+      let open = true;   // 140 m of open, roadless ground to its right
+      for (let d = 12; d <= 140 && open; d += 8) { const q = [at[0] - t[1] * d, at[1] + t[0] * d], n = W.navigator.nearest(q, null, 60); open = !W.waterGuard.blocked(q) && !W.services.collider.blocked(q[0], q[1], 14) && far(q) && (d < 60 || !n || n.d > 45); }
+      if (open) return { at, yaw: Math.atan2(t[0], -t[1]), half: e.half };
+    }
+    return null;
+  });
+  check(!!road, `${name}: a road between open fields to leave (${JSON.stringify(road)})`);
+  if (!road) return;
+  const set = (mode) => page.evaluate(([r, mode]) => { const W = window.__hs3d.world; window.__hs3d.setMode('walk'); window.__hs3d.teleport(r.at[0], r.at[1]); W.player.heading = r.yaw; if (mode !== 'walk') window.__hs3d.setMode(mode); W.view.userYaw = r.yaw; W.cam.tx = null; }, [road, mode]);
+  await set('walk');
+  await page.keyboard.down('KeyD');
+  await page.waitForFunction((a) => { const P = window.__hs3d.world.player; return Math.hypot(P.x - a[0], P.y - a[1]) > 90; }, road.at, { timeout: 60000, polling: 200 }).catch(() => {});
+  await page.keyboard.up('KeyD');
+  const off = await page.evaluate(() => { const W = window.__hs3d.world, n = W.navigator.nearest([W.player.x, W.player.y]); return { d: Math.round(n.d), setting: W.player.movementMode, mode: W.player.mode }; });
+  check(off.mode === 'walk' && off.setting === 'roads' && off.d > 40, `${name}: the explorer walks off the road into the fields, ${off.d} m from the nearest road (${JSON.stringify(off)})`);
+  await set('car');
+  const lane = () => page.evaluate(() => { const c = window.__hs3d.world.player.car; return c && { lane: Math.round(c.lane * 10) / 10, half: c.edge.half, speed: Math.round(c.speed) }; });
+  await page.keyboard.down('KeyW'); await sleep(1500);
+  const before = await lane();
+  await page.keyboard.down('KeyD');
+  let most = before;
+  for (let i = 0; i < 12; i++) { await sleep(250); const l = await lane(); if (l && l.lane > most.lane) most = l; if (most.lane > before.half * 0.5 + 2.5) break; }
+  await page.keyboard.up('KeyD'); await page.keyboard.up('KeyW');
+  check(before && before.lane > 0 && before.lane <= before.half * 0.5 + 1 && most.lane > before.lane + 2 && most.lane <= most.half * 0.6 + 3.1, `${name}: a car held aslant goes over to the side of its road and stays on it (${JSON.stringify({ before, most })})`);
+  await page.evaluate((h) => { const W = window.__hs3d.world; for (let i = 0; i < 4 && W.ctl.paused(); i++) window.__hs3d.closeDialogs(); W.target = null; window.__hs3d.setMode('walk'); window.__hs3d.teleport(h.at[0], h.at[1]); W.view.userYaw = h.yaw; if (W.cam.mode !== h.cam) window.__hs3d.toggleCamera(); }, home);
+}
+
 async function checkMenuLayout(page, name, where) {
   const r = await page.evaluate(() => {
     const panel = document.querySelector('#menu .menu'), P = panel.getBoundingClientRect(), bad = [], out = [], wide = [];
@@ -2694,7 +2733,7 @@ async function run(browser, site, spec) {
   if (!await checkJournal(page, name, spec, shot)) { check(errors.length === 0, `${name}: no pageerror (${errors.join(' | ').slice(0, 400)})`); await ctx.close(); return; }
   await checkMap(page, name, spec, shot);
   await checkTalk(page, name, spec, shot);
-  if (spec.guided) await checkGuided(page, name);
+  if (spec.guided) { await checkGuided(page, name); await checkRoom(page, name); }
   await checkWardrobeFx(page, name, spec, shot, sheets);
   if (spec.effects) {
     await checkEffects(page, name).catch(async (e) => {

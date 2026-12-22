@@ -5,7 +5,7 @@ import { createCollider } from '../src/sim/collider.js';
 import { buildRoadGraph } from '../src/sim/roadgraph.js';
 import { WaterGuard } from '#game/water.js';
 import { RoadNavigator } from '#game/navigation.js';
-import { createPlayer, stepPlayer, setMode, waterSurface, speedMax, TOAST, FACING_RATE, WALK_RAMP, QUICK_TURN, QUICK_TURN_RATE } from '../src/sim/player.js';
+import { createPlayer, stepPlayer, setMode, waterSurface, speedMax, TOAST, FACING_RATE, WALK_RAMP, QUICK_TURN, QUICK_TURN_RATE, ROAD_ROOM, NEAR } from '../src/sim/player.js';
 
 const DT = 1 / 30;
 const ring = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
@@ -63,18 +63,87 @@ test('water blocks walk but not plane', () => {
   assert.ok(f.y > 500 && s.water.blocked([f.x, f.y]), `plane y ${f.y}`);
 });
 
-test('roads-mode walk stays on the walking graph', () => {
-  const s = world(), p = createPlayer({ x: 40, y: 20, movementMode: 'roads' });
-  assert.ok(setMode(p, 'bike', s).ok); assert.ok(setMode(p, 'walk', s).ok);
-  assert.ok(Math.abs(p.y) < 1e-6, `snapped ${p.y}`);
-  run(p, { x: 1, y: 0.3, camYaw: 0, camMode: 'tilt', target: null }, s, 100);
-  assert.ok(Math.abs(p.y) < 1e-6 && p.x > 100, `on road ${p.x},${p.y}`);
-  run(p, north, s, 10);   // no way north off this road mid-segment: stays put on the road
-  assert.ok(Math.abs(p.y) < 1e-6 || Math.abs(p.x) < 1e-6);
+// 길로만 is the bike's: it keeps to the roads, ROAD_ROOM either side of their middle. A walk goes anywhere.
+test('a walk leaves the road as it likes, whatever the movement setting', () => {
+  for (const movementMode of ['roads', 'free']) {
+    const s = world(), p = createPlayer({ x: -300, y: 0, movementMode });
+    assert.ok(setMode(p, 'bike', s).ok); assert.ok(setMode(p, 'walk', s).ok);
+    run(p, north, s, 90);
+    assert.ok(Math.abs(p.x + 300) < 1e-6 && p.y < -200, `${movementMode}: straight off the road to ${p.x},${p.y}`);
+    const at = p.y; run(p, rest, s, 30); assert.ok(p.speed === 0 && at - p.y < 16, `${movementMode}: a short glide to a stop`);
+  }
+});
+
+test('a walk is stopped by a building beside the road, and by water', () => {
+  const s = world(), p = createPlayer({ x: 40, y: 20 });
+  run(p, east, s, 100); assert.ok(Math.abs(p.x - 95) < 0.1 && p.speed < 1, `at the wall: ${p.x}, ${p.speed} m/s`);
+  const q = createPlayer({ x: -200, y: 200 }), ev = run(q, { ...north, y: -1 }, s, 100);
+  assert.ok(ev.includes('water') && q.y <= 300, `on the shore: ${q.y}`);
+});
+
+test('a bike in 길로만 mode has room on the road: across it to the edge, along the edge at full speed', () => {
+  const s = world(), p = createPlayer({ x: -500, y: 0, mode: 'bike' }), vmax = speedMax(p);
+  run(p, north, s, 60);
+  assert.ok(Math.abs(p.y + ROAD_ROOM) < 0.01 && Math.abs(p.x + 500) < 1e-6 && p.speed < 1, `rode to the edge and stands there: ${p.x},${p.y} at ${p.speed}`);
+  const x = p.x; run(p, { x: 0.7, y: 0.7, camYaw: 0, camMode: 'tilt', target: null }, s, 60);
+  assert.ok(Math.abs(p.y + ROAD_ROOM) < 0.01 && p.x - x > 1.6 * vmax && p.speed > 0.95 * vmax, `on along the edge: ${p.x - x} m at ${p.speed}`);
+  run(p, east, s, 90);
+  assert.ok(p.x > 145, `past the building that stands across the road: ${p.x}`);
+  const f = createPlayer({ x: -500, y: 0, mode: 'bike', movementMode: 'free' }); run(f, north, s, 60);
+  assert.ok(f.y < -200, 'in 자유롭게 mode it leaves the road');
+});
+
+test('a bike taken out in a field is not pulled onto a road: it rides freely until it is on one', () => {
+  const s = world(), p = createPlayer({ x: -300, y: -200 });
+  assert.ok(setMode(p, 'bike', s).ok); assert.deepEqual([p.x, p.y], [-300, -200]);
+  run(p, { ...east, x: -1 }, s, 15); assert.ok(p.x < -330 && Math.abs(p.y + 200) < 1e-6);
+  run(p, { ...north, y: -1 }, s, 90); assert.ok(p.y <= ROAD_ROOM + 0.01 && p.y > 0, `now it keeps to the road: ${p.y}`);
+});
+
+test('the bike turns the corner of two roads with the stick held along the second', () => {
+  const s = world(), p = createPlayer({ x: -60, y: 0, mode: 'bike' });
+  run(p, { x: 0.8, y: 0.6, camYaw: 0, camMode: 'tilt', target: null }, s, 60);
+  assert.ok(p.y < -60 && Math.abs(p.x) <= ROAD_ROOM + 0.01, `north on the crossing road: ${p.x},${p.y}`);
+});
+
+// a trip on foot: straight there, round what is in the way; a long one takes the roads
+test('a tap in a field is walked to in a straight line, off the roads', () => {
+  const s = world(), p = createPlayer({ x: -300, y: -40 });
+  run(p, tap([-500, -300]), s, 200);
+  assert.ok(Math.hypot(p.x + 500, p.y + 300) < 1e-6 && p.route.length === 0, `${p.x},${p.y}`);
+});
+
+test('a trip on foot goes round a building and round the pond', () => {
+  const s = world();
+  for (const [from, to] of [[[60, 0], [200, 10]], [[-430, 500], [430, 520]]]) {
+    const p = createPlayer({ x: from[0], y: from[1] }), ev = [];
+    for (let i = 0; i < 900 && !(p.routeKey && !p.route?.length); i++) {
+      ev.push(...stepPlayer(p, tap(to), s, DT).events);
+      assert.ok(!s.collider.blocked(p.x, p.y, 4.5) && !s.water.blocked([p.x, p.y]), `on free ground at ${p.x},${p.y}`);
+    }
+    assert.deepEqual(ev, []); assert.ok(Math.hypot(p.x - to[0], p.y - to[1]) < 1e-6, `${p.x},${p.y}`);
+  }
+});
+
+test('a trip to a point in a building ends at its wall, to one out in the pond on the shore', () => {
+  const s = world(), p = createPlayer({ x: 60, y: 20 });
+  run(p, tap([110, 20]), s, 200); assert.ok(Math.abs(p.x - 95) < 0.1 && Math.abs(p.y - 20) < 0.1, `${p.x},${p.y}`);
+  assert.deepEqual(p.routeAccess, [p.x, p.y]);
+  const q = createPlayer({ x: -100, y: 200 }); run(q, tap([-100, 340]), s, 300);
+  assert.ok(!s.water.blocked([q.x, q.y]) && Math.hypot(q.x + 100, q.y - 340) < 60 && q.route.length === 0, `${q.x},${q.y}`);
+});
+
+test('a trip longer than NEAR takes the roads, and leaves them for its goal', () => {
+  const s = world(), p = createPlayer({ x: -580, y: -60 }), seen = [];
+  stepPlayer(p, tap([500, -80]), s, DT);
+  assert.ok(Math.hypot(1080, 20) > NEAR && p.route.some(q => q[0] === 0 && q[1] === 0), 'by the crossing of the roads');
+  for (let i = 0; i < 700 && p.route?.length; i++) { stepPlayer(p, tap([500, -80]), s, DT); seen.push([p.x, p.y]); }
+  assert.ok(seen.filter(q => Math.abs(q[1]) < 0.01).length > 0.7 * seen.length, 'mostly on the road');
+  assert.ok(Math.hypot(p.x - 500, p.y + 80) < 1e-6, `${p.x},${p.y}`);
 });
 
 test('roads-mode tap target follows a route', () => {
-  const s = world(), p = createPlayer({ x: -200, y: 0, movementMode: 'roads' });
+  const s = world(), p = createPlayer({ x: -200, y: 0, mode: 'bike', movementMode: 'roads' });
   run(p, { x: 0, y: 0, camYaw: 0, camMode: 'tilt', target: [0, 300] }, s, 400);
   assert.ok(Math.hypot(p.x, p.y - 300) < 2, `${p.x},${p.y}`);
 });
@@ -82,15 +151,15 @@ test('roads-mode tap target follows a route', () => {
 // C1 (2D walkTo): a road route to an off-road goal ends on the road at its access point, which the player keeps
 // (game/travel.js opens the place there); input.maxAccess bounds how far that may be (a place 350 m, a tap 800 m)
 test('roads-mode route to an off-road goal ends at the access point, within input.maxAccess', () => {
-  const s = world(), p = createPlayer({ x: -200, y: 0, movementMode: 'roads' });
+  const s = world(), p = createPlayer({ x: -200, y: 0, mode: 'bike', movementMode: 'roads' });
   run(p, { x: 0, y: 0, camYaw: 0, camMode: 'tilt', target: [300, 200], maxAccess: 350 }, s, 400);
   assert.deepEqual(p.routeAccess, [300, 0]);
   assert.equal(p.route.length, 0, 'the route ran out');
   assert.ok(Math.hypot(p.x - 300, p.y) < 1e-6, `${p.x},${p.y}`);
-  const far = createPlayer({ x: -200, y: 0, movementMode: 'roads' });   // 672 m from the nearest road
+  const far = createPlayer({ x: -200, y: 0, mode: 'bike', movementMode: 'roads' });   // 672 m from the nearest road
   assert.ok(run(far, { x: 0, y: 0, camYaw: 0, camMode: 'tilt', target: [1100, 450], maxAccess: 350 }, s, 2).includes('no-route'));
   assert.equal(far.routeAccess, null);
-  const tap = createPlayer({ x: -200, y: 0, movementMode: 'roads' });
+  const tap = createPlayer({ x: -200, y: 0, mode: 'bike', movementMode: 'roads' });
   assert.ok(!run(tap, { x: 0, y: 0, camYaw: 0, camMode: 'tilt', target: [1100, 450] }, s, 2).includes('no-route'), 'a tap reaches 800 m');
   assert.deepEqual(tap.routeAccess, [600, 0]);
 });
@@ -336,7 +405,7 @@ test('releasing the stick in roads mode slows over a few frames instead of stopp
 });
 
 test('facing turns through a 90° corner over several frames, never more than FACING_RATE × dt per frame', () => {
-  const s = world(), p = createPlayer({ x: -200, y: 0, movementMode: 'roads' });
+  const s = world(), p = createPlayer({ x: -200, y: 0, mode: 'bike', movementMode: 'roads' });
   const f = frames(p, tap([0, 250]), s, 300);
   let prev = 0;
   for (const q of f) {
@@ -390,7 +459,7 @@ test('the same straight roads walk at dt 1/120, 1/30, 1/10 ends within 2 m', () 
   };
   // facing converges the same way: the corner of the tap trip, at every dt
   const corner = dt => {
-    const p = createPlayer({ x: -200, y: 0, movementMode: 'roads' }), out = { at: [], settle: null };
+    const p = createPlayer({ x: -200, y: 0, mode: 'bike', movementMode: 'roads' }), out = { at: [], settle: null };
     for (let i = 1, past = null; i <= Math.round(4 / dt); i++) {
       const before = p.facing;
       stepPlayer(p, tap([0, 250]), s, dt);
@@ -427,16 +496,6 @@ test('vehicles face their heading, and stepping out of one keeps it', () => {
   assert.equal(boat.facing, 2.5, 'steps off the boat facing the way it sailed');
 });
 
-test('only a released stick on a road glides: a walker switched from free to roads mid-stride waits for input', () => {
-  const s = world(), p = createPlayer({ x: -500, y: -200, movementMode: 'free' });
-  run(p, east, s, 30);
-  assert.ok(p.speed > 70);
-  p.movementMode = 'roads'; p.roadCursor = null;   // main.js applySetting('movement')
-  const at = [p.x, p.y];
-  run(p, rest, s, 10);
-  assert.deepEqual([p.x, p.y], at, 'not pulled onto the road 200 m away'); assert.equal(p.speed, 0);
-});
-
 // Q4: a reversal spins round instead of walking backwards for a third of a second
 test('a full-speed reversal spins round within 0.15 s, in roads and free mode, never faster than QUICK_TURN_RATE × FACING_RATE', () => {
   assert.ok(QUICK_TURN > Math.PI / 2 && QUICK_TURN < Math.PI);
@@ -466,7 +525,7 @@ test('a full-speed reversal spins round within 0.15 s, in roads and free mode, n
 const spinning = () => {
   const s = world(), p = createPlayer({ x: -500, y: 0, movementMode: 'roads' });
   run(p, east, s, 60);
-  stepPlayer(p, { x: -1, y: 0, camYaw: 0, camMode: 'tilt', target: null }, s, DT);   // reverse: the body spins round
+  for (let i = 0; i < 8 && Math.abs(p.turnRate) < 1; i++) stepPlayer(p, { x: -1, y: 0, camYaw: 0, camMode: 'tilt', target: null }, s, DT);   // reverse: the body spins round
   assert.ok(Math.abs(p.turnRate) > (1 + QUICK_TURN_RATE) / 2 * FACING_RATE, `spinning at ${p.turnRate} rad/s`);
   return { s, p };
 };
@@ -500,13 +559,13 @@ test('no mode change hands the walker\'s spin on: a car, the boat, the bike and 
   assert.equal(f.turnRate, rate);
 });
 
-// phase 3a final review (Task 1 Minor, with I2): the glide after a released stick starts only from p.roadCursor, the road
+// phase 3a final review (Task 1 Minor, with I2): the glide after a released stick starts only where the stick drove, the road
 // the stick moved on; a route trip leaves that road, so it must not leave the cursor behind for a glide to find once the
 // trip is over (stopped by water at speed, the one way a road trip now ends moving) and make the stop hang on history
 test('a road trip stopped by water stays stopped, whatever the stick did before, at any frame rate', () => {
   for (const dt of [1 / 120, 1 / 30, 1 / 10]) for (const stickFirst of [false, true]) {
     const label = `dt 1/${Math.round(1 / dt)}${stickFirst ? ' after the stick' : ''}`;
-    const s = world(), p = createPlayer({ x: -300, y: 0, movementMode: 'roads' });
+    const s = world(), p = createPlayer({ x: -300, y: 0, mode: 'bike', movementMode: 'roads' });
     if (stickFirst) {   // east with the stick, then let go and glide to a stop on the y = 0 road
       for (let i = Math.round(0.5 / dt); i > 0; i--) stepPlayer(p, east, s, dt);
       for (let i = Math.round(1 / dt); i > 0; i--) stepPlayer(p, rest, s, dt);
