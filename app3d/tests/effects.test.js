@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { MAX_PARTICLES, KIND, GRAVITY, SPARKLE, DUST, TRAIL, EMITTER, createPool, emit, stepPool, burst, dustRate, trailRate, EffectsLayer } from '../src/world/effects.js';
+import { MAX_PARTICLES, KIND, GRAVITY, SPARKLE, DUST, TRAIL, EMITTER, createPool, emit, stepPool, burst, dustGap, trailGap, EffectsLayer } from '../src/world/effects.js';
 import { PlaceLayer, TYPE_COLOR } from '../src/world/places.js';
 import { speedMax } from '../src/sim/player.js';
 import { toRender } from '../src/frame.js';
@@ -308,40 +308,32 @@ function drive(fx, p, gap, secs, t = 100) {
 const count = (pool, kind) => { let n = 0; for (let i = 0; i < pool.live; i++) if (pool.kind[i] === kind) n++; return n; };
 const NO_PLACES = { item: () => null };
 
-test('dustRate is 0 for walk, bike, boat, a slow car and a flying plane, and grows with speed for car and supercar', () => {
+test('dust only from a car or supercar above 0.35 of its top speed', () => {
   assert.deepEqual({ gap: DUST.gap, from: DUST.from, life: DUST.life }, { gap: 4, from: 0.35, life: 0.9 });
-  for (const m of ['walk', 'bike', 'boat', 'slowplane', 'plane']) assert.equal(dustRate(rider(m, 1)), 0, `${m}: no dust`);
-  assert.equal(dustRate(null), 0);
+  for (const m of ['walk', 'bike', 'boat', 'slowplane', 'plane']) assert.equal(dustGap(rider(m, 1)), 0, `${m}: no dust`);
+  assert.equal(dustGap(null), 0);
   for (const m of ['car', 'supercar']) {
-    assert.equal(dustRate(rider(m, 0)), 0, `${m} standing`);
-    assert.equal(dustRate(rider(m, 0.3)), 0, `${m} slow`);
-    assert.equal(dustRate(rider(m, 0.35)), 0, `${m} at 0.35 x vmax: not above it`);
-    const r = [0.4, 0.6, 0.8, 1].map((k) => dustRate(rider(m, k)));
-    for (let k = 1; k < r.length; k++) assert.ok(r[k] > r[k - 1], `${m}: grows with speed ${r}`);
-    const top = speedMax(rider(m, 1));
-    assert.ok(Math.abs(r[3] - top / 4) < 1e-9 && Math.abs(r[1] - 0.6 * top / 4) < 1e-9, `${m}: one every 4 m (${r})`);
-    assert.equal(dustRate(rider(m, 1.5)), top / 4, 'never more than at the top speed');
-    assert.ok(DUST.size[1] * (1 - DUST.vary) > 2 * DUST.gap, 'the puffs of one wheel close up into a cloud');
-    assert.ok(dustRate(rider(m, 0.6, 0, { speedSetting: 2 })) > 0 && dustRate(rider(m, 0.3, 0, { speedSetting: 2 })) === 0, 'by the speed setting\'s vmax');
+    for (const k of [0, 0.3, 0.35]) assert.equal(dustGap(rider(m, k)), 0, `${m} at ${k} x vmax: not above it`);
+    for (const k of [0.4, 1, 1.5]) assert.equal(dustGap(rider(m, k)), 4, `${m} at ${k}: a puff every 4 m`);
+    assert.ok(dustGap(rider(m, 0.6, 0, { speedSetting: 2 })) > 0 && dustGap(rider(m, 0.3, 0, { speedSetting: 2 })) === 0, 'by the speed setting\'s vmax');
   }
+  assert.ok(DUST.size[1] * (1 - DUST.vary) > 2 * DUST.gap, 'the puffs of one wheel close up into a cloud');
 });
 
-test('trailRate is 0 on the ground and below half speed', () => {
+test('a trail only from a plane flying above half its top speed', () => {
   assert.deepEqual({ gap: TRAIL.gap, from: TRAIL.from, life: TRAIL.life }, { gap: { slowplane: 6, plane: 14 }, from: 0.5, life: 1.6 });
-  for (const m of ['walk', 'bike', 'car', 'supercar', 'boat']) assert.equal(trailRate(rider(m, 1)), 0, `${m}: on the ground`);
-  assert.equal(trailRate(null), 0);
+  for (const m of ['walk', 'bike', 'car', 'supercar', 'boat']) assert.equal(trailGap(rider(m, 1)), 0, `${m}: on the ground`);
+  assert.equal(trailGap(null), 0);
   for (const m of ['slowplane', 'plane']) {
-    assert.equal(trailRate(rider(m, 0.3)), 0, `${m} slow`);
-    assert.equal(trailRate(rider(m, 0.5)), 0, `${m} at half speed: not above it`);
-    const top = speedMax(rider(m, 1)), near = (a, b) => Math.abs(a - b) < 1e-9;
-    assert.ok(near(trailRate(rider(m, 0.55)), 0.55 * top / TRAIL.gap[m]) && near(trailRate(rider(m, 1)), top / TRAIL.gap[m]), `${m}: one every ${TRAIL.gap[m]} m from each wingtip`);
-    assert.ok(TRAIL.size[m][1] * (1 - TRAIL.vary) >= 0.8 * 2 * TRAIL.gap[m] * 0.99, 'the puffs close up into a ribbon');
-    assert.ok(2 * TRAIL.life * trailRate(rider(m, 1)) < MAX_PARTICLES, `${m}: a whole trail fits in the pool`);
+    for (const k of [0.3, 0.5]) assert.equal(trailGap(rider(m, k)), 0, `${m} at ${k} x vmax: not above it`);
+    for (const k of [0.55, 1]) assert.equal(trailGap(rider(m, k)), TRAIL.gap[m]);
+    assert.ok(TRAIL.size[m][1] * (1 - TRAIL.vary) > 1.5 * TRAIL.gap[m], 'the puffs close up into a ribbon');
+    assert.ok(2 * TRAIL.life * speedMax(rider(m, 1, 0, { speedSetting: 1.4 })) / TRAIL.gap[m] < MAX_PARTICLES, `${m}: a whole trail fits in the pool at the fastest setting`);
   }
 });
 
-test('emission by accumulated time: 1 s at dt 1/120 and at dt 1/10 emits the same count (±1)', () => {
-  const runs = [1 / 120, 1 / 30, 1 / 10].map((gap) => {
+test('emission by distance: 1 s at dt 1/120 and at dt 1/20 emits the same, and a slower device keeps the spacing', () => {
+  const runs = [1 / 120, 1 / 30, 1 / 20].map((gap) => {
     const plane = rider('plane', 0.9, 0.7), car = rider('supercar', 0.8, -2.1);
     const fp = new EffectsLayer(new THREE.Scene(), { places: NO_PLACES, rng: seeded(5) });
     const fc = new EffectsLayer(new THREE.Scene(), { places: NO_PLACES, rng: seeded(5) });
@@ -349,7 +341,7 @@ test('emission by accumulated time: 1 s at dt 1/120 and at dt 1/10 emits the sam
     return { gap, cloud: count(fp.pool, KIND.cloud), others: fp.live - count(fp.pool, KIND.cloud), dust: count(fc.pool, KIND.dust), dustY: meanY(fc.pool), plane, fp };
   });
   // the trail lives 1.6 s, so all of 1 s is still there, from each of the two wingtips
-  const clouds = 2 * trailRate(rider('plane', 0.9)), dusts = 0.9 * dustRate(rider('supercar', 0.8));
+  const clouds = 2 * rider('plane', 0.9).speed / TRAIL.gap.plane, dusts = 0.9 * rider('supercar', 0.8).speed / DUST.gap;
   for (const r of runs) {
     assert.ok(Math.abs(r.cloud - clouds) <= 2, `${r.gap}: ${r.cloud} cloud particles after 1 s`);
     assert.equal(r.others, 0, 'only cloud from a plane');
@@ -357,6 +349,13 @@ test('emission by accumulated time: 1 s at dt 1/120 and at dt 1/10 emits the sam
     assert.ok(Math.abs(r.dust - dusts) <= 1.01, `${r.gap}: ${r.dust} dust puffs`);
     assert.ok(Math.abs(r.dust - runs[0].dust) <= 1 && Math.abs(r.cloud - runs[0].cloud) <= 2, `${r.gap}: the same count as at 1/120`);
     assert.ok(Math.abs(r.dustY - runs[0].dustY) <= 1, `${r.gap}: mean dust height ${r.dustY} vs ${runs[0].dustY}`);
+  }
+  // at 10 and 4 fps the game moves 0.05 s a frame only: still a puff every 4 m of the way, not more on less road
+  for (const gap of [1 / 10, 1 / 4]) {
+    const car = rider('car', 1, 0), fx = new EffectsLayer(new THREE.Scene(), { places: NO_PLACES, rng: () => 0.5 });
+    drive(fx, car, gap, 2);
+    const z = Array.from({ length: fx.live }, (_, i) => fx.pool.pos[i * 3 + 2]).sort((a, b) => a - b), d = z.slice(1).map((v, i) => v - z[i]);
+    assert.ok(z.length > 10 && Math.min(...d) > 3.4 && Math.max(...d) < 4.6, `${gap}: ${Math.min(...d).toFixed(2)}..${Math.max(...d).toFixed(2)} m apart`);
   }
   // the trail leaves the two wingtips: either side of the plane's track, at the wing's height
   const { plane, fp } = runs[0], P = fp.pool, h = plane.heading, E = EMITTER.plane;
@@ -392,7 +391,7 @@ test('dust puffs spawn behind the car (in the half-space opposite its heading)',
         const dx = P.pos[i * 3] - X, dz = P.pos[i * 3 + 2] - Z;
         assert.ok(dx * fwd[0] + dz * fwd[1] < -E.back + 5, `${mode} ${heading}: behind the rear (${(dx * fwd[0] + dz * fwd[1]).toFixed(1)} m along)`);
         const lat = dx * right[0] + dz * right[1];
-        assert.ok(Math.abs(Math.abs(lat) - E.side) < 5, `${mode} ${heading}: at a rear corner (${lat.toFixed(1)} m across)`);
+        assert.ok(Math.abs(Math.abs(lat) - E.side) < DUST.stray + DUST.spread * 0.6, `${mode} ${heading}: at a rear corner (${lat.toFixed(1)} m across)`);
         if (lat > 0) rt++; else left++;
         assert.ok(P.pos[i * 3 + 1] > car.h && P.pos[i * 3 + 1] < car.h + 8, 'on the ground');
         assert.equal(P.fall[i], 0);
@@ -407,10 +406,10 @@ test('dust puffs spawn behind the car (in the half-space opposite its heading)',
   car.x += fwd[0] * car.speed * 0.05; car.y += fwd[1] * car.speed * 0.05;   // the sim's clamped dt
   fx.update(car, 0.05, 50.45);
   const P = fx.pool, along = [], ages = [];
-  assert.ok(Math.abs(P.live - dustRate(car) * 0.45) <= 1, `${P.live} puffs for 0.45 s`);
+  assert.ok(Math.abs(P.live - car.speed * 0.05 / DUST.gap) <= 1, `${P.live} puffs for ${(car.speed * 0.05).toFixed(1)} m`);
   for (let i = 0; i < P.live; i++) { along.push((P.pos[i * 3] - x0) * fwd[0] + (P.pos[i * 3 + 2] - z0) * fwd[1]); ages.push(P.age[i]); }
-  assert.ok(Math.max(...along) - Math.min(...along) > 0.6 * car.speed * 0.05, `spread ${(Math.max(...along) - Math.min(...along)).toFixed(1)} m along the ${(car.speed * 0.05).toFixed(1)} m path`);
-  assert.ok(Math.min(...ages) < 0.05 && Math.max(...ages) > 0.35 && Math.max(...ages) <= 0.45 + 1e-6, `ages ${Math.min(...ages)}..${Math.max(...ages)}`);
+  assert.ok(Math.max(...along) - Math.min(...along) > 0.4 * car.speed * 0.05, `spread ${(Math.max(...along) - Math.min(...along)).toFixed(1)} m along the ${(car.speed * 0.05).toFixed(1)} m path`);
+  assert.ok(Math.min(...ages) < 0.15 && Math.max(...ages) > 0.3 && Math.max(...ages) <= 0.45 + 1e-6, `ages ${Math.min(...ages)}..${Math.max(...ages)}`);
 });
 
 test('reduced: no dust, no trail', () => {
@@ -447,9 +446,9 @@ test('nothing without a player (the ferry voyage) or from a vehicle standing sti
 test('low quality halves the emission', () => {
   const run = (quality, p) => { const fx = new EffectsLayer(new THREE.Scene(), { quality, places: NO_PLACES }); drive(fx, p, 1 / 60, 1); return fx.live; };
   const high = run('high', rider('plane', 1)), low = run('low', rider('plane', 1));
-  const all = 2 * trailRate(rider('plane', 1));
+  const all = 2 * speedMax(rider('plane', 1)) / TRAIL.gap.plane;
   assert.ok(Math.abs(high - all) <= 2 && Math.abs(low - all / 2) <= 2, `trail ${high} -> ${low}`);
   const dh = run('medium', rider('car', 1)), dl = run('low', rider('car', 1));
-  const puffs = 0.9 * dustRate(rider('car', 1));
+  const puffs = 0.9 * speedMax(rider('car', 1)) / DUST.gap;
   assert.ok(Math.abs(dh - puffs) <= 1.01 && Math.abs(dl - puffs / 2) <= 1.01, `dust ${dh} -> ${dl}`);
 });

@@ -14,6 +14,8 @@
 - §12 step 3.
 
 ## Design calls
+> The numbers for particles below were written before the game's speeds were looked at (the car does 312 m/s, the jet 1248) and gave dots. What was built instead is in "결과" at the end; `effects.js` holds the values.
+
 - **Particles.** All effects share one pool of at most `MAX_PARTICLES = 600`. Nothing is allocated per frame. When the pool is full, a new particle replaces the oldest one.
 - **Arrival sparkle.** On arrival, 40 particles burst from 2 m to 30 m above the place's ground. They rise 8–20 m/s with a little spread, fall under gravity at 9 m/s², and fade over 1.2 s. Colour: the place's pin colour, mixed with white.
 - **Car dust.** For `car` and `supercar` on the ground, while speed is above 0.35 × `speedMax`. Puffs leave from the two rear corners of the vehicle, about `rate = 30 /s × speedRatio`. Each puff grows from 3 m to 9 m and fades over 0.9 s. Colour: a warm grey (`#cbbd9f`) at opacity 0.35 at most.
@@ -63,21 +65,21 @@
     - `setQuality(q)`
 - An `rng` parameter is injectable for tests. The default is `Math.random`.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `emit fills up to the cap and then replaces the oldest`
   - `stepPool retires a particle when age >= life and keeps the live ones packed`
   - `a burst gives 40 particles that rise, fall and are gone by 1.2 s`
   - `a burst stepped at dt 1/120, 1/30, 1/10 has the same live count (±2) and mean height (±1 m) at 0.6 s`
   - `reduced: sparkle() emits nothing and turning reduced on clears live particles`
   - `stepPool allocates nothing` (the typed-array identities are unchanged after 1000 steps)
-- [ ] **Step 2: Run** `node --test app3d/tests/effects.test.js`. Expect FAIL.
-- [ ] **Step 3: Implement.**
+- [x] **Step 2: Run** `node --test app3d/tests/effects.test.js`. Expect FAIL.
+- [x] **Step 3: Implement.**
   - Draw with two `THREE.Points` and one small radial-gradient `CanvasTexture`.
   - Use attributes for position, size and colour with alpha. Each frame, copy the live range into the attributes and set the draw range.
   - Size attenuation is on.
   - Wire the layer into `main.js`. `main.js` already knows the arrival moments; call `sparkle` exactly there.
-- [ ] **Step 4: Run** `npm run test:3d && npm test && npm run build`. Expect PASS.
-- [ ] **Step 5: Commit** `feat(3d): places sparkle when the explorer arrives`.
+- [x] **Step 4: Run** `npm run test:3d && npm test && npm run build`. Expect PASS.
+- [x] **Step 5: Commit** `feat(3d): places sparkle when the explorer arrives`.
 
 ### Task 2: Car dust and plane cloud trails
 
@@ -96,17 +98,17 @@
   - `trailRate(player) -> particles/s per wingtip`. It is 0 unless the player is flying with speed above 0.5 × `speedMax`.
   - `EffectsLayer.update` emits by accumulated time.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `dustRate is 0 for walk, bike, boat, a slow car and a flying plane, and grows with speed for car and supercar`
   - `trailRate is 0 on the ground and below half speed`
   - `emission by accumulated time: 1 s at dt 1/120 and at dt 1/10 emits the same count (±1)`
   - `dust puffs spawn behind the car (in the half-space opposite its heading)`
   - `reduced: no dust, no trail`
   - `low quality halves the emission`
-- [ ] **Step 2: Run** the effects tests. Expect FAIL.
-- [ ] **Step 3: Implement.** No emission during the ferry voyage: `main.js` passes `G.voyage`, or the layer is not updated with a player then.
-- [ ] **Step 4: Run** `npm run test:3d && npm test && npm run build`. Expect PASS.
-- [ ] **Step 5: Commit** `feat(3d): fast cars raise dust and planes draw cloud trails`.
+- [x] **Step 2: Run** the effects tests. Expect FAIL.
+- [x] **Step 3: Implement.** No emission during the ferry voyage: `main.js` passes `G.voyage`, or the layer is not updated with a player then.
+- [x] **Step 4: Run** `npm run test:3d && npm test && npm run build`. Expect PASS.
+- [x] **Step 5: Commit** `feat(3d): fast cars raise dust and planes draw cloud trails`.
 
 ### Task 3: Trees sway in the wind
 
@@ -121,22 +123,22 @@
   - `Props.setWind(t, reduced)`. It sets the uniforms `uWindTime` and `uWindAmp`.
   - The shader injection goes through `treeMat.onBeforeCompile`. It uses `instanceMatrix` for the world-space phase.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `windOffset is 0 at the base (yRatio 0) and at most 1.2 m at the top`
   - `neighbouring phases differ` (two instance positions 20 m apart give different offsets at the same t)
   - `setWind(t, true) sets uWindAmp 0; setWind(t, false) sets 0.9`
   - `the tree material's onBeforeCompile injects the wind into begin_vertex` (run it on a stub shader and look for `uWindTime` in the output)
-- [ ] **Step 2: Run** `node --test app3d/tests/props.test.js`. Expect FAIL.
-- [ ] **Step 3: Implement.** The tree height for `yRatio` comes from the tree geometry's bounding box; compute it once. Keep `flatShading`; normals are not recomputed.
-- [ ] **Step 4: Run** `npm run test:3d && npm test && npm run build`. Expect PASS.
-- [ ] **Step 5: Commit** `feat(3d): trees sway in the wind`.
+- [x] **Step 2: Run** `node --test app3d/tests/props.test.js`. Expect FAIL.
+- [x] **Step 3: Implement.** The tree height for `yRatio` comes from the tree geometry's bounding box; compute it once. Keep `flatShading`; normals are not recomputed.
+- [x] **Step 4: Run** `npm run test:3d && npm test && npm run build`. Expect PASS.
+- [x] **Step 5: Commit** `feat(3d): trees sway in the wind`.
 
 ### Task 4: Effects in the smoke, preview frames, full smoke
 
 **Files:**
 - Modify: `app3d/tests/smoke.mjs`
 
-- [ ] **Step 1: Add smoke checks (desktop):**
+- [x] **Step 1: Add smoke checks (desktop):**
   - **Arrival:** an arrival at a place makes the live particle count rise above 30 within 0.3 s and fall to 0 by 2 s. Read it through a read-only getter on `window.__hs3d`.
   - **Teleport:** no sparkle after a teleport.
   - **Car:** a car driven fast on a road has dust (live > 0). At rest it has none.
@@ -144,9 +146,9 @@
   - **Reduced:** with `움직임 줄이기` on, all of the above give 0, and the tree wind amplitude is 0.
   - **Frame time:** the 2 s frame-time median with effects on stays within 15 % of the same scene with effects off (`?fx=0` is not needed; compare reduced on and off).
   - **Preview shots:** `effects-sparkle.png`, `effects-dust.png`, `effects-trail.png`.
-- [ ] **Step 2: Run** `SMOKE_ONLY=desktop` until it passes. Then run the full smoke once at the four viewports (`SMOKE_OUT=<scratchpad>/p3b-final`).
-- [ ] **Step 3: Run** `npm test && npm run test:3d && npm run build && node tools/build/copy-2d.mjs --check`. Expect PASS.
-- [ ] **Step 4: Commit** `test(3d): smoke checks for effects; preview shots`.
+- [x] **Step 2: Run** `SMOKE_ONLY=desktop` until it passes. Then run the full smoke once at the four viewports (`SMOKE_OUT=<scratchpad>/p3b-final`).
+- [x] **Step 3: Run** `npm test && npm run test:3d && npm run build && node tools/build/copy-2d.mjs --check`. Expect PASS.
+- [x] **Step 4: Commit** `test(3d): smoke checks for effects; preview shots`.
 
 ## 진행 상황 (2026-12-11 04:20 KST)
 
@@ -177,3 +179,24 @@
 - Q1: 나무 종류와 계절색, 날씨는 3b에 넣지 않는다. — 틀리면: 작은 계획을 하나 더 쓴다.
 - Q2: main 병합은 주인이 다시 확인한다(3a 결정 그대로). — 틀리면: 주인이 병합을 요청한다.
 - Q3: Task 3(나무 바람)을 Task 2보다 먼저 했다. 입자 풀에 기대지 않아서 마감 전에 끝낼 수 있었다. — 틀리면: 비용 없음.
+
+---
+
+## 결과 (2026-12-22)
+
+네 작업과 최종 검토를 마쳤다. 3c(캐릭터)와 합쳐서 확인했다.
+
+**계획과 달라진 것 (판단, 까닭, 틀렸을 때의 비용)**
+- **먼지와 구름 꼬리는 시간이 아니라 달린 거리로 나온다.** 자동차 4 m, 느린 비행기 6 m, 빠른 비행기 14 m마다 하나씩. 크기는 14~34 m, 8~20 m, 14~36 m. 계획의 값(1초에 20~30개, 2~9 m)으로는 10~60 m씩 떨어진 점으로 보였다. — `effects.js`의 상수만 바꾸면 된다.
+- **도착 반짝임은 핀 색의 별**이다. 밤에는 빛나고 낮에는 밝은 땅을 가린다(미리 곱한 알파).
+- **장소 창은 도착하고 0.9초 뒤에 보인다.** 창은 전처럼 바로 열리지만(놀이가 멈추고 소리와 알림도 그대로) 반짝임과 만세를 가려서 그동안 보이지 않고 눌리지도 않는다. `움직임 줄이기`에서는 바로 보인다. — `main.js`의 `MOMENT`를 0으로 하면 된다.
+- 낮은 화질은 입자가 절반이고 크기가 1.4배다.
+- Task 4의 작업 리뷰는 최종 검토에 합쳤고, 네 화면 스모크는 합친 버전으로 돌렸다. — 비용 없음.
+
+**최종 검토** (deba98d..3869ddc): Critical 0, Important 1, Minor 10. 함께 고쳤다.
+- Important: 창 뒤에서 초당 10번만 그리는 제한이 첫 도착 전까지 꺼져 있었다(`momentUntil` 초기값). 스모크가 이제 이것을 확인한다.
+- Minor: 느린 기기에서 먼지가 촘촘해지던 것, 땅에 잘리던 먼지, 안 보이는 창이 키를 받던 것, 셰이더의 `smoothstep` 순서, 셰이더 오류를 놓치던 스모크, 창이 뜨는 시각을 재는 방법, `latecomer` 시험, 낮은 화질의 점, 문서와 주석.
+
+**남겨 둔 작은 것** (검토자도 남겨도 된다고 봄): 한 번에 여러 장소에 닿으면 각각 반짝인다. 화질을 낮출 때 오래된 입자가 아니라 뒤쪽 입자가 사라진다. 비행기가 기수를 들어도 꼬리 위치는 따라가지 않는다(최대 8 m). 나무 정점마다 행렬을 한 번 더 곱한다. `dispose()`가 없다.
+
+**그리는 시간**: 효과를 켜면 +1.7 % (한도 15 %, 데스크톱 스모크).

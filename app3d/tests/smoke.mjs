@@ -2427,7 +2427,8 @@ async function checkEffects(page, name) {
         gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
         const ms = performance.now() - t0, kinds = [0, 0, 0];
         for (let i = 0; i < fx.live; i++) kinds[fx.pool.kind[i]]++;
-        F.log.push({ t: F.clock / 1000, ms, drawn: W.last === F.clock, live: fx.live, sparkle: kinds[0], dust: kinds[1], cloud: kinds[2], amp: W.props.wind.uWindAmp.value,
+        const veil = document.getElementById('place-dialog'), css = veil.classList.contains('waiting') && getComputedStyle(veil);
+        F.log.push({ veil: css ? `${css.opacity} ${css.pointerEvents}` : 'none', t: F.clock / 1000, ms, drawn: W.last === F.clock, live: fx.live, sparkle: kinds[0], dust: kinds[1], cloud: kinds[2], amp: W.props.wind.uWindAmp.value,
           mode: P.mode, ratio: P.speed / (78 * P.speedSetting * FACTOR[P.mode]), up: P.h - W.field.renderY(P.x, P.y), dialog: W.dialog.isOpen ? W.dialog.place?.id : null });
         await new Promise((r) => F.raf.call(window, r));
       }
@@ -2457,9 +2458,7 @@ async function checkEffects(page, name) {
       F.look(); F.take();
       await F.step(3);
       W.target = [q[0], q[1]];
-      const open = await F.until(() => W.dialog.isOpen, 120), veil = getComputedStyle(document.getElementById('place-dialog'));
-      F.veiled = open && `${veil.opacity} ${veil.pointerEvents}`;
-      if (open) await F.step(9);   // the green arrival flash (0.6 s) mostly gone
+      if (await F.until(() => W.dialog.isOpen, 120)) await F.step(9);   // the green arrival flash (0.6 s) mostly gone
       return Math.round(Math.hypot(p[0] - q[0], p[1] - q[1]));
     });
     if (file) await freeze(file, { zoom: 0.5, pitch: -20 }); else await step(1);
@@ -2467,7 +2466,7 @@ async function checkEffects(page, name) {
       const F = window.__fx, W = window.__hs3d.world, scrim = document.getElementById('place-dialog');
       await F.step(38);   // 2.4 s after the dialog opened in all
       for (let k = 0; k < 50 && getComputedStyle(scrim).opacity !== '1'; k++) await new Promise((r) => setTimeout(r, 100));
-      const closed = F.log.length, shown = [F.veiled, getComputedStyle(scrim).opacity, getComputedStyle(scrim).pointerEvents];
+      const closed = F.log.length, shown = [getComputedStyle(scrim).opacity, getComputedStyle(scrim).pointerEvents];
       window.__hs3d.closeDialogs();
       await F.step(16);   // in play again, standing there
       return { log: F.take(), closed, shown, held: W.held.has('hongju') };
@@ -2476,9 +2475,18 @@ async function checkEffects(page, name) {
     const end = i0 < 0 ? -1 : log.findIndex((e, i) => i > i0 && e.sparkle === 0);
     return { log, from, place: log[i0]?.dialog || null, before: most(log.slice(0, Math.max(0, i0)), (e) => e.live), soon: most(since(0, 0.3), (e) => e.live), goneAfter: end < 0 ? null : +(log[end].t - t0).toFixed(2),
       late: most(since(2, 99), (e) => e.live), bursts: bursts(log), standing: most(log.slice(s.closed), (e) => e.live), held: s.held,
-      shown: s.shown.join(' / '), smooth: since(0, 0.9).length > 10 && since(0, 0.9).every((e) => e.drawn) };
+      shown: [log[i0]?.veil, ...s.shown].join(' / '), smooth: since(0, 0.9).length > 10 && since(0, 0.9).every((e) => e.drawn) };
   };
   await page.evaluate(() => window.__fx.hold());
+  // behind a dialog the world is drawn 10 times a second at most, also before the first arrival (which lifts that for a moment)
+  const idle = await page.evaluate(async () => {
+    const F = window.__fx, W = window.__hs3d.world; let drawn = 0;
+    document.getElementById('home-btn').click(); await F.step(3);
+    for (let k = 0; k < 20; k++) { F.clock += 20; for (const cb of F.held.splice(0)) cb(F.clock); if (W.last === F.clock) drawn++; }
+    document.getElementById('menu-go').click(); await F.step(1); F.take();
+    return drawn;
+  });
+  check(idle >= 3 && idle <= 4, `${name}: behind the menu the world is drawn at 10 fps at most, before any arrival too (${idle} of 20 frames 20 ms apart)`);
   const { log: walked, ...a } = await arrive('effects-sparkle.png');
   moving.push(...walked); result.arrival = a;
   check(a.place === 'hongju' && a.before === 0 && a.soon > 30 && a.goneAfter !== null && a.goneAfter <= 2 && a.late === 0 && a.bursts === 1 && a.standing === 0 && a.held,
@@ -2581,7 +2589,7 @@ async function checkEffects(page, name) {
     const topOf = (mode) => +most(still.filter((e) => e.mode === mode), (e) => e.ratio).toFixed(2), amps = (log) => [...new Set(log.map((e) => e.amp))];
     const q = { cleared, car: quietCar && topOf('car'), slowplane: topOf('slowplane'), plane: quietJet && topOf('plane'), arrived: b.place, live: most(still, (e) => e.live), wind: amps(still), windOn: amps(moving), frames: still.length };
     result.reduced = q;
-    check(q.cleared.every((e) => e.before > 0 && e.after === 0 && e.reduced) && q.car > 0.35 && q.slowplane > 0.5 && q.plane > 0.5 && q.arrived === 'hongju' && b.shown === '1 auto / 1 / auto' && q.live === 0 && q.wind.join() === '0' && q.windOn.join() === '0.9',
+    check(q.cleared.every((e) => e.before > 0 && e.after === 0 && e.reduced) && q.car > 0.35 && q.slowplane > 0.5 && q.plane > 0.5 && q.arrived === 'hongju' && b.shown === 'none / 1 / auto' && q.live === 0 && q.wind.join() === '0' && q.windOn.join() === '0.9',
       `${name}: 움직임 줄이기 clears the trail in the air at once (${q.cleared.map((e) => `${e.before} -> ${e.after}`).join(', ')}); then a fast car, both planes and an arrival raise ${q.live} particles over ${q.frames} frames, and the trees' wind amplitude is ${q.wind.join('/')} (${q.windOn.join('/')} m with motion on) (${JSON.stringify(q)})`);
     const back = await setting('motion', 'on');
     check(!back.reduced && !back.paused, `${name}: 움직임 줄이기 off again after the effects (${JSON.stringify(back)})`);
@@ -2622,7 +2630,7 @@ async function run(browser, site, spec) {
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e && e.stack || e)));
-  page.on('console', (m) => { if (m.type() === 'error') console.log(`  [${name} console.error] ${m.text().slice(0, 300)}`); });
+  page.on('console', (m) => { if (m.type() !== 'error') return; console.log(`  [${name} console.error] ${m.text().slice(0, 300)}`); if (m.text().includes('THREE.WebGLProgram')) errors.push(m.text().slice(0, 300)); });   // a shader that does not compile
   const shot = (file) => page.screenshot({ path: path.join(OUT, `${name}-${file}.png`) });
   // the 2D's walking and riding sheets, should any still be fetched (the 3D figures need none)
   const sheets = [];

@@ -74,6 +74,17 @@ export function rewardLine(state, place, view) {
 }
 
 /**
+ * latecomer(scrim) -> wait(ms): an open dialog stays out of sight, and out of reach of taps (theme.css .waiting) and keys, for
+ * `ms`; 0: it is there at once.
+ */
+export function latecomer(scrim) {
+  let timer = 0, waiting = false;
+  const set = (v) => { waiting = v; scrim.classList.toggle('waiting', v); };
+  for (const type of ['keydown', 'keyup']) scrim.addEventListener(type, (e) => { if (waiting) e.preventDefault(); }, true);
+  return (ms) => { clearTimeout(timer); set(ms > 0); if (ms > 0) timer = setTimeout(set, ms, false); };
+}
+
+/**
  * createPlaceDialog(doc, ctx) -> {open(place, {physical, after}) -> {reward, mission}, hide(), close(), refreshVoice(), isOpen,
  * place}. open shows the story (or the quiz for a place without pages) and returns what the visit earned for the
  * arrival notice; after: open now, but shown only that many ms later (an arrival's sparkle and cheer come first); hide() is the controller's hideDialog (idempotent, no onClose); close() is the player's way out
@@ -249,13 +260,7 @@ export function createPlaceDialog(doc, ctx = {}) {
   }
 
   // ---- open and close
-  let waiting = 0;
-  /** Out of sight, and out of reach of a tap, for `ms`; 0: there at once. */
-  function wait(ms) {
-    clearTimeout(waiting);
-    scrim.classList.toggle('waiting', ms > 0);
-    if (ms > 0) waiting = setTimeout(() => scrim.classList.remove('waiting'), ms);
-  }
+  const wait = latecomer(scrim);
   function open(place, { physical = false, after = 0 } = {}) {
     hush();
     wait(after);

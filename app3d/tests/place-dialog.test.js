@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { kindLabel, heroImage, visitTotals, rewardLine } from '../src/ui/place-dialog.js';
+import { kindLabel, heroImage, visitTotals, rewardLine, latecomer } from '../src/ui/place-dialog.js';
 import { PLACES } from '#game/content.js';
 import { freshState, discover } from '#game/core.js';
 
@@ -40,4 +40,19 @@ test('rewardLine: a mission first, then a new discovery, else found or not yet (
   assert.equal(rewardLine(s, p, {}), '직접 찾아가면 발견 수첩에 기록되고 퀴즈를 풀 수 있어요');
   discover(s, 'library');
   assert.equal(rewardLine(s, p, {}), '발견 수첩에 기록된 장소');
+});
+
+test('latecomer: after an arrival the dialog waits out of sight and lets no key press it; closed or opened at once, it does not', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const on = {}, cls = new Set(), scrim = { classList: { toggle: (c, v) => (v ? cls.add(c) : cls.delete(c)) }, addEventListener: (type, f, capture) => { assert.equal(capture, true); on[type] = f; } };
+  const wait = latecomer(scrim), stopped = (type) => { let n = 0; on[type]({ preventDefault: () => n++ }); return n > 0; };
+  assert.ok(!stopped('keydown'));
+  wait(900);
+  assert.ok(cls.has('waiting') && stopped('keydown') && stopped('keyup'));
+  t.mock.timers.tick(899); assert.ok(cls.has('waiting'));
+  t.mock.timers.tick(1); assert.ok(!cls.has('waiting') && !stopped('keydown'), 'there');
+  wait(900); wait(0); assert.ok(!cls.has('waiting') && !stopped('keydown'), 'closed meanwhile');
+  wait(900); t.mock.timers.tick(500); wait(900); t.mock.timers.tick(500);
+  assert.ok(cls.has('waiting'), 'the first timer does not end the second wait');
+  t.mock.timers.tick(400); assert.ok(!cls.has('waiting'));
 });

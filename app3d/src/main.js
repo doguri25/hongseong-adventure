@@ -230,7 +230,7 @@ async function boot() {
   const reduced = REDUCED || state.motion === false;
   const assets = await loadActorAssets();
   const actors = new Actors(scene, assets, { character: state.character, outfit: state.equipped?.outfit, equipped: state.equipped, reduced, waterY: services.waterY });
-  // the arrival sparkle (and later dust and trails): at the place layer's own spots, halved on the low geometry budget
+  // the arrival sparkle (at the place layer's own spots), dust and trails: half as many on the low geometry budget
   const effects = new EffectsLayer(scene, { reduced, quality: qstate.props, places: placeLayer });
   const npcLayer = new NpcLayer(scene, buildNpcs(places, navigator), assets, field, { reduced });
   actors.sunShadow = npcLayer.sunShadow = qstate.shadow > 0;
@@ -259,7 +259,7 @@ async function boot() {
     renderer, scene, camera, sky, lighting, ground, terrain, water, buildings, collider, props, placeLayer, places, npcLayer, actors, effects, minimap,
     field, features, graph, navigator, waterGuard, services, world, state, extra, player, cam, held, docks, byId, post,
     Q, qstate, autoKey, view: null, missionPoint: null, turn: null, voyage: null, timeKey: extra.time, running: false,
-    frameTimes: [], lastCheck: 0, slow: slowWatch(), pausedAt: 0, announcedAt: -1, wide: null, fps: 0, saveAt: 0, hudAt: 0, waterNoteAt: -1e9, flyH: 0, speedFx: 0, tapRing: null, rendered: false,
+    frameTimes: [], lastCheck: 0, slow: slowWatch(), pausedAt: 0, momentUntil: 0, announcedAt: -1, wide: null, fps: 0, saveAt: 0, hudAt: 0, waterNoteAt: -1e9, flyH: 0, speedFx: 0, tapRing: null, rendered: false,
   };
   Object.defineProperties(G, {   // the trip (game/travel.js) as the debug hook and the smoke see it
     target: { get: () => G.travel.target, set: (v) => { if (v) startTrip(G.travel, v); else clearTarget(); } },
