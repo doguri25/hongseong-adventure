@@ -250,6 +250,16 @@ test('the sparkle rises from the place layer\'s own spot in its pin colour mixed
   }
 });
 
+test('the sparkle keeps the pin colour: added to the bright daylight ground, a paler one shows as white', () => {
+  const sat = (r, g, b) => (Math.max(r, g, b) - Math.min(r, g, b)) / Math.max(r, g, b);   // of a linear colour
+  for (const [type, hex] of Object.entries(TYPE_COLOR)) {
+    const pool = createPool(), pin = new THREE.Color(hex);
+    burst(pool, [0, 0, 0], pin, seeded(4));
+    const s = Array.from({ length: pool.live }, (_, i) => sat(pool.color[i * 3], pool.color[i * 3 + 1], pool.color[i * 3 + 2]));
+    assert.ok(Math.min(...s) >= 0.5, `${type}: saturation ${Math.min(...s).toFixed(2)}..${Math.max(...s).toFixed(2)} (the pin's own ${sat(pin.r, pin.g, pin.b).toFixed(2)})`);
+  }
+});
+
 test('the layer steps by real frame time, so a sparkle lasts 1.2 s behind a dialog and on a slow device', () => {
   const places = { item: () => ({ X: 0, Z: 0, groundY: 0, color: '#3d9a4e' }) };
   // [real gap between frames, the game's clamped dt]: a paused dialog's 10 fps, a slow device's 0.3 s frames
