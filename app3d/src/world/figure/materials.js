@@ -21,7 +21,11 @@ export function toonMaterial(opts = {}) {
     s.uniforms.uGlow = m.userData.glow;
     s.fragmentShader = 'uniform float uGlow;\n' + s.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
       float rimF = 1.0 - max(0.0, dot(normalize(normal), normalize(vViewPosition)));
-      totalEmissiveRadiance += diffuseColor.rgb * (uGlow + smoothstep(0.62, 0.95, rimF) * (0.35 * max(0.0, normal.y) + 0.08));`);
+      totalEmissiveRadiance += diffuseColor.rgb * (uGlow + smoothstep(0.62, 0.95, rimF) * (0.35 * max(0.0, normal.y) + 0.08));`)
+      // light cloth in full sun stays under the bloom's threshold (render/post.js, 0.9), its three tones apart
+      .replace('#include <opaque_fragment>', `float peakF = max(1e-4, max(outgoingLight.r, max(outgoingLight.g, outgoingLight.b))) * 0.88;
+      outgoingLight *= 0.88 * (peakF < 0.5 ? 1.0 : (0.87 - 0.37 * exp((0.5 - peakF) / 0.37)) / peakF);
+      #include <opaque_fragment>`);
   };
   m.userData.glow = { value: 0.16 };
   m.customProgramCacheKey = () => 'figure-toon';

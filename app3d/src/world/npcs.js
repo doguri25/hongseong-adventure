@@ -1,14 +1,21 @@
-// The 58 village NPC billboards (20 m tall) with a "···" bubble. Positions come from app2d/npcs.js createNpcs (game frame).
+// The 58 villagers (20 m tall) with a "···" bubble. Positions come from app2d/npcs.js createNpcs (game frame). Near the
+// player each is a 3D figure (figure/folk.js) that turns to the player and waves; farther off, its drawing on a card.
 import * as THREE from 'three';
 import { createNpcs } from '#game/npcs.js';
 import { project, toRender } from '../frame.js';
 import { RESIDENT_ROLES } from './actor-assets.js';
-import { showCell, breath } from './actors.js';
+import { tiltFor, lookDown } from './actors.js';
+import { Figure, isBuilt } from './figure/figure.js';
+import { FOLK } from './figure/folk.js';
+import { createPose, idlePose, holdPose } from './figure/motion.js';
 
 export const NPC_HEIGHT = 20, TALK_RADIUS = 80, BUBBLE_SHOW = 450;
-// the idle and the greeting: a sway of at most SWAY rad (period 3-5 s per NPC), and one hop of at most HOP_PEAK metres over
-// HOP_TIME seconds when the player comes within TALK_RADIUS (again only after the player has left BUBBLE_SHOW)
-export const SWAY = 0.03, HOP_PEAK = 1.2, HOP_TIME = 0.35;
+// a figure shows from FIGURE_NEAR in to FIGURE_FAR out (two distances, so walking along the line does not flicker); it
+// turns to the player within WATCH and waves on each arrival within TALK_RADIUS (again only once the player has left
+// BUBBLE_SHOW). One new figure per frame at most, and one look sculpted ahead every AHEAD seconds.
+export const FIGURE_NEAR = 520, FIGURE_FAR = 600, WATCH = 170;
+const TURN = 5, AHEAD = 0.25, SCALE = NPC_HEIGHT / 24;
+const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const hash = (str) => { let h = 2166136261; for (const ch of String(str)) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return (h >>> 0) / 4294967296; };   // 0..1
 
 // places need .point = projected [x,y]; navigator is the walking-road navigator (app2d/navigation.js)
@@ -25,9 +32,16 @@ function bubbleTexture() {
   return t;
 }
 
+// One cell of a sheet on a sprite `height` m tall: `cell` is {rect: [x, y, w, h], pivot: [x, y], cellHeight} in sheet pixels.
+function showCell(sprite, tex, size, cell, height) {
+  const [x, y, w, h] = cell.rect, W = size[0], H = size[1], k = height / cell.cellHeight;
+  tex.repeat.set(w / W, h / H); tex.offset.set(x / W, 1 - (y + h) / H);
+  sprite.scale.set(w * k, h * k, 1); sprite.center.set((cell.pivot[0] - x) / w, 1 - (cell.pivot[1] - y) / h);
+}
+
 export class NpcLayer {
   constructor(scene, npcs, assets, field, { reduced = false } = {}) {
-    this.npcs = npcs; this.reduced = reduced;
+    this.npcs = npcs; this.reduced = reduced; this.pose = createPose(); this.ahead = 0; this.looks = [...new Set(npcs.map((n) => FOLK[n.sprite] || FOLK['local-guide']))];
     this.group = new THREE.Group(); this.group.name = 'npcs'; scene.add(this.group);
     const bubbleMat = new THREE.SpriteMaterial({ map: bubbleTexture(), transparent: true, depthWrite: false, fog: false });
     const cache = new Map();   // one texture+material per sprite name (clones share the sheet image)
@@ -51,12 +65,12 @@ export class NpcLayer {
     };
     this.items = npcs.map((npc) => {
       const e = materialFor(npc.sprite), [X, Z] = toRender(npc.point[0], npc.point[1]), y = field.renderY(npc.point[0], npc.point[1]);
-      const sprite = new THREE.Sprite(e.material.clone()); sprite.scale.copy(e.scale); sprite.center.copy(e.center); sprite.position.set(X, y - 0.1, Z); sprite.renderOrder = 3;
+      const sprite = new THREE.Sprite(e.material); sprite.scale.copy(e.scale); sprite.center.copy(e.center); sprite.position.set(X, y - 0.1, Z); sprite.renderOrder = 3;
       const bubble = new THREE.Sprite(bubbleMat); bubble.scale.set(9, 6.75, 1); bubble.center.set(0.5, 0); bubble.renderOrder = 9; bubble.visible = false;
       bubble.position.set(X, y + NPC_HEIGHT + 2, Z);
       this.group.add(sprite, bubble);
-      const r = hash(npc.id ?? `${npc.point[0]},${npc.point[1]}`);
-      return { npc, sprite, bubble, y, X, Z, frame: e.frame, scale: e.scale.clone(), seed: r * Math.PI * 2, period: 3 + 2 * hash(`sway${npc.id}`), hopAt: null, armed: null };
+      const r = hash(npc.id ?? `${npc.point[0]},${npc.point[1]}`), home = Math.PI + (r - 0.5) * 1.6;   // roughly south: toward the camera as the game opens
+      return { npc, sprite, bubble, y, X, Z, frame: e.frame, look: FOLK[npc.sprite] || FOLK['local-guide'], figure: null, seed: r * 40, home, facing: home, armed: null };
     });
   }
 
@@ -73,25 +87,38 @@ export class NpcLayer {
     return best;
   }
 
-  update(player, t) {
+  _figure(it) {
+    const f = it.figure = new Figure(it.look, { seed: it.seed, share: true });
+    f.group.position.set(it.X, it.y, it.Z); f.group.scale.setScalar(SCALE); f.group.visible = false; this.group.add(f.group);
+    return f;
+  }
+
+  // cam: sim/camera.js's {position, target, yaw}: the figures lean away from it as the player's does
+  update(player, t, cam = null, dt = 0) {
+    const reduced = !!this.reduced, tilt = tiltFor(lookDown(cam)), yaw = cam?.yaw || 0;
+    let wanted = null, best = Infinity;
     for (const it of this.items) {
-      const d = Math.hypot(it.npc.point[0] - player.x, it.npc.point[1] - player.y), show = d < BUBBLE_SHOW;
-      it.bubble.visible = show;
+      const dx = player.x - it.npc.point[0], dy = player.y - it.npc.point[1], d = Math.hypot(dx, dy), show = d < BUBBLE_SHOW;
+      const near = d < (it.figure?.group.visible ? FIGURE_FAR : FIGURE_NEAR);
+      if (near && !it.figure && d < best) { best = d; wanted = it; }
+      const f = near ? it.figure : null;
+      if (it.figure) it.figure.group.visible = near;
+      it.sprite.visible = !f;
       // the greeting: armed when the player is outside TALK_RADIUS at the start, re-armed once beyond BUBBLE_SHOW
       if (it.armed === null) it.armed = d > TALK_RADIUS; else if (d >= BUBBLE_SHOW) it.armed = true;
-      if (it.armed && d <= TALK_RADIUS) { it.armed = false; it.hopAt = t; }
-      const s = it.hopAt === null ? 1 : (t - it.hopAt) / HOP_TIME;
-      if (this.reduced || s >= 1 || s < 0) it.hopAt = null;
-      const plainY = it.y - 0.1;
-      if (this.reduced) {
-        it.sprite.position.y = plainY; it.sprite.material.rotation = 0; it.sprite.scale.copy(it.scale);
-      } else {
-        const b = breath(t, it.seed, false);
-        it.sprite.position.y = plainY + (it.hopAt === null ? 0 : HOP_PEAK * Math.sin(Math.PI * s));
-        it.sprite.material.rotation = SWAY * Math.sin(2 * Math.PI * t / it.period + it.seed);
-        it.sprite.scale.set(it.scale.x * (2 - b), it.scale.y * b, it.scale.z);
+      if (it.armed && d <= TALK_RADIUS && f) { it.armed = false; if (!reduced) f.play('wave', t); }
+      if (f) {
+        const goal = d < WATCH && d > 1 ? Math.atan2(dx, -dy) : it.home;
+        it.facing += wrapAngle(goal - it.facing) * (reduced ? 1 : 1 - Math.exp(-TURN * dt));
+        f.group.rotation.y = -it.facing;
+        // the arm that waves lets go of what it carries for the moment (Figure.apply mixes the gesture over the pose)
+        f.apply(holdPose(idlePose(this.pose, t, it.seed, reduced), it.look.hold), t, { still: reduced });
+        f.tipFrom(tilt, it.facing, yaw);
       }
-      if (show) it.bubble.position.y = it.y + NPC_HEIGHT + 2 + (this.reduced ? 0 : Math.sin(t * 2.2 + it.X) * 0.8) + (d <= TALK_RADIUS ? 1.5 : 0);
+      it.bubble.visible = show;
+      if (show) it.bubble.position.y = it.y + NPC_HEIGHT + 2 + (reduced ? 0 : Math.sin(t * 2.2 + it.X) * 0.8) + (d <= TALK_RADIUS ? 1.5 : 0);
     }
+    if (wanted) this._figure(wanted);
+    else if (this.looks.length && t >= this.ahead) { this.ahead = t + AHEAD; const look = this.looks.pop(); if (!isBuilt(look, look.gear)) new Figure(look, { share: true }); }
   }
 }

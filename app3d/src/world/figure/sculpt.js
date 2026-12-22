@@ -4,6 +4,10 @@
 import * as THREE from 'three';
 
 const TAU = Math.PI * 2;
+// the villagers are made of fewer faces than the player (detail < 1 while `coarser` runs)
+let detail = 1;
+const cut = (n, least) => Math.max(Math.min(n, least), Math.round(n * detail));
+export function coarser(k, make) { detail = k; try { return make(); } finally { detail = 1; } }
 const v3 = (a) => (a.isVector3 ? a : new THREE.Vector3(a[0], a[1], a[2]));
 
 function fromGrid(rows, cols, point, wrap, poles = [false, false]) {
@@ -39,6 +43,7 @@ function capNormals(g, rows, w, up) {
 
 /** An ellipsoid; `warp(p)` (unit direction in, moved in place after scaling) sculpts it. */
 export function ball(rx, ry = rx, rz = rx, { seg = 20, rings = 14, warp = null } = {}) {
+  seg = cut(seg, 8); rings = cut(rings, 6);
   const p = new THREE.Vector3();
   return capNormals(fromGrid(rings, seg, (u, v) => {
     const th = u * Math.PI, ph = v * TAU, s = Math.sin(th);
@@ -50,6 +55,7 @@ export function ball(rx, ry = rx, rz = rx, { seg = 20, rings = 14, warp = null }
 
 /** A surface of revolution about Y from [[r, y], ...], top to bottom or bottom to top. sx, sz squash it; arc < TAU leaves a gap centred on -Z (the front). */
 export function revolve(profile, { seg = 24, sx = 1, sz = 1, arc = TAU, warp = null, smooth = 0 } = {}) {
+  seg = cut(seg, 10); if (detail < 1 && smooth > 1) smooth = 1;
   let pts = profile[0][1] < profile[profile.length - 1][1] ? [...profile].reverse() : profile;
   if (smooth) pts = new THREE.CatmullRomCurve3(pts.map(([r, y]) => new THREE.Vector3(r, y, 0)), false, 'centripetal').getPoints((pts.length - 1) * smooth).map((q, i, a) => [i === 0 || i === a.length - 1 ? pts[i && pts.length - 1][0] : Math.max(0.01, q.x), q.y]);
   const full = arc >= TAU - 1e-6;
@@ -64,6 +70,7 @@ export function revolve(profile, { seg = 24, sx = 1, sz = 1, arc = TAU, warp = n
 
 /** A tapered tube along a quadratic curve p0 → p2 bent toward p1. widths: r(u); flat: thickness / width; out: the direction its thin side faces. */
 export function tube(p0, p1, p2, radius, { flat = 1, out = [0, 0, 1], seg = 8, rows = 8, tip = true, square = 0 } = {}) {
+  seg = cut(seg, 6); rows = cut(rows, Math.min(rows, 6));
   const a = v3(p0), b = v3(p1), c = v3(p2), curve = new THREE.QuadraticBezierCurve3(a, b, c);
   const o = v3(out).clone().normalize(), P = new THREE.Vector3(), T = new THREE.Vector3(), S = new THREE.Vector3(), N = new THREE.Vector3(), q = new THREE.Vector3();
   const r = typeof radius === 'function' ? radius : () => radius;
@@ -97,11 +104,27 @@ export const lock = (p0, p1, p2, w, { flat = 0.6, out = [0, 0, 1], seg = 7, rows
 
 /** A box with soft edges: a superellipsoid, smooth all over (so its outline is closed). k 2 = ellipsoid, 8 = nearly a box. */
 export function pillow(w, h, d, { k = 5, seg = 24, rings = 12 } = {}) {
+  seg = cut(seg, 12); rings = cut(rings, 6);
   const p = new THREE.Vector3(), se = (c, e) => Math.sign(c) * Math.pow(Math.abs(c), e), e = 2 / k;
   return capNormals(fromGrid(rings, seg, (u, v) => {
     const th = u * Math.PI, ph = v * TAU + Math.PI / 4, s = se(Math.sin(th), e);
     return p.set(-se(Math.cos(ph), e) * s * w / 2, se(Math.cos(th), e) * h / 2, se(Math.sin(ph), e) * s * d / 2);
   }, true, [true, true]), rings, seg, 1);
+}
+
+/** A ring of radius r and thickness t about Y, closed all round. */
+export function hoop(r, t, seg = 32) {
+  seg = cut(seg, 14);
+  const n = 8, g = new THREE.TorusGeometry(r, t, n, seg).rotateX(Math.PI / 2);
+  g.deleteAttribute('uv');
+  // weld the seams, so the outline closes
+  const P = g.attributes.position, w = seg, pos = [], idx = [];
+  for (let j = 0; j < n; j++) for (let i = 0; i < w; i++) { const k = j * (seg + 1) + i; pos.push(P.getX(k), P.getY(k), P.getZ(k)); }
+  for (let j = 0; j < n; j++) for (let i = 0; i < w; i++) { const a = j * w + i, b = j * w + (i + 1) % w, c = ((j + 1) % n) * w + i, d = ((j + 1) % n) * w + (i + 1) % w; idx.push(a, b, c, b, d, c); }
+  const o = new THREE.BufferGeometry(); o.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); o.setIndex(idx); o.computeVertexNormals();
+  const N = o.attributes.normal, x = pos[0], out = Math.sign(N.getX(0) * x) || 1;   // the first ring point is the outermost: its normal looks outward
+  if (out < 0) { for (let k = 0; k < idx.length; k += 3) { const q = idx[k]; idx[k] = idx[k + 1]; idx[k + 1] = q; } o.setIndex(idx); o.computeVertexNormals(); }
+  return o;
 }
 
 const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler(), PV = new THREE.Vector3(), SV = new THREE.Vector3();

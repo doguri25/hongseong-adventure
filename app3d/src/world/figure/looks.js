@@ -16,9 +16,9 @@ export const BONES = [
 ];
 export const BONE_NAMES = BONES.map((b) => b[0]);
 
-const SKIN = { skin: 0xffd3b0 };
+export const SKIN = { skin: 0xffd3b0 };
 export const HEAD_Y = 15.6;
-const sm = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+export const sm = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 /* ---- heads ---- */
 // a child's head: round on top, full cheeks, a small chin, flat in front
@@ -29,19 +29,21 @@ export function kidHead(d, out) {
   if (d.y < -0.1) out.z -= 0.25 * low * (d.z < 0 ? 1 : 0);
   return out;
 }
-const sculptHead = (surface, seg = 32, rings = 22) => {
+export const sculptHead = (surface, seg = 32, rings = 22) => {
   const d = new THREE.Vector3(), o = new THREE.Vector3();
   return ball(1, 1, 1, { seg, rings, warp: (p) => { surface(d.copy(p).normalize(), o); p.copy(o); } });
 };
 
 /* ---- limbs: a tube through the joint, its weights blended across it ---- */
-const jointSkin = (upper, lower, y, soft = 0.55) => (p) => [upper, lower, sm(y + soft, y - soft, p.y)];
-const X = { R: 1, L: -1 };
+export const jointSkin = (upper, lower, y, soft = 0.55) => (p) => [upper, lower, sm(y + soft, y - soft, p.y)];
+export const X = { R: 1, L: -1 };
 
-function legs(s, { bare = true, shorts = 'shorts', long = false, sock = 'sock', boot = 'boot', sole = 'sole', bootTop = 3.0, bootTrim = null } = {}) {
+export function legs(s, { bare = true, shorts = 'shorts', long = false, sock = 'sock', boot = 'boot', sole = 'sole', bootTop = 3.0, bootTrim = null } = {}) {
+  const tucked = bootTop > 2.5;
   for (const k of ['R', 'L']) {
-    const x = X[k] * 1.5, sk = jointSkin('leg' + k, 'shin' + k, 3.4);
-    if (long) s.add(put(revolve([[0, 6.4], [1.35, 6.3], [1.62, 5.6], [1.5, 4.2], [1.38, 3.2], [1.42, 2.1], [1.5, 1.75], [1.3, 1.7], [0, 1.72]], { seg: 16 }), [x, 0, 0]), shorts, null, { skin: sk });
+    const x = X[k] * 1.5, sk = jointSkin('leg' + k, 'shin' + k, 3.4), slim = long && !tucked ? 0.84 : 1;
+    // long trousers go into tall boots, over low ones
+    if (long) s.add(put(revolve(tucked ? [[0, 6.4], [1.35, 6.3], [1.62, 5.6], [1.55, 4.4], [1.5, 3.4], [1.3, bootTop - 0.1], [1.1, bootTop - 0.7], [0, bootTop - 0.8]] : [[0, 6.4], [1.35, 6.3], [1.62, 5.6], [1.5, 4.2], [1.4, 3.2], [1.46, 2.1], [1.54, 1.65], [1.3, 1.6], [0, 1.62]], { seg: 16 }), [x, 0, 0]), shorts, null, { skin: sk });
     else {
       s.add(put(revolve([[0, 6.0], [1.0, 5.6], [1.02, 4.2], [0.98, 3.2], [0.95, 2.2], [0, 2.0]], { seg: 14 }), [x, 0, 0]), bare ? 'skin' : 'sock', null, { skin: sk });
       s.add(put(revolve([[0, 6.5], [1.4, 6.35], [1.68, 5.7], [1.72, 4.55], [1.72, 4.3], [1.5, 4.24], [1.0, 4.3]], { seg: 18 }), [x * 1.04, 0, 0]), shorts, 'leg' + k);
@@ -50,7 +52,7 @@ function legs(s, { bare = true, shorts = 'shorts', long = false, sock = 'sock', 
     // the boot: shaft, round toe, sole and heel; the shaft rides the shin, the rest the foot
     const bs = jointSkin('shin' + k, 'foot' + k, 1.7, 0.5);
     if (boot) {
-      s.add(put(revolve([[0.85, bootTop + 0.1], [1.25, bootTop], [1.36, bootTop - 0.25], [1.2, bootTop - 0.6], [1.22, 1.5], [1.35, 0.7], [1.2, 0.4], [0, 0.4]], { seg: 16, sz: 1.08 }), [x, 0, 0.1]), boot, null, { skin: bs });
+      s.add(put(revolve([[0.85, bootTop + 0.1], [1.25, bootTop], [1.36, bootTop - 0.25], [1.2, bootTop - 0.6], [1.22, 1.5], [1.35 / slim, 0.7], [1.2, 0.4], [0, 0.4]], { seg: 16, sz: 1.08 }), [x, 0, 0.1 * slim], [0, 0, 0], [slim, 1, slim]), boot, null, { skin: bs });
       s.add(put(ball(1.42, 1.18, 2.0, { seg: 18, rings: 12, warp: (p) => { if (p.y < 0) p.y *= 0.55; if (p.z < 0) p.y *= 1.04; } }), [x, 1.0, -0.72]), boot, 'foot' + k);
       s.add(put(pillow(2.85, 0.62, 4.3, { k: 4, seg: 22, rings: 6 }), [x, 0.33, -0.55]), sole, 'foot' + k, { ao: 0 });
       if (bootTrim) {
@@ -64,7 +66,7 @@ function legs(s, { bare = true, shorts = 'shorts', long = false, sock = 'sock', 
 }
 
 // sleeve 'long' runs to the wrist with a rolled cuff, 'short' ends above the elbow; the hand is a mitten with a thumb
-function arms(s, { sleeve = 'long', color = 'shirt', cuff = 'shirt', hand = 'skin', girth = 1 } = {}) {
+export function arms(s, { sleeve = 'long', color = 'shirt', cuff = 'shirt', hand = 'skin', girth = 1 } = {}) {
   for (const k of ['R', 'L']) {
     const x = X[k] * 2.75, sk = jointSkin('arm' + k, 'fore' + k, 7.75, 0.7), g = girth;
     if (sleeve === 'short') {
@@ -80,14 +82,14 @@ function arms(s, { sleeve = 'long', color = 'shirt', cuff = 'shirt', hand = 'ski
   }
 }
 
-const TORSO = [[0, 10.9], [1.2, 10.8], [2.15, 10.3], [2.6, 9.4], [2.68, 8.2], [2.72, 7.0], [2.6, 6.4], [0, 6.3]];
-const grow = (profile, by) => profile.map(([r, y]) => [r ? r + by : 0, y]);
+export const TORSO = [[0, 10.9], [1.2, 10.8], [2.15, 10.3], [2.6, 9.4], [2.68, 8.2], [2.72, 7.0], [2.6, 6.4], [0, 6.3]];
+export const grow = (profile, by) => profile.map(([r, y]) => [r ? r + by : 0, y]);
 const torsoAt = (y) => { for (let i = 1; i < TORSO.length; i++) if (y >= TORSO[i][1]) { const [r0, y0] = TORSO[i - 1], [r1, y1] = TORSO[i], f = (y0 - y) / (y0 - y1 || 1); return r0 + (r1 - r0) * f; } return 2.6; };
-const DEPTH = 0.84;
+export const DEPTH = 0.84;
 // a spot on the front of the torso: az from straight ahead toward the right hand, `off` metres proud of it
-const onTorso = (az, y, off = 0) => { const r = torsoAt(y) + off; return { at: [Math.sin(az) * r, y, -Math.cos(az) * r * DEPTH], rot: [0, -az, 0] }; };
+export const onTorso = (az, y, off = 0) => { const r = torsoAt(y) + off; return { at: [Math.sin(az) * r, y, -Math.cos(az) * r * DEPTH], rot: [0, -az, 0] }; };
 
-function vest(s, { color = 'vest', trim = 'vestDark', button = 'gold', pockets = true } = {}) {
+export function vest(s, { color = 'vest', trim = 'vestDark', button = 'gold', pockets = true } = {}) {
   const prof = grow([[1.55, 10.72], [2.2, 10.25], [2.62, 9.4], [2.7, 8.2], [2.78, 7.0], [2.82, 6.25], [2.62, 6.12]], 0.26);
   s.add(revolve(prof, { seg: 34, sz: DEPTH, arc: Math.PI * 2 - 0.95 }), color, 'chest');
   // the open front's edges and the hem
@@ -103,7 +105,7 @@ function vest(s, { color = 'vest', trim = 'vestDark', button = 'gold', pockets =
   }
 }
 
-function scarf(s, { color = 'scarf', dark = 'scarfDark' } = {}) {
+export function scarf(s, { color = 'scarf', dark = 'scarfDark' } = {}) {
   // the roll round the neck, the knot, two tails in front and the kerchief behind
   s.add(put(revolve([[1.5, 0.62], [2.35, 0.55], [2.75, 0], [2.4, -0.55], [1.6, -0.6]], { seg: 26, sz: 0.92 }), [0, 10.72, -0.05], [0.1, 0, 0]), color, 'chest');
   s.add(put(ball(0.62, 0.55, 0.5, { seg: 12, rings: 9 }), [0, 10.15, -2.5]), dark, 'scarf');
@@ -111,7 +113,7 @@ function scarf(s, { color = 'scarf', dark = 'scarfDark' } = {}) {
   s.add(put(pillow(4.6, 2.9, 0.42, { k: 3, seg: 24, rings: 10 }), [0, 9.75, 2.28], [-0.18, 0, 0]), color, 'cape');
 }
 
-function backpack(s, { color = 'bag', dark = 'bagDark', trim = 'gold', strap = 'bagDark', piping = null } = {}) {
+export function backpack(s, { color = 'bag', dark = 'bagDark', trim = 'gold', strap = 'bagDark', piping = null } = {}) {
   s.add(put(pillow(4.3, 4.3, 2.3, { k: 4.5, seg: 28, rings: 14 }), [0, 7.9, 3.55]), color, 'pack');
   s.add(put(pillow(4.5, 2.2, 2.55, { k: 4, seg: 28, rings: 10 }), [0, 9.35, 3.6]), dark, 'pack');
   s.add(put(pillow(2.7, 1.7, 0.8, { k: 4.5, seg: 22, rings: 10 }), [0, 6.95, 4.75]), dark, 'pack', { ink: 0.8 });
@@ -130,20 +132,21 @@ function backpack(s, { color = 'bag', dark = 'bagDark', trim = 'gold', strap = '
 // everything of a hat is made at its own origin (the band's middle), then set on the head, tipped back so the face shows
 const HAT = { at: [0, 17.75, 0.55], tip: 0.2 };
 // Hair stays under the headgear: whatever of it would stand above the brim (or the helmet's rim) is pressed down to it.
-const BRIM = { pith: (r) => (r < 5.4 ? 9 : -0.95 - 0.38 * Math.max(0, r - 6)), helmet: (r) => (r < 5.9 ? 9 : -0.95) };
+const under = (r) => (r < 5.4 ? 9 : -0.95 - 0.38 * Math.max(0, r - 6)), close = (r) => (r < 5.9 ? 9 : -0.95);
+const BRIM = { pith: under, helmet: close, hat: under, cap: close, beanie: (r) => (r < 5.6 ? 9 : -1.5) };
 function tuck(g, gear) {
-  const under = BRIM[gear], P = g.attributes.position, c = Math.cos(HAT.tip), n = Math.sin(HAT.tip);
-  if (!under) return g;
+  const rim = BRIM[gear], P = g.attributes.position, c = Math.cos(HAT.tip), n = Math.sin(HAT.tip);
+  if (!rim) return g;
   for (let i = 0; i < P.count; i++) {
-    const x = P.getX(i), y = P.getY(i) - HAT.at[1], z = P.getZ(i) - HAT.at[2], hy = y * c + z * n, hz = z * c - y * n, top = under(Math.hypot(x, hz)) - 0.12;   // hat space: undo the tip about X
+    const x = P.getX(i), y = P.getY(i) - HAT.at[1], z = P.getZ(i) - HAT.at[2], hy = y * c + z * n, hz = z * c - y * n, top = rim(Math.hypot(x, hz)) - 0.12;   // hat space: undo the tip about X
     if (hy > top) P.setXYZ(i, x, top * c - hz * n + HAT.at[1], hz * c + top * n + HAT.at[2]);
   }
   g.computeVertexNormals();
   return g;
 }
-function onHat(s, g, color, opt = {}) { s.add(put(g, HAT.at, [HAT.tip, 0, 0]), color, 'gear', opt); }
+export function onHat(s, g, color, opt = {}) { s.add(put(g, HAT.at, [HAT.tip, 0, 0]), color, 'gear', opt); }
 
-function pithHat(s, { leaf = 1, seams = true } = {}) {
+export function pithHat(s, { leaf = 1, seams = true } = {}) {
   const wave = (p) => { const r = Math.hypot(p.x, p.z), a = Math.atan2(p.x, -p.z), k = sm(5.6, 8.6, r); p.y += k * (0.42 * Math.cos(2 * a) - 0.12); p.z *= 1.03; };
   onHat(s, revolve([[0, 6.35], [1.2, 6.25], [2.7, 5.75], [4.1, 4.65], [5.1, 3.1], [5.62, 1.35], [5.72, 0.25], [6.6, -0.35], [7.7, -0.98], [8.45, -1.42], [8.6, -1.68], [8.3, -1.82], [7.4, -1.5], [6.2, -0.9], [5.3, -0.6], [4.4, -0.4], [0, -0.2]], { seg: 48, warp: wave, smooth: 2 }), 'hat', { shade: (p, n) => (n.y < -0.35 ? 0.74 : 1) });
   onHat(s, revolve([[5.5, 1.62], [5.86, 1.5], [5.96, 0.85], [5.98, 0.3], [5.7, 0.12]], { seg: 40 }), 'band');
@@ -163,7 +166,7 @@ function pithHat(s, { leaf = 1, seams = true } = {}) {
   }
 }
 
-function helmet(s) {
+export function helmet(s) {
   const egg = (p) => { p.z *= 1.14; if (p.z > 0) p.y -= 0.35 * (p.z / 7); };
   onHat(s, revolve([[0, 6.2], [2.0, 5.95], [4.0, 4.9], [5.6, 2.9], [6.25, 0.8], [6.4, -0.4], [6.1, -0.95], [5.4, -0.9], [0, -0.5]], { seg: 36, warp: egg }), 'helmet');
   onHat(s, revolve([[6.2, 0.2], [6.62, 0.05], [6.62, -0.6], [6.2, -0.85]], { seg: 36, warp: egg }), 'boot');
@@ -175,7 +178,7 @@ function helmet(s) {
 
 /* ---- hair ---- */
 // the cap of hair over the skull, open at the face, then locks: a fringe, the sides, and a ruffled hem all round
-function hairCap(s, gear, { line = 0.34, back = -0.42, puff = 1.07, color = 'hair' } = {}) {
+export function hairCap(s, gear, { line = 0.34, back = -0.42, puff = 1.07, color = 'hair' } = {}) {
   const d = new THREE.Vector3(), o = new THREE.Vector3();
   const g = ball(1, 1, 1, { seg: 32, rings: 20, warp: (p) => {
     d.copy(p).normalize(); kidHead(d, o);
@@ -184,7 +187,7 @@ function hairCap(s, gear, { line = 0.34, back = -0.42, puff = 1.07, color = 'hai
   } });
   s.add(tuck(put(g, [0, HEAD_Y, 0.12]), gear), color, 'head');
 }
-function hem(s, locks, gear, color = 'hair') {
+export function hem(s, locks, gear, color = 'hair') {
   for (const { az, y = 0, len = 3, w = 1.3, out = 1, sway = 0, drop = 1, flat = 0.55, flick = 0, bone = 'head' } of locks) {
     const dx = Math.sin(az), dz = -Math.cos(az), tx = Math.cos(az), tz = Math.sin(az), r = 5.7, y0 = HEAD_Y + y;
     const f = flick, a = [dx * (r - 0.2), y0, dz * (r - 0.5)], b = [dx * (r + 1.3 * out) + tx * sway * 0.2, y0 - len * 0.62 * drop, dz * (r + 0.95 * out) + tz * sway * 0.2], c = [dx * (r + 0.55 * out + f) + tx * sway, y0 - len * drop, dz * (r + 0.3 * out + f) + tz * sway];
@@ -192,7 +195,7 @@ function hem(s, locks, gear, color = 'hair') {
   }
 }
 
-const HAIR = {
+export const HAIR = {
   // the explorer's: thick, ruffled, flicking out under the brim
   messy: (s, gear) => {
     hairCap(s, gear, { line: 0.24, back: -0.62, puff: 1.12 });
@@ -217,7 +220,7 @@ const HAIR = {
   },
 };
 
-function ears(s, color = 'skin') {
+export function ears(s, color = 'skin') {
   for (const k of [1, -1]) {
     s.add(put(ball(0.62, 1.25, 0.95, { seg: 12, rings: 9 }), [k * 5.85, HEAD_Y - 1.5, 0.35], [0, k * 0.25, 0]), color, 'head');
     s.add(put(ball(0.3, 0.72, 0.5, { seg: 10, rings: 7 }), [k * 6.3, HEAD_Y - 1.45, 0.02], [0, k * 0.25, 0]), 'earInner', 'head', { ink: 0 });
@@ -292,7 +295,7 @@ function raccoonMask(g) {
 }
 
 /* ---- people ---- */
-const OCC = [{ c: [0, 15.4, 0.1], r: 5.6, not: 'head' }, { c: [0, 8.4, 0], r: 2.4, not: 'chest' }, { c: [0, 8.2, 3.5], r: 2.0, not: 'pack' }];
+export const OCC = [{ c: [0, 15.4, 0.1], r: 5.6, not: 'head' }, { c: [0, 8.4, 0], r: 2.4, not: 'chest' }, { c: [0, 8.2, 3.5], r: 2.0, not: 'pack' }];
 
 function person({ hair = 'messy', gear = 'pith', sleeve = 'long', leaf = 1 } = {}) {
   const s = new Sculpt(BONE_NAMES, { occluders: OCC });
@@ -311,9 +314,9 @@ function person({ hair = 'messy', gear = 'pith', sleeve = 'long', leaf = 1 } = {
 const CLOTHES = { hat: 0xf6e2b4, hatSeam: 0xc9ab78, band: 0x80502d, gold: 0xe9b949, leaf: 0x7cc04a, leafDark: 0x4c8a34, shirt: 0xffefcf, sock: 0xfffaf0, shorts: 0xd9b57f, boot: 0x835434, bootTrim: 0x553520, sole: 0x3f2a20, bag: 0xa36a3c, bagDark: 0x7f4f2a, helmet: 0xf7ecd2, helmetStripe: 0x79c65a, vent: 0x4a3324, earInner: 0xf5b293 };
 
 export const LOOKS = {
-  explorer: { build: (gear) => person({ hair: 'messy', gear }), palette: { ...SKIN, ...CLOTHES, hair: 0x8b5b38, vest: 0x6a9a45, vestDark: 0x4b7a33, scarf: 0x5fb457, scarfDark: 0x479444 }, face: {}, surface: kidHead, headY: HEAD_Y },
-  boy: { build: (gear) => person({ hair: 'short', gear, sleeve: 'short', leaf: -1 }), palette: { ...SKIN, ...CLOTHES, hair: 0x4a3527, vest: 0x2f7567, vestDark: 0x245c52, scarf: 0x2f8a72, scarfDark: 0x246e5b, bag: 0x9b6238 }, face: { smile: 0.55, brow: '#3f2b1f', iris: ['#2c1710', '#5f341c', '#a96c36'] }, surface: kidHead, headY: HEAD_Y },
-  raccoon: { build: (gear) => raccoon({ gear: gear === 'helmet' ? 'helmet' : null }), palette: { ...CLOTHES, fur: 0x9a8468, furDark: 0x574639, cream: 0xf6e8cd, nose: 0x2c211d, scarf: 0x3c9aa0, scarfDark: 0x2b7b82, vest: 0x3c9aa0, vestDark: 0x2b7b82, bag: 0x9a6438 }, surface: raccoonHead, headY: RACCOON_Y,
+  explorer: { id: 'explorer', build: (gear) => person({ hair: 'messy', gear }), palette: { ...SKIN, ...CLOTHES, hair: 0x8b5b38, vest: 0x6a9a45, vestDark: 0x4b7a33, scarf: 0x5fb457, scarfDark: 0x479444 }, face: {}, surface: kidHead, headY: HEAD_Y },
+  boy: { id: 'boy', build: (gear) => person({ hair: 'short', gear, sleeve: 'short', leaf: -1 }), palette: { ...SKIN, ...CLOTHES, hair: 0x4a3527, vest: 0x2f7567, vestDark: 0x245c52, scarf: 0x2f8a72, scarfDark: 0x246e5b, bag: 0x9b6238 }, face: { smile: 0.55, brow: '#3f2b1f', iris: ['#2c1710', '#5f341c', '#a96c36'] }, surface: kidHead, headY: HEAD_Y },
+  raccoon: { id: 'raccoon', vests: true, build: (gear, vested) => raccoon({ gear: gear === 'helmet' ? 'helmet' : null, vested }), palette: { ...CLOTHES, fur: 0x9a8468, furDark: 0x574639, cream: 0xf6e8cd, nose: 0x2c211d, scarf: 0x3c9aa0, scarfDark: 0x2b7b82, vest: 0x3c9aa0, vestDark: 0x2b7b82, bag: 0x9a6438 }, surface: raccoonHead, headY: RACCOON_Y,
     face: { mask: raccoonMask, eyeX: 116, eyeY: 298, eyeW: 38, eyeH: 44, white: false, line: '#1d120d', iris: ['#2a130b', '#7d3a1a', '#cf7f3a'], brow: null, nose: null, blush: null, snout: true, mouthY: 388, mouthW: 32, smile: 0 } },
 };
 export const lookFace = (look) => faceGeometry(look.surface, look.headY);

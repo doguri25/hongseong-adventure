@@ -1,20 +1,22 @@
-// The player's body: exactly one of walk sprite (character sheet), bike sprite, car/supercar GLB, slow plane, jet or boat,
-// with the 꾸미기 effects as marks on the ground: the 발자국 trail behind a walker or rider and the 위치 고리 under every
+// The player's body: exactly one of the character's 3D figure (on foot, or on the bicycle), car/supercar GLB, slow plane,
+// jet or boat, with the 꾸미기 effects as marks on the ground: the 발자국 trail behind a walker or rider and the 위치 고리 under every
 // body (2D world.js). Render space comes from toRender; heading 0 = north, clockwise; vehicle models point down -Z
 // (rotation.y = -heading).
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { toRender } from '../frame.js';
 import { speedMax } from '../sim/player.js';
-import { CHARACTERS, OUTFIT_FILTERS, TRAILS, RINGS } from '#game/wardrobe.js';
-import { outfitMatrix, applyOutfit } from './outfit.js';
+import { CHARACTERS, TRAILS, RINGS } from '#game/wardrobe.js';
+import { outfitColors } from './outfit.js';
+import { Figure } from './figure/figure.js';
+import { LOOKS } from './figure/looks.js';
+import { Bike, SEAT } from './figure/bike.js';
+import { createPose, mixPose, runPose, idlePose, ridePose, HIP } from './figure/motion.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
-export const DIRS = ['e', 'se', 's', 'sw', 'w', 'nw', 'n', 'ne'];
-export const EXPLORER_HEIGHT = 24, BIKE_HEIGHT = 25, CAR_LENGTH = 39, SUPERCAR_LENGTH = 40;
+export const CAR_LENGTH = 39, SUPERCAR_LENGTH = 40;
 const TAU = Math.PI * 2;
-const wrapAngle = (a) => { a = (a + Math.PI) % TAU; if (a < 0) a += TAU; return a - Math.PI; };
 
 export function radialTexture(inner, outer) {
   const c = document.createElement('canvas'); c.width = c.height = 128;
@@ -24,66 +26,23 @@ export function radialTexture(inner, outer) {
   return t;
 }
 
-// Show one cell of a sheet on a sprite whose pivot (the feet) sits at the sprite's anchor.
-export function showCell(sprite, texture, size, cell, heightMetres) {
-  const [x, y, w, h] = cell.rect;
-  texture.offset.set(x / size[0], 1 - (y + h) / size[1]);
-  texture.repeat.set(w / size[0], h / size[1]);
-  sprite.scale.set((w / cell.cellHeight) * heightMetres, (h / cell.cellHeight) * heightMetres, 1);
-  sprite.center.set((cell.pivot[0] - x) / w, (y + h - cell.pivot[1]) / h);
-}
-
-/* ---- the walker and the rider on screen: the sheet row, the stride frame, and a little life on top ---- */
-// A row stays until the body is more than DIR_HYSTERESIS past the edge of its 45° slice, so a road along the line between
-// two rows, or a slowly turning camera, does not flicker between them. A stop holds the last stride frame up to STOP_HOLD
-// (so the stand frame is up within 0.25 s at any frame time the main loop allows, dt <= 0.05) and `settle` eases from 0
-// to 1 at SETTLE_RATE: the step bounce eases down and the breathing eases in. The caps: BOUNCE metres at full speed,
-// BREATH of the height at BREATH_HZ, LEAN rad (LEAN_GAIN per rad/s of turn at full speed, eased at LEAN_RATE); the walker
-// leans WALKER_LEAN of the bike; the shadow shrinks by up to SHADOW_DIP at the top of a step. 움직임 줄이기 (reduced)
-// turns all of it off; the frames still follow the distance walked.
-export const DIR_HYSTERESIS = 8 * Math.PI / 180, STOP_HOLD = 0.2;
-const SETTLE_RATE = 12, BOUNCE = 0.8, BREATH = 0.012, BREATH_HZ = 0.35, LEAN = 0.12, LEAN_GAIN = 0.04, LEAN_RATE = 10, WALKER_LEAN = 1 / 3, SHADOW_DIP = 0.06;
-
-/**
- * The sheet row (an index into DIRS) for a body facing `facing` (sim heading: 0 = north, clockwise) under a camera at
- * `camYaw`, on screen as pickDirection has always placed it. The row on show, `current`, is kept until the screen angle
- * is more than 22.5° + DIR_HYSTERESIS from its centre; with no row yet, the nearest one.
- */
-export function sheetDir(facing, camYaw, current) {
-  const vx = Math.sin(facing), vy = -Math.cos(facing);
-  const sx = vx * Math.cos(camYaw) + vy * Math.sin(camYaw), fwd = vx * Math.sin(camYaw) - vy * Math.cos(camYaw);
-  const a = Math.atan2(-fwd, sx);   // on screen: 0 = right ('e'), +π/2 = down ('s')
-  const held = Number.isInteger(current) && current >= 0 && current < DIRS.length;
-  if (held && Math.abs(wrapAngle(a - current * Math.PI / 4)) <= Math.PI / 8 + DIR_HYSTERESIS) return current;
-  return (Math.round(a / (Math.PI / 4)) + 8) % 8;
-}
-
-// `stride`: the frame the phase shows. Moving, that is the frame. On a stop the last one holds until the stand frame
-// comes up in the stride or STOP_HOLD has passed, then the stand frame: no frame is on screen for a single rendered frame
-// and nothing steps without distance. state: {frame, held, settle}, kept between calls (null fields start it fresh).
-function holdPose(state, moving, stride, stand, dt, reduced) {
-  if (moving) { state.frame = stride; state.held = 0; }
-  else if (state.frame == null || stride === stand || (state.held = (state.held || 0) + dt) >= STOP_HOLD - 1e-9) state.frame = stand;
-  const goal = moving ? 0 : 1;
-  state.settle = reduced || state.settle == null ? goal : damp(state.settle, goal, SETTLE_RATE, dt);
-  return { frame: state.frame, settle: state.settle };
-}
-/** The walker's frame in its row (the phase's quarter while moving, 1 standing) and the stop's settle (0 moving .. 1). */
-export function walkPose(state, { moving, phase, dt, reduced }) {
-  return holdPose(state, !!moving, Math.floor((((phase % TAU) + TAU) % TAU) / (Math.PI / 2)) % 4, 1, dt, reduced);
-}
-/** The rider's pedal frame (1 while sin(phase) < 0, 0 standing) and the settle, as walkPose. */
-export function pedalPose(state, { moving, phase, dt, reduced }) {
-  return holdPose(state, !!moving, Math.sin(phase) < 0 ? 1 : 0, 0, dt, reduced);
-}
+/* ---- the walker and the rider ---- */
+// `stride` eases 0 (standing) .. 1 (running) at STRIDE_IN and STRIDE_OUT: the run's pose mixes into the standing one, so
+// a stop settles in about a third of a second with the feet where the last step left them, and nothing steps without
+// distance. LEAN rad at most into a turn (LEAN_GAIN per rad/s at full speed), a walker WALKER_LEAN of the bike's; the bars
+// turn STEER_GAIN per rad/s. A camera steeper than TILT_FROM tips the figure's spine away from it by TILT of the rest
+// (figure.js tipFrom). Standing for FIDGET seconds starts a small gesture, another every FIDGET_EVERY.
+const STRIDE_IN = 14, STRIDE_OUT = 9, PACE_RATE = 7, LEAN = 0.12, LEAN_GAIN = 0.04, LEAN_RATE = 10, WALKER_LEAN = 1 / 2, STEER_GAIN = 0.16, STEER = 0.45, SHADOW_DIP = 0.12;
+export const TILT = 0.55, TILT_FROM = 12 * Math.PI / 180, FIDGET = 7, FIDGET_EVERY = 10;
+const FIDGETS = ['look', 'wave', 'stretch'];
 
 const share = (r) => (r > 0 ? Math.min(1, r) : 0);
-/** The step bounce in metres: two bumps per stride cycle, up to BOUNCE at full speed (speedRatio 1). */
-export const bounce = (phase, speedRatio, reduced) => (reduced ? 0 : BOUNCE * share(speedRatio) * Math.abs(Math.sin(phase)));
-/** The breathing, a factor on the height: BREATH either way at BREATH_HZ; `seed` shifts it. */
-export const breath = (t, seed, reduced) => (reduced ? 1 : 1 + BREATH * Math.sin(TAU * BREATH_HZ * t + seed));
 /** The body's lean toward its right (rad) turning at `turnRate` (rad/s, clockwise) at `speedRatio` of top speed. */
 export const lean = (turnRate, speedRatio, reduced) => (reduced ? 0 : clamp(LEAN_GAIN * (turnRate || 0) * share(speedRatio), -LEAN, LEAN));
+/** How steeply the camera ({position, target}: sim/camera.js) looks down, rad; 0 without one. */
+export const lookDown = (cam) => (cam?.position && cam.target ? Math.atan2(cam.position[1] - cam.target[1], Math.hypot(cam.position[0] - cam.target[0], cam.position[2] - cam.target[2])) : 0);
+/** The spine's lean away from a camera looking down at `pitch`. */
+export const tiltFor = (pitch) => TILT * Math.max(0, pitch - TILT_FROM);
 
 // the way the body faces: player.facing (sim/player.js), or, for a player without one, the way it moves (null: neither)
 const bodyFacing = (p) => (Number.isFinite(p.facing) ? p.facing : Math.hypot(p.vx, p.vy) > 0.6 ? Math.atan2(p.vx, -p.vy) : null);
@@ -230,25 +189,19 @@ function fitModel(src, length, color) {
   return wrap;
 }
 
-// assets: world/actor-assets.js loadActorAssets (walk holds the walking sheets loaded so far; loadWalk(key) brings the
-// others on first use). equipped: state.equipped (trail, ring); waterY(x, y): the water surface or null
-// (sim/player.js waterSurface), so the ring floats on water under the boat.
+// assets: world/actor-assets.js loadActorAssets (the two car models). equipped: state.equipped (trail, ring); waterY(x, y):
+// the water surface or null (sim/player.js waterSurface), so the ring floats on water under the boat.
 export class Actors {
   constructor(scene, assets, { character = 'explorer', outfit = 'default', equipped = null, reduced = false, waterY = null } = {}) {
     this.reduced = reduced;
-    this.assets = assets; this.waterY = waterY;
+    this.waterY = waterY;
     this.group = new THREE.Group(); this.group.name = 'actors'; scene.add(this.group);
-    this.outfit = new THREE.Matrix3();
-    this.dir = 's'; this.row = null;              // the sheet row on show (sheetDir); 's' until the body has a way to face
-    this.poses = { walk: {}, bike: {} };          // walkPose / pedalPose state
-    this.body = null;                             // the walking or riding sprite shown last frame
-    this.character = 'explorer';
-    this.walkers = {};
-    this.shownWalker = null;   // the walker on screen: kept while the chosen character's sheet is still loading
-    for (const [mode, sheet] of Object.entries(assets.walk)) this._addWalker(mode, sheet);
-    const bikeMat = new THREE.SpriteMaterial({ map: assets.bike.texture, alphaTest: 0.45, fog: true });
-    this.bike = { sprite: new THREE.Sprite(bikeMat), sheet: assets.bike }; this.bike.sprite.renderOrder = 3; this.bike.sprite.visible = false;
-    this.group.add(this.bike.sprite);
+    // the body carries the figure of the chosen character, each made on first use, and the bicycle
+    this.body = new THREE.Group(); this.body.name = 'body'; this.body.rotation.order = 'YXZ'; this.body.visible = false; this.group.add(this.body);
+    this.figures = {}; this.figure = null; this.bike = null;
+    this.gait = { mode: null, stride: 0, pace: 0, roll: 0, steer: 0, still: 0, fidget: FIDGET, fidgets: 0, x: NaN, y: NaN };
+    this.poses = { run: createPose(), idle: createPose(), mixed: createPose() };
+    this.outfitId = outfit; this.cheering = false;
 
     this.vehicles = {
       car: { group: fitModel(assets.car, CAR_LENGTH, 0xe0453a), shadow: 48 },
@@ -266,25 +219,31 @@ export class Actors {
     this.ring = new THREE.Mesh(new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), markMaterial(ringTexture(), 0xffffff));
     this.ring.renderOrder = 2; this.ring.visible = false; this.group.add(this.ring);
     this.trail = { drops: [], meshes: [], geo: new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), glyphs: new Map(), key: '' };
-    this.setCharacter(character); this.setOutfit(outfit); this.setEffects(equipped);
+    this.setCharacter(character); this.setEffects(equipped);
   }
 
-  _addWalker(mode, sheet) {
-    const mat = applyOutfit(new THREE.SpriteMaterial({ map: sheet.texture, alphaTest: 0.45, fog: true }), this.outfit);
-    const sprite = new THREE.Sprite(mat); sprite.renderOrder = 3; sprite.visible = false;
-    this.group.add(sprite);
-    return (this.walkers[mode] = { sprite, sheet });
+  /** The figure of a character (a CHARACTERS key), in the outfit being worn; made on first use. */
+  figureOf(id) {
+    let f = this.figures[id];
+    if (!f) {
+      f = this.figures[id] = new Figure(LOOKS[id], { gear: this.gait.mode === 'bike' ? 'helmet' : 'pith' });
+      f.group.visible = false; this.body.add(f.group);
+    }
+    if (f.outfit !== this.outfitId) { f.outfit = this.outfitId; f.dress(outfitColors(this.outfitId, f.look.palette)); }
+    return f;
   }
-  /** The walker for a sheet key (CHARACTERS[*].mode), loading its sheet on first use; resolves null if it cannot load. */
-  loadWalker(key) {
-    if (this.walkers[key]) return Promise.resolve(this.walkers[key]);
-    if (!this.assets.loadWalk) return Promise.resolve(null);
-    return this.assets.loadWalk(key).then((sheet) => (sheet ? this.walkers[key] || this._addWalker(key, sheet) : null), () => null);
+  setCharacter(id) {
+    this.character = CHARACTERS[id] && LOOKS[id] ? id : 'explorer';
+    this.figure = this.figureOf(this.character);
+    for (const f of Object.values(this.figures)) f.group.visible = f === this.figure;
   }
+  setOutfit(id) { this.outfitId = id; if (this.character) this.figureOf(this.character); }
+  _bike() { if (!this.bike) { this.bike = new Bike(); this.bike.group.visible = false; this.body.add(this.bike.group); } return this.bike; }
+  /** Make what the first ride needs (the bicycle, the helmet) ahead of time, when the game is idle. */
+  prepare() { this._bike(); const f = this.figure, gear = f.gear; f.wear('helmet'); f.wear(gear); }
+  /** The arrival, from the next frame: a jump with both arms up on foot, a smile on the bike, nothing in a vehicle. */
+  cheer() { this.cheering = true; }
 
-  // a character whose sheet is not in yet shows once it has loaded; until then the explorer keeps its old look
-  setCharacter(id) { this.character = CHARACTERS[id] ? id : 'explorer'; this.loadWalker(CHARACTERS[this.character].mode); }
-  setOutfit(id) { this.outfit.set(...outfitMatrix(OUTFIT_FILTERS[id] || 'none')); this.outfitId = id; }
   /** Put on or take off the trail and ring (state.equipped): live, from the next frame. */
   setEffects(equipped) {
     const fx = this.fx = wardrobeFx(equipped), tr = this.trail, key = fx.trail ? fx.trail.glyph + fx.trail.color : '';
@@ -297,47 +256,65 @@ export class Actors {
     for (const m of tr.meshes) { m.material.map = tr.map; m.material.color.set(fx.trail.color); m.material.needsUpdate = true; }
   }
 
-  // the sheet direction follows how the body faces on screen (camera yaw), as the 2D game picks it from the map, held
-  // against flicker by sheetDir's hysteresis
-  pickDirection(player, yaw) {
-    const f = bodyFacing(player);
-    if (f !== null) this.row = sheetDir(f, yaw, this.row);
-    this.dir = DIRS[this.row ?? 2];
-    return this.row ?? 2;
+  // the character on foot or on the bicycle: pose, heading, lean, slope, and the spine's lean away from the camera
+  _pose(player, cam, dt, t, field) {
+    const g = this.gait, mode = player.mode, riding = mode === 'bike', reduced = !!this.reduced, fig = this.figure, { run, idle, mixed } = this.poses;
+    const fresh = g.mode !== mode, yaw = cam?.yaw || 0, top = speedMax(player), ratio = top > 0 ? clamp((player.speed || 0) / top, 0, 1) : 0;
+    // a frozen game (a dialog) keeps player.moving from its last step: the body strides only while it gets anywhere
+    const moving = !!player.moving && (fresh || Math.hypot(player.x - g.x, player.y - g.y) > 1e-6);
+    g.x = player.x; g.y = player.y;
+    if (fresh) { g.mode = mode; g.stride = moving ? 1 : 0; g.pace = ratio; g.roll = g.steer = 0; }
+    fig.wear(riding ? 'helmet' : 'pith');
+    g.stride = damp(g.stride, +moving, moving ? STRIDE_IN : STRIDE_OUT, dt);
+    if (moving) g.pace = damp(g.pace, ratio, PACE_RATE, dt);
+    const roll = lean(player.turnRate, ratio, reduced) * (riding ? 1 : WALKER_LEAN), steer = clamp((moving ? player.turnRate || 0 : 0) * STEER_GAIN, -STEER, STEER);
+    g.roll = reduced ? 0 : damp(g.roll, roll, LEAN_RATE, dt); g.steer = damp(g.steer, steer, LEAN_RATE, dt);
+
+    // a little life while standing about
+    g.still = moving ? 0 : g.still + dt;
+    if (moving) { g.fidget = FIDGET; if (FIDGETS.includes(fig.gesture?.name)) fig.settle(t); }
+    else if (g.still >= g.fidget) { g.fidget += FIDGET_EVERY; if (!riding && !reduced && !fig.gesture) fig.play(FIDGETS[g.fidgets++ % FIDGETS.length], t); }
+
+    if (this.cheering) fig.play(riding ? 'smile' : 'cheer', t);
+
+    idlePose(idle, t, 0, reduced);
+    let pose = idle;
+    if (riding) {
+      pose = ridePose(run, player.phase, g.pace * g.stride, g.steer, reduced);
+      pose.head[1] += idle.head[1] * (1 - g.stride); pose.chestS = idle.chestS * (1 - g.stride);
+    } else if (g.stride > 1e-3) pose = mixPose(mixed, idle, runPose(run, player.phase, g.pace, reduced), g.stride);
+    fig.apply(pose, t, { still: reduced, legs: riding ? 0 : 1 - g.stride });
+
+    const facing = bodyFacing(player) ?? yaw + Math.PI;
+    fig.tipFrom(tiltFor(lookDown(cam)), facing, yaw, riding);
+    const body = this.body;
+    fig.group.position.set(0, riding ? SEAT[1] - HIP : 0, riding ? SEAT[2] : 0);
+    let pitch = 0;
+    if (riding) {
+      this._bike().pose(player.phase, g.steer);
+      const f = 7, sin = Math.sin(facing) * f, cos = Math.cos(facing) * f;   // the wheels follow the road's slope
+      pitch = Math.atan2(field.renderY(player.x + sin, player.y - cos) - field.renderY(player.x - sin, player.y + cos), 2 * f);
+    }
+    if (this.bike) this.bike.group.visible = riding;
+    body.rotation.set(pitch, -facing, -g.roll);
+    return pose.lift;
   }
 
   update(player, cam, dt, t, field) {
     const [X, Z] = toRender(player.x, player.y), groundY = field.renderY(player.x, player.y), mode = player.mode;
     const walking = mode === 'walk', biking = mode === 'bike';
-    for (const w of Object.values(this.walkers)) w.sprite.visible = false;
-    this.bike.sprite.visible = false;
+    this.body.visible = walking || biking;
     for (const [k, v] of Object.entries(this.vehicles)) v.group.visible = k === mode;
 
     let shadowSize = 0, shadowOpacity = 0.85;
     if (walking || biking) {
-      const yaw = cam?.yaw || 0, row = this.pickDirection(player, yaw), moving = !!player.moving, reduced = !!this.reduced;
-      const top = speedMax(player), ratio = top > 0 ? clamp((player.speed || 0) / top, 0, 1) : 0;
-      const body = walking ? (this.shownWalker = this.walkers[CHARACTERS[this.character].mode] || this.shownWalker || Object.values(this.walkers)[0]) : this.bike;
-      const sprite = body.sprite, state = this.poses[walking ? 'walk' : 'bike'], fresh = sprite !== this.body;
-      this.body = sprite;
-      if (fresh) { state.frame = null; state.settle = null; }   // just come on screen (a mode or character change)
-      const pose = (walking ? walkPose : pedalPose)(state, { moving, phase: player.phase, dt, reduced });
-      showCell(sprite, body.sheet.texture, body.sheet.size, body.sheet.cells[row * (walking ? 4 : 2) + pose.frame], walking ? EXPLORER_HEIGHT : BIKE_HEIGHT);
-      // the walker's steps bounce (the bike's wheels stay on the road), easing down as the body settles on a stop
-      const lift = walking ? bounce(player.phase, ratio, reduced) * (1 - pose.settle) : 0;
-      sprite.position.set(X, groundY - 0.15 + lift, Z); sprite.visible = true;
-      // breathing while standing, eased in by the settle; the width gives back what the height takes, keeping the area
-      const b = 1 + (breath(t, 0, reduced) - 1) * pose.settle;
-      sprite.scale.x *= 2 - b; sprite.scale.y *= b;
-      // the lean into a turn, as much of it as lies across the screen (the body's right is screen right by
-      // cos(facing - yaw); a positive rotation turns the sprite anticlockwise, about its centre at the feet)
-      const f = bodyFacing(player), roll = -lean(player.turnRate, ratio, reduced) * (walking ? WALKER_LEAN : 1) * (f === null ? 0 : Math.cos(f - yaw));
-      sprite.material.rotation = reduced ? 0 : fresh ? roll : damp(sprite.material.rotation, roll, LEAN_RATE, dt);
-      shadowSize = walking ? 8.5 : 11;
-      const shadow = shadowSize * (1 - SHADOW_DIP * lift / BOUNCE);   // a little smaller at the top of a step
+      const lift = this._pose(player, cam, dt, t, field);
+      this.body.position.set(X, groundY, Z);
+      shadowSize = walking ? 7.5 : 10; shadowOpacity = 0.6;
+      const shadow = shadowSize * (1 - SHADOW_DIP * share(lift / 1.5));   // a little smaller at the top of a step
       this.shadow.rotation.y = 0; this.shadow.scale.set(shadow, 1, shadow);
     } else {
-      this.body = null;
+      this.gait.mode = null;
       const v = this.vehicles[mode];
       if (v) {
         const g = v.group;
@@ -359,6 +336,7 @@ export class Actors {
         this.shadow.rotation.y = -player.heading; this.shadow.scale.set(shadowSize, 1, shadowSize * 0.7);
       }
     }
+    this.cheering = false;
     this.shadow.visible = shadowSize > 0;
     this.shadow.material.opacity = shadowOpacity;
     this.shadow.position.set(X, groundY + 0.3, Z);

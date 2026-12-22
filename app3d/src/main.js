@@ -228,7 +228,7 @@ async function boot() {
 
   await step('탐험가와 탈것을 준비하는 중');
   const reduced = REDUCED || state.motion === false;
-  const assets = await loadActorAssets({ character: state.character });   // the other characters' sheets on first use
+  const assets = await loadActorAssets();
   const actors = new Actors(scene, assets, { character: state.character, outfit: state.equipped?.outfit, equipped: state.equipped, reduced, waterY: services.waterY });
   // the arrival sparkle (and later dust and trails): at the place layer's own spots, halved on the low geometry budget
   const effects = new EffectsLayer(scene, { reduced, quality: qstate.props, places: placeLayer });
@@ -309,7 +309,7 @@ async function boot() {
   const travel = restoreTravel(state, extra);
   if (travel !== 'walk') { const r = setPlayerMode(player, travel, services); if (!r.ok) hud.toast(r.toast); }
   // a loaded save or a new game (both boot here) starts the explorer or rider facing the camera, its front on screen as
-  // before player.facing existed: facing = camera yaw + π is the 's' row (world/actors.js sheetDir). The first frame's
+  // before player.facing existed: facing = camera yaw + π. The first frame's
   // camera looks along player.heading in follow mode, north in tilt mode, turned by view.userYaw (sim/camera.js). After
   // setPlayerMode, which faces a ground mode along its heading; the first step spins it round (sim/player.js turnBody)
   if (player.mode === 'walk' || player.mode === 'bike') player.facing = (cam.mode === 'follow' ? player.heading : 0) + G.view.userYaw + Math.PI;
@@ -394,7 +394,7 @@ function tick(dt, t) {
 
   // actors and world layers
   G.actors.update(player, cr, dt, t, field);
-  G.npcLayer.update(player, t);
+  G.npcLayer.update(player, t, cr, dt);
   G.placeLayer.update(cr, player, t);
   G.effects.update(G.voyage ? null : player, dt, t);   // no dust or trails while the ferry sails
   const [gx, gy] = fromRender(G.cam.tx, G.cam.tz);
@@ -441,7 +441,7 @@ function simulate(dt) {
     const step = tripStep(travel, { entered, ended: tripEnded(travel, player, res.events), at: [player.x, player.y], access: player.routeAccess, flying: isFlying(player.mode), reach: reachable, nearPier: nearPier() });
     if (step.ended) clearTarget();
     if (step.note) hud.toast(step.note, 4200); else if (step.ferry) G.ctl.open('ferry');
-    for (const p of step.open) { if (step.hold) holdHere(p); G.effects.sparkle(p); G.ctl.onArrive(p, true); }
+    for (const p of step.open) { if (step.hold) holdHere(p); G.effects.sparkle(p); G.actors.cheer(); G.ctl.onArrive(p, true); }
   }
   if (player.mode !== modeBefore || player.pending !== pendingBefore) { hud.setMode(player.mode, player.pending); save(); }
 }
@@ -573,7 +573,7 @@ function stepVoyage(dt) {
   arrivals(G.places, [p.x, p.y], [p.x, p.y], G.held, p.mode, G.collider);   // in reach on landing: held, as the 2D game does
   save();
   const place = G.byId.get(v.returning ? 'namdang' : 'tourmap-jukdo');
-  if (place) { G.effects.sparkle(place); G.ctl.onArrive(place, true); }
+  if (place) { G.effects.sparkle(place); G.actors.cheer(); G.ctl.onArrive(place, true); }
 }
 
 // ---------- NPCs
@@ -840,6 +840,7 @@ function save() {
 // ---------- ready: exposed once the first frame has rendered
 function ready() {
   hud.loaded();
+  setTimeout(() => G.actors.prepare(), 1500);   // the bicycle and the helmet, before the first ride asks for them
   if (!G.ctl.paused()) {   // the title menu keeps the focus it was given
     try { G.renderer.domElement.focus({ preventScroll: true }); } catch {}
   }

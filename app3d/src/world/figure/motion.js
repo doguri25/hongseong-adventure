@@ -7,7 +7,7 @@ export const JOINTS = ['hips', 'chest', 'head', 'armR', 'foreR', 'armL', 'foreL'
 const EXTRA = ['lift', 'sink', 'packY', 'gearY', 'chestS', 'reachR', 'reachL'];
 const TAU = Math.PI * 2, clamp01 = (v) => Math.max(0, Math.min(1, v)), mix = (a, b, w) => a + (b - a) * w;
 const ease = (v) => { const t = clamp01(v); return t * t * (3 - 2 * t); };
-export const THIGH = 2.2, SHANK = 3.4;   // hip to knee, knee to sole (figure/looks.js BONES)
+export const THIGH = 2.2, SHANK = 3.4, HIP = 5.6;   // hip to knee, knee to sole, the hip joint's height (figure/looks.js BONES)
 
 export function createPose() { const p = {}; for (const j of JOINTS) p[j] = [0, 0, 0]; for (const e of EXTRA) p[e] = 0; return p; }
 const set = (p, j, x, y, z) => { const a = p[j]; a[0] = x; a[1] = y; a[2] = z; };
@@ -16,6 +16,13 @@ export function mixPose(out, a, b, w) {
   for (const j of JOINTS) { const o = out[j], u = a[j], v = b[j]; for (let i = 0; i < 3; i++) o[i] = mix(u[i], v[i], w); }
   for (const e of EXTRA) out[e] = mix(a[e], b[e], w);
   return out;
+}
+
+const LEGS = ['hips', 'legR', 'shinR', 'footR', 'legL', 'shinL', 'footL'];
+/** Give `p` back the legs and the height above the ground of `base`, all but `share` of the difference. */
+export function legsOf(p, base, share) {
+  for (const j of LEGS) for (let i = 0; i < 3; i++) p[j][i] = mix(base[j][i], p[j][i], share);
+  p.lift = mix(base.lift, p.lift, share); p.sink = mix(base.sink, p.sink, share);
 }
 
 /**
@@ -90,6 +97,7 @@ export function pedalLeg(f) {
 
 /* ---- gestures: played once over the standing pose, eased in and out ---- */
 export const GESTURES = {
+  smile: { time: 1.6, face: 'happy', pose() {} },
   wave: { time: 1.9, face: 'happy', pose(p, u) { const w = Math.sin(u * TAU * 3.5); p.reachR = 0.55; set(p, 'armR', 0.35, 0, 1.95 + 0.08 * w); set(p, 'foreR', 0.1, 0, 0.45 * w + 0.35); p.head[2] = -0.1; p.chest[2] = 0.06; } },
   cheer: { time: 1.7, face: 'happy', pose(p, u) {
     const j = Math.abs(Math.sin(u * TAU)), a = 0.12 * Math.sin(u * TAU * 4);
@@ -100,11 +108,17 @@ export const GESTURES = {
   look: { time: 3.4, face: null, pose(p, u) { p.reachR = 0.75; set(p, 'armR', 2.0, 0, 0.95); set(p, 'foreR', 0.9, 0.5, -0.35); p.head[1] = 0.55 * Math.sin(u * TAU); p.chest[1] = 0.22 * Math.sin(u * TAU); p.chest[0] = -0.08; } },
   stretch: { time: 2.8, face: 'blink', pose(p, u) { const h = Math.sin(Math.PI * u); p.reachR = p.reachL = 0.9; set(p, 'armR', 0.1, 0, 2.3); set(p, 'armL', 0.1, 0, -2.3); set(p, 'foreR', 0, 0, 0.35); set(p, 'foreL', 0, 0, -0.35); p.chest[0] = 0.14 * h; p.head[0] = 0.2 * h; p.chestS = 0.03 * h; } },
 };
-/** How far a gesture is in: 0 → 1 → 0 over its time (0.22 s in, 0.35 s out). */
-export const gestureWeight = (age, time) => ease(age / 0.22) * ease((time - age) / 0.35);
+/** How far a gesture is in: 0 → 1 → 0 over its time (0.22 s in, EASE_OUT s out). */
+export const EASE_OUT = 0.35, gestureWeight = (age, time) => ease(age / 0.22) * ease((time - age) / EASE_OUT);
 
 /** The blink: true for BLINK seconds now and then, two at once sometimes; the times follow from t and seed alone. */
 export function blinking(t, seed = 0) {
   const n = Math.floor(t / 3.1 + seed), r = Math.abs(Math.sin(n * 12.9898 + seed * 78.233) * 43758.5453) % 1, x = ((t / 3.1 + seed) % 1) * 3.1 - r * 2.4;
   return (x >= 0 && x < 0.13) || (r > 0.7 && x >= 0.26 && x < 0.38);
+}
+
+/** What a villager carries: the arms of `hold` {joint: [x, y, z]} replace the pose's, keeping its breath. */
+export function holdPose(p, hold) {
+  if (hold) for (const j in hold) { const h = hold[j]; set(p, j, h[0] + p.chestS * 1.5, h[1], h[2]); }
+  return p;
 }

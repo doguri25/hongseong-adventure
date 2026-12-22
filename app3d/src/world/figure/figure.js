@@ -1,11 +1,11 @@
 // A figure on screen: one skeleton carrying a cel-shaded body, its ink outline and the face decal; the poses come from
 // figure/motion.js, the parts from figure/looks.js.
 import * as THREE from 'three';
-import { BONES, LOOKS, lookFace } from './looks.js';
+import { BONES, lookFace } from './looks.js';
 import { paint } from './sculpt.js';
 import { faceTexture, showFace } from './face.js';
 import { toonMaterial, inkMaterial } from './materials.js';
-import { JOINTS, GESTURES, createPose, mixPose, gestureWeight, blinking } from './motion.js';
+import { JOINTS, GESTURES, createPose, mixPose, legsOf, gestureWeight, EASE_OUT, blinking } from './motion.js';
 
 /** Bones from a [name, parent, x, y, z] list (absolute rest positions) and their skeleton, in list order. */
 export function makeSkeleton(list = BONES) {
@@ -21,65 +21,83 @@ export function makeSkeleton(list = BONES) {
 }
 
 const view = new THREE.Vector4(), axis = new THREE.Vector3(), tip = new THREE.Quaternion(), IDENTITY = new THREE.Matrix4();
-const TIP = { hips: 0.3, chest: 0.25, head: 0.45 };   // how the lean toward the viewer is shared along the spine
+const TIP = { chest: 0.55, head: 0.45 }, NOD = { head: 0.8 };   // how the lean away from the camera is shared above the hips (the legs hang from them); seated, the head alone
+const HEAD = BONES.find((b) => b[0] === 'head'), ROUND = new THREE.Sphere(new THREE.Vector3(0, 12, 0), 24);   // any pose of any figure fits in it
 
 /** A geometry of Sculpt on a skeleton, drawn twice: the cel-shaded body and its outline, never thinner than minPx on screen. */
 export function inked(geo, skeleton, bodyMat, inkMat) {
   const body = new THREE.SkinnedMesh(geo, bodyMat), ink = new THREE.SkinnedMesh(geo, inkMat), u = inkMat.userData;
-  for (const m of [body, ink]) { m.bind(skeleton, IDENTITY); m.frustumCulled = false; }
+  for (const m of [body, ink]) { m.bind(skeleton, IDENTITY); m.boundingSphere = ROUND; }
   body.castShadow = true;
   ink.onBeforeRender = (renderer, scene, camera) => { u.px.value = u.minPx * 2 / (camera.projectionMatrix.elements[5] * renderer.getCurrentViewport(view).w); };
   return [body, ink];
 }
 
+// looks that are never repainted (the villagers) share their geometry and face sheet between figures
+const shared = new Map();
+const once = (key, make) => { if (!shared.has(key)) shared.set(key, make()); return shared.get(key); };
+export const isBuilt = (look, gear) => shared.has(`${look.id}/${gear}`);
+
 export class Figure {
-  /** id: a key of LOOKS; gear: what is on the head ('pith', 'helmet'); seed: sets its idle apart from the others'. */
-  constructor(id, { gear = 'pith', seed = 0 } = {}) {
-    const look = this.look = LOOKS[id];
-    this.id = id; this.seed = seed;
-    this.group = new THREE.Group(); this.group.name = 'figure-' + id;
+  /**
+   * look: one of LOOKS (figure/looks.js) or FOLK (figure/folk.js); gear: what is on the head ('pith', 'helmet');
+   * seed: sets its idle apart from the others'; share: use the geometry other figures of this look use (no `dress`).
+   */
+  constructor(look, { gear = look.gear || 'pith', seed = 0, share = false } = {}) {
+    this.look = look; this.id = look.id; this.seed = seed; this.share = share;
+    this.group = new THREE.Group(); this.group.name = 'figure-' + look.id;
     const { bones, skeleton } = makeSkeleton();
     this.bones = bones; this.skeleton = skeleton; this.group.add(bones.root);
-    this.bodies = {}; this.bodyMat = toonMaterial({ vertexColors: true }); this.inkMat = inkMaterial();
-    this.palette = look.palette;
+    this.bodyMat = toonMaterial({ vertexColors: true }); this.inkMat = inkMaterial();
+    this.palette = look.palette; this.vested = false; this.bodies = {};
     this.wear(gear);
-    this.faceTex = faceTexture(look.face);
+    this.faceTex = share ? once('face/' + look.id, () => faceTexture(look.face, look.faceSize)).clone() : faceTexture(look.face, look.faceSize);
     this.faceMat = toonMaterial({ map: this.faceTex, transparent: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
-    const h = BONES.find((b) => b[0] === 'head'), face = new THREE.Mesh(lookFace(look), this.faceMat);
-    face.position.set(-h[2], -h[3], -h[4]); face.renderOrder = 1; bones.head.add(face);
-    this.gesture = null; this.pose = createPose(); this.act = createPose(); this.expression('open');
+    const face = new THREE.Mesh(share ? once('decal/' + look.id, () => lookFace(look)) : lookFace(look), this.faceMat);
+    face.position.set(-HEAD[2], -HEAD[3], -HEAD[4]); face.renderOrder = 1; bones.head.add(face);
+    this.gesture = null; this.act = createPose(); this.mixed = createPose(); this.expression('open');
   }
 
-  /** Put headgear on: each geometry is made on first use and kept. */
+  /** Put headgear on; each geometry is made on first use and kept. */
   wear(gear) {
-    if (this.gear === gear) return;
     this.gear = gear;
-    if (!this.bodies[gear]) {
-      const geo = paint(this.look.build(gear), this.palette), g = new THREE.Group();
-      g.add(...inked(geo, this.skeleton, this.bodyMat, this.inkMat));
-      this.bodies[gear] = g; this.group.add(g);
+    const key = gear + (this.vested && this.look.vests ? '+vest' : '');
+    if (key === this.worn) return;
+    this.worn = key;
+    if (!this.bodies[key]) {
+      const make = () => paint(this.look.build(gear, this.vested), this.palette), g = this.bodies[key] = new THREE.Group();
+      g.add(...inked(this.share ? once(`${this.id}/${gear}`, make) : make(), this.skeleton, this.bodyMat, this.inkMat));
+      this.group.add(g);
     }
-    for (const [k, g] of Object.entries(this.bodies)) g.visible = k === gear;
+    for (const [k, g] of Object.entries(this.bodies)) g.visible = k === key;
   }
 
-  /** Repaint the clothes: `colors` {slot: hex} over the look's own palette. */
-  dress(colors) {
-    this.palette = { ...this.look.palette, ...colors };
+  /** Repaint the clothes: `colors` {slot: hex} over the look's own palette ({} = as drawn). */
+  dress(colors = {}) {
+    this.palette = { ...this.look.palette, ...colors }; this.vested = Object.keys(colors).length > 0;
     for (const g of Object.values(this.bodies)) paint(g.children[0].geometry, this.palette);
+    this.wear(this.gear);
   }
 
   expression(name) { if (this.shown !== name) { this.shown = name; showFace(this.faceTex, name); } }
 
-  /** Play a gesture (GESTURES) from now; one already playing gives way. */
+  /** Play a gesture (GESTURES) from time t on; one already playing gives way. */
   play(name, t) { this.gesture = GESTURES[name] ? { name, at: t } : null; }
 
-  /** Set the bones from `pose` (figure/motion.js), with the gesture and the blink on top. still: neither (움직임 줄이기). */
-  apply(pose, t, { still = false, face = 'open' } = {}) {
+  /** Let the gesture being played end now, eased out as at its own end. */
+  settle(t) { const g = this.gesture; if (g) g.at = Math.min(g.at, t - GESTURES[g.name].time + EASE_OUT); }
+
+  /**
+   * Set the bones from `pose` (figure/motion.js), with the gesture and the blink on top. still: neither (움직임 줄이기);
+   * legs: how much of a gesture reaches the legs and the ground (0 while running or riding); face: the expression.
+   */
+  apply(pose, t, { still = false, face = 'open', legs = 1 } = {}) {
     let p = pose, look = face;
     const g = this.gesture && !still ? GESTURES[this.gesture.name] : null, age = g ? t - this.gesture.at : 0;
     if (g && age >= 0 && age < g.time) {
       mixPose(this.act, pose, pose, 0); g.pose(this.act, age / g.time);
-      p = mixPose(this.pose, pose, this.act, gestureWeight(age, g.time));
+      if (legs < 1) legsOf(this.act, pose, legs);
+      p = mixPose(this.mixed, pose, this.act, gestureWeight(age, g.time));
       if (g.face && age > 0.12 && age < g.time - 0.25) look = g.face;
     } else this.gesture = null;
     if (look === 'open' && !still && blinking(t, this.seed)) look = 'blink';
@@ -94,12 +112,13 @@ export class Figure {
 
   /**
    * Lean the spine away from a high camera by `angle`, so the face and the back stay in view under the hat; the feet stay
-   * put. facing: the figure's heading, yaw: the camera's (both 0 = north, clockwise).
+   * put. facing: the figure's heading, yaw: the camera's (both 0 = north, clockwise). seated: the head alone.
    */
-  tipFrom(angle, facing, yaw) {
+  tipFrom(angle, facing, yaw, seated = false) {
     if (!angle) return;
     const a = yaw - facing;   // the camera's forward in the figure's own frame: (sin a, 0, -cos a)
     axis.set(-Math.cos(a), 0, -Math.sin(a));
-    for (const [b, k] of Object.entries(TIP)) this.bones[b].quaternion.premultiply(tip.setFromAxisAngle(axis, angle * k));
+    const share = seated ? NOD : TIP;
+    for (const b in share) this.bones[b].quaternion.premultiply(tip.setFromAxisAngle(axis, angle * share[b]));
   }
 }

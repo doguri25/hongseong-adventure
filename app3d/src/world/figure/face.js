@@ -32,10 +32,10 @@ function mouth(g, f, frame) {
   const open = frame === 'talk' ? 1 : frame === 'happy' ? 1.25 : f.smile;
   if (open <= 0) { stroke(g, 8, f.lip, (c) => { c.moveTo(256 - w, y); c.quadraticCurveTo(256, y + w * 0.62, 256 + w, y); }); return; }
   const d = (f.snout ? 20 : 34) * open, top = f.snout ? y + 7 : y, k = f.snout ? w * 0.55 : w;
-  g.beginPath(); g.moveTo(256 - k, top); g.quadraticCurveTo(256, top + 9, 256 + k, top); g.bezierCurveTo(256 + k * 0.95, top + d * 1.45, 256 - k * 0.95, top + d * 1.45, 256 - k, top); g.closePath();
-  g.fillStyle = '#a5362f'; g.fill();
-  g.save(); g.clip(); ellipse(g, 256, top + d * 1.1, k * 0.72, d * 0.5, '#f08a80'); g.restore();
-  g.lineWidth = 7; g.strokeStyle = f.lip; g.lineJoin = 'round'; g.stroke();
+  const lips = () => { g.beginPath(); g.moveTo(256 - k, top); g.quadraticCurveTo(256, top + 9, 256 + k, top); g.bezierCurveTo(256 + k * 0.95, top + d * 1.45, 256 - k * 0.95, top + d * 1.45, 256 - k, top); g.closePath(); };
+  lips(); g.fillStyle = '#8e2f2c'; g.fill();
+  g.save(); g.clip(); ellipse(g, 256, top + d * 1.18, k * 0.7, d * 0.46, '#ef7f7a'); g.restore();
+  lips(); g.lineWidth = 6; g.strokeStyle = f.lip; g.lineJoin = 'round'; g.stroke();
 }
 
 function drawFrame(g, f, frame) {
@@ -61,9 +61,11 @@ export const FACE = {
   brow: '#6d3f25', browW: 9, browUp: 26, nose: 'rgba(205,120,90,.85)', mouthY: 374, mouthW: 27, smile: 1, lip: '#8a3a2c', blush: 'rgba(255,132,112,.62)', blushX: 176, blushY: 366,
 };
 
-export function faceTexture(face = {}) {
-  const c = document.createElement('canvas'); c.width = c.height = S * 2;
+/** The sheet of the four frames; size: pixels across one frame. */
+export function faceTexture(face = {}, size = S) {
+  const c = document.createElement('canvas'); c.width = c.height = size * 2;
   const g = c.getContext('2d'), f = { ...FACE, ...face };
+  g.scale(size / S, size / S);
   for (const [name, [i, j]] of Object.entries(FACES)) { g.save(); g.beginPath(); g.rect(i * S, j * S, S, S); g.clip(); g.translate(i * S, j * S); drawFrame(g, f, name); g.restore(); }
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.repeat.set(0.5, 0.5); t.anisotropy = 4;
   return t;

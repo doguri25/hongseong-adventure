@@ -62,63 +62,72 @@ test('portraitBox: the sprite cell fits the portrait standing on its feet (2D dr
   assert.ok(Math.abs(wide.dw / wide.dh - 4) < 1e-9, 'aspect kept');
 });
 
-/* ---- the village NPCs' idle and greeting ---- */
-const { NpcLayer, TALK_RADIUS, BUBBLE_SHOW } = await import('../src/world/npcs.js');
+/* ---- the villagers in the world: figures near the player, drawings farther off ---- */
+const { NpcLayer, TALK_RADIUS, BUBBLE_SHOW, FIGURE_NEAR, FIGURE_FAR } = await import('../src/world/npcs.js');
 const THREE = await import('three');
 
-const noop = new Proxy(function () {}, { get: (_, k) => (k === 'canvas' ? {} : noop), set: () => true, apply: () => noop });
-globalThis.document ??= { createElement: () => ({ width: 0, height: 0, getContext: () => noop }) };
+const ctx2d = new Proxy({}, { get: (t, k) => (k in t ? t[k] : () => ({ addColorStop() {}, width: 10 })), set: (t, k, v) => { t[k] = v; return true; } });
+globalThis.document ??= { createElement: () => ({ width: 0, height: 0, getContext: () => ctx2d }) };
 
-function layer(reduced = false) {
-  const tex = () => { const t = new THREE.Texture(); return t; };
-  const atlas = { texture: tex(), size: [100, 100], cells: { 'local-guide': [0, 0, 50, 100] } };
-  const list = [0, 1, 2].map((i) => ({ id: `npc-${i}`, sprite: 'local-guide', point: [i * 5000, 0] }));
-  const field = { renderY: () => 3 };
-  return new NpcLayer(new THREE.Scene(), list, { atlas, npc: atlas }, field, { reduced });
+function layer({ reduced = false, points = [[0, 0], [5000, 0], [10000, 0]] } = {}) {
+  const atlas = { texture: new THREE.Texture(), size: [100, 100], cells: { 'local-guide': [0, 0, 50, 100], farmer: [50, 0, 50, 100] } };
+  const list = points.map((point, i) => ({ id: `npc-${i}`, sprite: i % 2 ? 'farmer' : 'local-guide', point }));
+  return new NpcLayer(new THREE.Scene(), list, { atlas, npc: atlas }, { renderY: () => 3 }, { reduced });
 }
-const at = (d) => ({ x: d, y: 0 });   // the first NPC stands at (0, 0)
+const cam = { yaw: 0, position: [0, 119, 100], target: [0, 0, 0] };
+// run frames with the player at (x, y)
+function run(l, x, y, secs, t0 = 0, dt = 1 / 30) { let t = t0; for (let i = 0; i < Math.max(1, Math.round(secs / dt)); i++) l.update({ x, y }, t += dt, cam, dt); return t; }
+const shows = (it) => [it.sprite.visible, !!it.figure?.group.visible];
 
-test('NPCs breathe out of phase (two NPCs\' scales differ at the same t)', () => {
-  const l = layer(); l.update({ x: 1e6, y: 1e6 }, 1.3);
-  const [a, b] = l.items.map((it) => it.sprite.scale.y);
-  assert.notEqual(a, b);
-  assert.notEqual(l.items[0].sprite.material.rotation, l.items[1].sprite.material.rotation, 'own materials, own sway');
-  for (const it of l.items) { assert.ok(Math.abs(it.sprite.material.rotation) <= 0.03 + 1e-9); assert.ok(it.period >= 3 && it.period <= 5); assert.ok(Math.abs(it.sprite.scale.y / it.scale.y - 1) <= 0.012 + 1e-9); }
+test('a figure within reach, the drawing beyond it, never both or neither, and no flicker on the line', () => {
+  const l = layer(), it = l.items[0];
+  let t = run(l, 0, FIGURE_NEAR + 5, 0.1);
+  assert.deepEqual(shows(it), [true, false]); assert.equal(it.figure, null, 'not made before it is needed');
+  t = run(l, 0, FIGURE_NEAR - 5, 0.1, t); assert.deepEqual(shows(it), [false, true]);
+  const made = it.figure, kids = l.group.children.length;
+  for (let k = 0; k < 50; k++) { t = run(l, 0, FIGURE_NEAR + (k % 2 ? 6 : -6), 0.05, t); assert.deepEqual(shows(it), [false, true], 'steady on the line'); }
+  t = run(l, 0, FIGURE_FAR + 5, 0.1, t); assert.deepEqual(shows(it), [true, false]);
+  for (let k = 0; k < 20; k++) { t = run(l, 0, k % 2 ? 100 : 2000, 0.1, t); const [s, f] = shows(it); assert.ok(s !== f); }
+  assert.equal(it.figure, made, 'the same figure again'); assert.equal(l.group.children.length, kids, 'nothing piles up');
+  assert.deepEqual(shows(l.items[1]), [true, false]);
 });
 
-test('the greet hop happens once on entering the talk radius and not again until the player has left BUBBLE_SHOW', () => {
-  const l = layer(), it = l.items[0], plain = 3 - 0.1, hopping = (t) => { l.update(at(0), t); return it.sprite.position.y > plain + 1e-6; };
-  l.update(at(300), 0);
-  l.update(at(TALK_RADIUS - 1), 1); l.update(at(TALK_RADIUS - 1), 1.1);
-  assert.ok(it.sprite.position.y > plain + 0.1, 'hops on entering');
-  l.update(at(0), 2); assert.equal(it.sprite.position.y, plain, 'over');
-  l.update(at(200), 3); l.update(at(0), 4); assert.equal(it.sprite.position.y, plain, 'no second hop before leaving BUBBLE_SHOW');
-  l.update(at(BUBBLE_SHOW + 1), 5); l.update(at(0), 6); l.update(at(0), 6.1);
-  assert.ok(it.sprite.position.y > plain + 0.1, 'hops again after leaving and coming back');
-  assert.equal(hopping(7), false);
-  const load = layer(); load.update(at(10), 0); load.update(at(10), 0.1);
-  assert.equal(load.items[0].sprite.position.y, plain, 'no hop on load');
-  load.update(at(BUBBLE_SHOW + 1), 1); load.update(at(10), 2); load.update(at(10), 2.1);
-  assert.ok(load.items[0].sprite.position.y > plain + 0.1, 'it re-arms normally');
+test('a crowd is made one a frame, the nearest first, the drawings standing in', () => {
+  const l = layer({ points: [[300, 0], [100, 0], [200, 0], [9000, 0]] });
+  const made = () => l.items.map((it) => !!it.figure);
+  l.update({ x: 0, y: 0 }, 0.01, cam, 1 / 30); assert.deepEqual(made(), [false, true, false, false]);
+  l.update({ x: 0, y: 0 }, 0.04, cam, 1 / 30); assert.deepEqual(made(), [false, true, true, false]);
+  l.update({ x: 0, y: 0 }, 0.07, cam, 1 / 30); assert.deepEqual(made(), [true, true, true, false]);
 });
 
-test('the hop peaks ≤ 1.2 m and is over by 0.35 s', () => {
-  const l = layer(), it = l.items[0], plain = 3 - 0.1;
-  l.update(at(300), 0); l.update(at(0), 1);
-  let peak = 0;
-  for (let k = 0; k <= 34; k++) { l.update(at(0), 1 + k / 100); peak = Math.max(peak, it.sprite.position.y - plain); }
-  assert.ok(peak > 0.5 && peak <= 1.2 + 1e-9, `peak ${peak}`);
-  l.update(at(0), 1.35); assert.equal(it.sprite.position.y, plain);
-  l.update(at(0), 1.5); assert.equal(it.sprite.position.y, plain);
+test('it turns to a player near by and waves once per visit', () => {
+  const l = layer(), it = l.items[0];
+  let t = run(l, 0, 400, 1);
+  const home = it.facing;
+  assert.equal(home, it.home); assert.ok(Math.abs(Math.cos(home) + 1) < 0.35, 'looks roughly south, at the camera');
+  assert.equal(it.figure.gesture, null);
+  t = run(l, -60, 0, 0.1, t); assert.equal(it.figure.gesture?.name, 'wave');
+  t = run(l, -60, 0, 1.4, t); assert.ok(Math.abs(Math.sin(it.facing) + 1) < 0.01, 'faces the player to the west');
+  assert.ok(Math.abs(it.figure.group.rotation.y + it.facing) < 1e-9);
+  t = run(l, -60, 0, 2, t); assert.equal(it.figure.gesture, null);
+  t = run(l, -300, 0, 1, t); t = run(l, -60, 0, 0.1, t); assert.equal(it.figure.gesture, null, 'not again before the player has left');
+  t = run(l, -BUBBLE_SHOW - 1, 0, 0.2, t); t = run(l, -TALK_RADIUS + 1, 0, 0.1, t); assert.equal(it.figure.gesture?.name, 'wave');
+  const load = layer(); run(load, 10, 0, 0.2); assert.equal(load.items[0].figure.gesture, null, 'none for a player already there at the start');
 });
 
-test('reduced: NPC sprite y, rotation and scale stay plain', () => {
-  const l = layer(true), plain = 3 - 0.1;
-  l.update(at(300), 0);
-  for (const t of [1, 1.1, 1.2, 2.7]) {
-    l.update(at(0), t);
-    for (const it of l.items) { assert.equal(it.sprite.position.y, plain); assert.equal(it.sprite.material.rotation, 0); assert.equal(it.sprite.scale.x, it.scale.x); assert.equal(it.sprite.scale.y, it.scale.y); }
-  }
-  const m = layer(); m.update(at(300), 0); m.update(at(0), 1); m.update(at(0), 1.1); m.reduced = true; m.update(at(0), 1.15);
-  assert.equal(m.items[0].sprite.position.y, plain, 'a hop in progress ends at once');
+test('움직임 줄이기: no wave, breath or bobbing bubble, also when it is switched on during a wave', () => {
+  const l = layer({ reduced: true }), it = l.items[0];
+  let t = run(l, 0, 400, 0.2); t = run(l, 0, 40, 0.1, t);
+  assert.equal(it.figure.gesture, null);
+  const pose = () => [...['chest', 'armR', 'head'].flatMap((j) => it.figure.bones[j].quaternion.toArray()), it.bubble.position.y];
+  const a = pose(); t = run(l, 0, 40, 1.7, t); assert.deepEqual(pose(), a);
+  const m = layer(); t = run(m, 0, 400, 0.2); t = run(m, 0, 40, 0.5, t); assert.ok(m.items[0].figure.gesture);
+  m.reduced = true; run(m, 0, 40, 0.03, t); assert.equal(m.items[0].figure.gesture, null);
+});
+
+test('nearest and frame: the talk target within TALK_RADIUS and its drawn portrait', () => {
+  const l = layer();
+  assert.equal(l.nearest({ x: 0, y: TALK_RADIUS + 1 }), null);
+  assert.equal(l.nearest({ x: 10, y: 0 }).npc.id, 'npc-0');
+  assert.deepEqual(l.frame(l.npcs[1]).rect, [50, 0, 50, 100]); assert.equal(l.frame({ id: 'nobody' }), null);
 });

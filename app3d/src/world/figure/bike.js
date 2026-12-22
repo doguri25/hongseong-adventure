@@ -1,7 +1,7 @@
 // The bicycle, after the 2D rider's: a mint step-through frame, spoked wheels, a wicker basket, mudguards and a red tail
 // light. One skinned geometry on its own small skeleton; origin between the wheels on the ground, front toward -Z.
 import * as THREE from 'three';
-import { Sculpt, ball, revolve, tube, pillow, put, paint } from './sculpt.js';
+import { Sculpt, ball, revolve, tube, pillow, hoop, put, paint } from './sculpt.js';
 import { makeSkeleton, inked } from './figure.js';
 import { toonMaterial, inkMaterial } from './materials.js';
 import { CRANK } from './motion.js';
@@ -18,23 +18,10 @@ const PAINT = { frame: 0x58b98a, frameDark: 0x3b8d69, tyre: 0x3a3634, metal: 0xd
 
 function wheel(s, bone, z) {
   const side = (g) => put(g, [0, WHEEL_R, z], [0, 0, Math.PI / 2]), R = WHEEL_R;
-  s.add(side(torus(R - 0.36, 0.36, 40)), 'tyre', bone, { ao: 0 });
-  s.add(side(torus(R - 0.82, 0.15, 40)), 'metal', bone, { ao: 0, ink: 0.4 });
+  s.add(side(hoop(R - 0.36, 0.36, 40)), 'tyre', bone, { ao: 0 });
+  s.add(side(hoop(R - 0.82, 0.15, 40)), 'metal', bone, { ao: 0, ink: 0.4 });
   for (let i = 0; i < 8; i++) { const a = (i / 8) * Math.PI * 2 + 0.2, c = Math.cos(a) * (R - 0.85), y = Math.sin(a) * (R - 0.85); s.add(tube([0, WHEEL_R, z], [0, WHEEL_R + y / 2, z + c / 2], [0, WHEEL_R + y, z + c], 0.075, { seg: 5, rows: 1, tip: false, out: [1, 0, 0] }), 'metal', bone, { ao: 0, ink: 0 }); }
   s.add(side(revolve([[0, 0.5], [0.42, 0.5], [0.5, 0], [0.42, -0.5], [0, -0.5]], { seg: 14 })), 'metal', bone, { ao: 0, ink: 0.6 });
-}
-// a ring about Y
-function torus(r, t, seg) {
-  const n = 8, g = new THREE.TorusGeometry(r, t, n, seg).rotateX(Math.PI / 2);
-  g.deleteAttribute('uv');
-  // weld the seams, so the outline closes
-  const P = g.attributes.position, w = seg, pos = [], idx = [];
-  for (let j = 0; j < n; j++) for (let i = 0; i < w; i++) { const k = j * (seg + 1) + i; pos.push(P.getX(k), P.getY(k), P.getZ(k)); }
-  for (let j = 0; j < n; j++) for (let i = 0; i < w; i++) { const a = j * w + i, b = j * w + (i + 1) % w, c = ((j + 1) % n) * w + i, d = ((j + 1) % n) * w + (i + 1) % w; idx.push(a, b, c, b, d, c); }
-  const o = new THREE.BufferGeometry(); o.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); o.setIndex(idx); o.computeVertexNormals();
-  const N = o.attributes.normal, x = pos[0], out = Math.sign(N.getX(0) * x) || 1;   // the first ring point is the outermost: its normal looks outward
-  if (out < 0) { for (let k = 0; k < idx.length; k += 3) { const q = idx[k]; idx[k] = idx[k + 1]; idx[k + 1] = q; } o.setIndex(idx); o.computeVertexNormals(); }
-  return o;
 }
 // a mudguard: a strip over the wheel from angle a0 to a1 (0 = forward, up positive)
 function guard(s, bone, z, a0, a1) {
@@ -79,7 +66,7 @@ function build() {
 }
 // a rounded-rectangle hoop lying flat (the basket's rims)
 function ellipseRing(rx, rz, t, k) {
-  const g = torus(1, t, 32), P = g.attributes.position, e = 2 / k, se = (v) => Math.sign(v) * Math.pow(Math.abs(v), e);
+  const g = hoop(1, t, 32), P = g.attributes.position, e = 2 / k, se = (v) => Math.sign(v) * Math.pow(Math.abs(v), e);
   for (let i = 0; i < P.count; i++) { const x = P.getX(i), z = P.getZ(i), r = Math.hypot(x, z), c = se(x / r), n = se(z / r), d = r - 1; P.setXYZ(i, c * (rx + d), P.getY(i), n * (rz + d)); }
   g.computeVertexNormals();
   return g;
