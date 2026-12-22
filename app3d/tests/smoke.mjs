@@ -2345,6 +2345,233 @@ async function checkMotion(page, name, spec) {
   return result;
 }
 
+// Phase 3b Task 4, the small effects (world/effects.js; the trees' wind, world/props.js setWind) at the desktop, at 화질
+// 높음 (automatic quality falls to low on SwiftShader, which halves them). SwiftShader draws a frame in far more than the
+// 0.05 s the game moves in one at most, while particles age by the clock: dust and trails would bunch up as on no real
+// device. So the game is stepped here (window.__fx): its animation frames are held and handed timestamps 0.05 s apart, so
+// the clock and the game time are one, as on a device drawing 20 fps or more. Every time below is that clock, every count
+// is taken in each frame as drawn, by kind (effects.js KIND: 0 sparkle, 1 dust, 2 cloud).
+//   - arrival: walking up to 홍주읍성, more than 30 sparkles within 0.3 s of its dialog opening, none left by 2 s, one burst
+//     in all, none more while the explorer goes on standing there; a teleport into the place's reach raises none
+//   - car: on a road 500 m from every place, no dust up to 0.35 of the top speed, dust above it, none 0.9 s after it stopped
+//   - planes: the slow plane leaves none on the take-off up to half its top speed, trails (and nothing else) above it, and
+//     none once it has landed; the jet leaves trails too
+//   - frame time: the same 2 s of the same slow flight with motion on and off, three times each in turn. The median frame
+//     (its drawing finished: a pixel is read back) with the effects on is at most 15 % over the one with them off. Not the
+//     car or the jet: main.js speedFx blurs the picture at their speed, and 움직임 줄이기 stops that too (about 9 % here)
+//   - 움직임 줄이기 (through 설정): the trail in the air goes at once; the flights, a drive and the arrival again raise
+//     nothing, and the wind's amplitude is 0 in every frame (0.9 m with motion on)
+//   - preview shots, the game frozen, nearer than its own camera and without the overlays in the way (the place dialog
+//     covers the sparkle, the mission card, the hints and the credit): effects-sparkle.png, effects-dust.png and
+//     effects-trail.png in OUT
+async function checkEffects(page, name) {
+  const setting = (key, value) => page.evaluate(([key, value]) => {
+    const W = window.__hs3d.world, fx = window.__hs3d.effects, before = fx.live;
+    for (let i = 0; i < 4 && W.ctl.paused(); i++) window.__hs3d.closeDialogs();
+    document.getElementById('home-btn').click(); document.getElementById('tab-settings').click();
+    document.querySelector(`[data-setting="${key}"] [data-value="${value}"]`).click();
+    const r = { before, after: fx.live, reduced: fx.reduced };   // with no frame in between
+    document.getElementById('menu-go').click();
+    return { ...r, quality: W.qstate.mode, props: W.qstate.props, paused: W.ctl.paused() };
+  }, [key, value]);
+  const home = await page.evaluate(() => {
+    const W = window.__hs3d.world, r = { at: [W.player.x, W.player.y], yaw: W.view.userYaw, zoom: W.view.zoom, pitch: W.view.pitchAdj, cam: W.cam.mode, quality: W.qstate.mode };
+    for (let i = 0; i < 4 && W.ctl.paused(); i++) window.__hs3d.closeDialogs();
+    W.target = null;
+    if (W.cam.mode !== 'tilt') window.__hs3d.toggleCamera();
+    window.__hs3d.setMode('walk');
+    return r;
+  });
+  const high = await setting('quality', 'high');
+  check(high.quality === 'high' && high.props === 'high' && !high.reduced && !high.paused, `${name}: effects set up: 화질 높음 through 설정, 움직임 줄이기 off (${JSON.stringify(high)})`);
+  await page.evaluate(() => {
+    const H = window.__hs3d, W = H.world, P = W.player, fx = H.effects, FACTOR = { walk: 1, bike: 2, car: 4, supercar: 8, slowplane: 4, plane: 16 };   // sim/player.js
+    const gl = W.renderer.getContext(), px = new Uint8Array(4);
+    const F = window.__fx = { raf: null, held: [], clock: 0, log: [] };
+    // hold: the frame the game has asked for runs once more, then every callback waits for step(); thaw gives them back
+    // once the real clock has passed the stepped one
+    F.hold = () => new Promise((resolve) => {
+      F.raf = window.requestAnimationFrame; F.held = [];
+      window.requestAnimationFrame = (cb) => { F.held.push(cb); return 0; };
+      F.raf.call(window, () => { F.clock = Math.max(W.last, performance.now()); resolve(); });
+    });
+    F.thaw = () => new Promise((resolve) => {
+      if (!F.raf) { resolve(); return; }
+      setTimeout(() => { const raf = F.raf; window.requestAnimationFrame = raf; F.raf = null; for (const cb of F.held.splice(0)) raf.call(window, cb); resolve(); }, Math.max(0, F.clock - performance.now()));
+    });
+    F.step = async (n = 1) => {
+      for (let k = 0; k < n; k++) {
+        F.clock += 50;
+        const t0 = performance.now();
+        for (const cb of F.held.splice(0)) cb(F.clock);
+        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        const ms = performance.now() - t0, kinds = [0, 0, 0];
+        for (let i = 0; i < fx.live; i++) kinds[fx.pool.kind[i]]++;
+        F.log.push({ t: F.clock / 1000, ms, drawn: W.last === F.clock, live: fx.live, sparkle: kinds[0], dust: kinds[1], cloud: kinds[2], amp: W.props.wind.uWindAmp.value,
+          mode: P.mode, ratio: P.speed / (78 * P.speedSetting * FACTOR[P.mode]), up: P.h - W.field.renderY(P.x, P.y), dialog: W.dialog.isOpen ? W.dialog.place?.id : null });
+        await new Promise((r) => F.raf.call(window, r));
+      }
+    };
+    // step until test() is true, for `max` frames at most -> whether it came true
+    F.until = async (test, max) => { for (let k = 0; k < max && !test(); k++) await F.step(); return test(); };
+    F.take = () => F.log.splice(0);
+    F.look = ({ yaw = 0, pitch = 0, zoom = 1 } = {}) => { W.view.userYaw = yaw; W.view.pitchAdj = pitch; W.view.zoom = zoom; W.cam.tx = null; };   // the camera there at once
+  });
+  const step = (n) => page.evaluate((n) => window.__fx.step(n), n), take = () => page.evaluate(() => window.__fx.take());
+  const most = (log, f) => (log.length ? Math.max(...log.map(f)) : 0), bursts = (log) => log.filter((e, i) => i > 0 && e.sparkle > log[i - 1].sparkle).length;
+  const median = (l) => { const s = [...l].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+  // one more frame seen from `look`, then the shot
+  const freeze = async (file, look) => {
+    const veil = (v) => page.evaluate((v) => { for (const e of document.querySelectorAll('#place-dialog, #mission, .corner, #toast, .notice')) e.style.visibility = v; }, v);
+    await page.evaluate((look) => window.__fx.look(look), look);
+    await step(1); await veil('hidden');
+    await page.screenshot({ path: path.join(OUT, file) });
+    await veil('');
+  };
+  const result = {}, moving = [], still = [];   // every frame logged with motion on, and with 움직임 줄이기
+
+  // ---- the arrival: on foot from 140 m north of 홍주읍성 (its reach is 48 m); `file` is shot 0.5 s after the dialog opened
+  const arrive = async (file) => {
+    const from = await page.evaluate(async () => {
+      const F = window.__fx, W = window.__hs3d.world, q = W.byId.get('hongju').point, p = window.__hs3d.teleport(q[0], q[1] - 140);
+      F.look(); F.take();
+      await F.step(3);
+      W.target = [q[0], q[1]];
+      if (await F.until(() => W.dialog.isOpen, 120)) await F.step(9);   // the green arrival flash (0.6 s) mostly gone
+      return Math.round(Math.hypot(p[0] - q[0], p[1] - q[1]));
+    });
+    if (file) await freeze(file, { zoom: 0.5, pitch: -20 }); else await step(1);
+    const s = await page.evaluate(async () => {
+      const F = window.__fx, W = window.__hs3d.world;
+      await F.step(38);   // 2.4 s after the dialog opened in all
+      const closed = F.log.length;
+      window.__hs3d.closeDialogs();
+      await F.step(16);   // in play again, standing there
+      return { log: F.take(), closed, held: W.held.has('hongju') };
+    });
+    const log = s.log, i0 = log.findIndex((e) => e.dialog), t0 = log[i0]?.t, since = (a, b) => (i0 < 0 ? [] : log.filter((e) => e.t - t0 >= a - 1e-6 && e.t - t0 <= b + 1e-6));
+    const end = i0 < 0 ? -1 : log.findIndex((e, i) => i > i0 && e.sparkle === 0);
+    return { log, from, place: log[i0]?.dialog || null, before: most(log.slice(0, Math.max(0, i0)), (e) => e.live), soon: most(since(0, 0.3), (e) => e.live), goneAfter: end < 0 ? null : +(log[end].t - t0).toFixed(2),
+      late: most(since(2, 99), (e) => e.live), bursts: bursts(log), standing: most(log.slice(s.closed), (e) => e.live), held: s.held };
+  };
+  await page.evaluate(() => window.__fx.hold());
+  const { log: walked, ...a } = await arrive('effects-sparkle.png');
+  moving.push(...walked); result.arrival = a;
+  check(a.place === 'hongju' && a.before === 0 && a.soon > 30 && a.goneAfter !== null && a.goneAfter <= 2 && a.late === 0 && a.bursts === 1 && a.standing === 0 && a.held,
+    `${name}: arriving at a place, ${a.soon} particles sparkle within 0.3 s of its dialog opening (> 30) and are gone after ${a.goneAfter} s (<= 2 s): one burst, and no more while the explorer goes on standing there (${JSON.stringify(a)})`);
+
+  // ---- a teleport into the place's reach: held (no arrival), no sparkle
+  const jump = await page.evaluate(async () => {
+    const F = window.__fx, W = window.__hs3d.world, q = W.byId.get('hongju').point;
+    window.__hs3d.teleport(q[0], q[1] - 700); F.look(); await F.step(2);
+    window.__hs3d.teleport(q[0], q[1] - 30); W.cam.tx = null; await F.step(12);
+    return { held: W.held.has('hongju'), log: F.take() };
+  });
+  moving.push(...jump.log);
+  check(jump.held && most(jump.log, (e) => e.live) === 0 && !jump.log.some((e) => e.dialog), `${name}: no sparkle after a teleport into the reach of a place (at most ${most(jump.log, (e) => e.live)} particles over ${jump.log.length} frames)`);
+
+  // ---- the car and the planes set off from a road at least 800 m long and 500 m from every place
+  const road = await page.evaluate(() => {
+    const W = window.__hs3d.world, far = (q) => W.places.every((p) => Math.hypot(p.point[0] - q[0], p.point[1] - q[1]) > 500);
+    for (const e of W.graph.edges) {
+      if (e.len < 800) continue;
+      const pts = [40, e.len / 2, e.len - 40].map((s) => W.graph.at(e, s));
+      if (!pts.every(far) || pts.some((q) => W.waterGuard.blocked(q)) || !window.__hs3d.teleport(pts[0][0], pts[0][1])) continue;
+      return { from: pts[0], stop: W.graph.at(e, 440), air: W.byId.get('hongju').point.slice(), len: Math.round(e.len) };
+    }
+    return null;
+  });
+  check(!!road, `${name}: a long road away from every place to set off from (${road ? road.len + ' m' : 'none'})`);
+  if (road) {
+    // set off in `mode` for `to`, facing it (a plane takes off the way the explorer faces) -> whether the mode was accepted
+    const heading = (to) => Math.atan2(to[0] - road.from[0], road.from[1] - to[1]);
+    const setOff = (mode, to) => page.evaluate(([mode, from, to, h]) => {
+      const H = window.__hs3d, W = H.world;
+      W.target = null; H.teleport(from[0], from[1]); W.player.heading = h;
+      const ok = H.setMode(mode).ok;
+      W.target = to; window.__fx.look();
+      return ok;
+    }, [mode, road.from, to, heading(to)]);
+
+    // ---- the car: up to speed (the shot), on to the stop 400 m along the road, then 1.2 s at rest
+    const carOk = await setOff('car', road.stop);
+    await take(); await step(26);
+    await freeze('effects-dust.png', { yaw: heading(road.stop) + Math.PI - 0.7, pitch: -10, zoom: 0.25 });   // from ahead: the rear wheels and the puffs behind them
+    const stopped = await page.evaluate(async () => { const F = window.__fx, P = window.__hs3d.world.player, r = await F.until(() => P.speed === 0, 160); await F.step(24); return r; });
+    const drive = await take(), quick = drive.findIndex((e) => e.ratio > 0.35), rest = drive.findIndex((e, i) => i > quick && e.ratio === 0);
+    moving.push(...drive);
+    const c = { ok: carOk, stopped, slow: most(drive.slice(0, Math.max(0, quick)), (e) => e.live), dust: most(drive, (e) => e.dust), others: most(drive, (e) => e.live - e.dust), top: +most(drive, (e) => e.ratio).toFixed(2),
+      atRest: rest < 0 ? null : most(drive.filter((e) => e.t - drive[rest].t >= 0.9 - 1e-6), (e) => e.live), frames: drive.length };
+    result.car = c;
+    check(c.ok && c.stopped && c.slow === 0 && c.dust > 0 && c.others === 0 && c.atRest === 0,
+      `${name}: a car raises dust above 0.35 of its top speed (up to ${c.dust} puffs at ${c.top}), none below it and none left 0.9 s after it stopped (${JSON.stringify(c)})`);
+
+    // ---- the slow plane: up to speed (the shot), the landing (걷기) and 1.7 s on the ground; then the jet, up to speed
+    const slowOk = await setOff('slowplane', road.air);
+    await step(50);
+    await freeze('effects-trail.png', { yaw: heading(road.air) + Math.PI - 0.7, pitch: -18, zoom: 0.25 });
+    const landing = await page.evaluate(async () => {
+      const F = window.__fx, W = window.__hs3d.world;
+      W.target = null;
+      const ok = await F.until(() => window.__hs3d.setMode('walk').ok, 60);   // refused over water
+      const down = ok && await F.until(() => W.player.mode === 'walk', 200);
+      await F.step(34);
+      return { ok, down };
+    });
+    const flight = await take(), fast = flight.findIndex((e) => e.ratio > 0.5), down = flight.findIndex((e) => e.mode === 'walk');
+    const jetOk = await setOff('plane', road.air);
+    await step(28); const jet = await take();
+    moving.push(...flight, ...jet);
+    const p = { ok: slowOk && jetOk, landing, slow: most(flight.slice(0, Math.max(0, fast)), (e) => e.live), cloud: most(flight, (e) => e.cloud), others: most([...flight, ...jet], (e) => e.live - e.cloud), top: +most(flight, (e) => e.ratio).toFixed(2), up: Math.round(most(flight, (e) => e.up)),
+      onGround: down < 0 ? null : most(flight.filter((e) => e.t - flight[down].t >= 0), (e) => e.live), jet: { slow: most(jet.filter((e) => e.ratio <= 0.5), (e) => e.live), cloud: most(jet, (e) => e.cloud), top: +most(jet, (e) => e.ratio).toFixed(2) }, frames: flight.length + jet.length };
+    result.plane = p;
+    check(p.ok && p.landing.down && p.slow === 0 && p.cloud > 0 && p.others === 0 && p.onGround === 0 && p.jet.slow === 0 && p.jet.cloud > 0,
+      `${name}: a plane flying above half its top speed leaves cloud trails (the slow plane up to ${p.cloud} particles at ${p.top}, ${p.up} m up; the jet ${p.jet.cloud} at ${p.jet.top}), none on the take-off below it and none on the ground after the landing (${JSON.stringify(p)})`);
+
+    // ---- the frame time: the same flight again and again, its first 0.7 s left out (up to half speed), motion on and off
+    // in turn; turning it off clears the trail of the flight before at once
+    const ms = { on: [], off: [] }, medians = { on: [], off: [] }, cleared = [];
+    let undrawn = 0;
+    for (const motion of ['on', 'off', 'on', 'off', 'on', 'off']) {
+      const r = await setting('motion', motion);
+      if (motion === 'off') cleared.push({ before: r.before, after: r.after, reduced: r.reduced });
+      await setOff('slowplane', road.air);
+      await step(14); const first = await take();
+      await step(40); const log = await take(), times = log.map((e) => e.ms);
+      undrawn += log.filter((e) => !e.drawn).length;
+      ms[motion].push(...times); medians[motion].push(Math.round(median(times)));
+      (motion === 'on' ? moving : still).push(...first, ...log);
+    }
+    const on = median(ms.on), off = median(ms.off), over = +((on / off - 1) * 100).toFixed(1);
+    result.frameTime = { on: +on.toFixed(1), off: +off.toFixed(1), over, medians, undrawn };
+    check(on <= off * 1.15 && undrawn === 0,
+      `${name}: the median frame over 2 s of flight takes ${on.toFixed(1)} ms with the effects on and ${off.toFixed(1)} ms with them off (${over > 0 ? '+' : ''}${over} %, <= 15 %; flight by flight ${medians.on.join(' / ')} and ${medians.off.join(' / ')} ms)`);
+
+    // ---- 움직임 줄이기, on since the last flight: a fast car, the jet and the arrival too
+    const quietCar = await setOff('car', road.stop); await step(18);
+    const quietJet = await setOff('plane', road.air); await step(20);
+    still.push(...await take());
+    const { log: again, ...b } = await arrive(null);
+    still.push(...again);
+    const topOf = (mode) => +most(still.filter((e) => e.mode === mode), (e) => e.ratio).toFixed(2), amps = (log) => [...new Set(log.map((e) => e.amp))];
+    const q = { cleared, car: quietCar && topOf('car'), slowplane: topOf('slowplane'), plane: quietJet && topOf('plane'), arrived: b.place, live: most(still, (e) => e.live), wind: amps(still), windOn: amps(moving), frames: still.length };
+    result.reduced = q;
+    check(q.cleared.every((e) => e.before > 0 && e.after === 0 && e.reduced) && q.car > 0.35 && q.slowplane > 0.5 && q.plane > 0.5 && q.arrived === 'hongju' && q.live === 0 && q.wind.join() === '0' && q.windOn.join() === '0.9',
+      `${name}: 움직임 줄이기 clears the trail in the air at once (${q.cleared.map((e) => `${e.before} -> ${e.after}`).join(', ')}); then a fast car, both planes and an arrival raise ${q.live} particles over ${q.frames} frames, and the trees' wind amplitude is ${q.wind.join('/')} (${q.windOn.join('/')} m with motion on) (${JSON.stringify(q)})`);
+    const back = await setting('motion', 'on');
+    check(!back.reduced && !back.paused, `${name}: 움직임 줄이기 off again after the effects (${JSON.stringify(back)})`);
+  }
+  await setting('quality', home.quality);
+  await page.evaluate(async (h) => {
+    const W = window.__hs3d.world;
+    W.target = null; window.__hs3d.teleport(h.at[0], h.at[1]);
+    if (W.cam.mode !== h.cam) window.__hs3d.toggleCamera();
+    window.__fx.look(h);
+    await window.__fx.thaw();
+  }, home);
+  return result;
+}
+
 // The bytes of the files a page fetched (their paths under SUB), read from dist/: as the smoke's server sends them, and
 // with the text files gzipped as GitHub Pages sends them (an estimate: zlib's default level)
 const TEXT = new Set(['.html', '.js', '.css', '.json', '.svg', '.txt']);
@@ -2432,6 +2659,12 @@ async function run(browser, site, spec) {
   await checkTalk(page, name, spec, shot);
   if (spec.guided) await checkGuided(page, name);
   await checkWardrobeFx(page, name, spec, shot, sheets);
+  if (spec.effects) {
+    await checkEffects(page, name).catch(async (e) => {
+      check(false, `${name}: the effects checks ran through (${String(e && e.stack || e).slice(0, 400)})`);
+      await page.evaluate(() => window.__fx?.thaw?.()).catch(() => {});
+    });
+  }
   await checkLiteCard(page, name, spec, shot);
   if (spec.motion) {
     await checkMotion(page, name, spec).catch(async (e) => {
@@ -2869,7 +3102,7 @@ async function main() {
     if (!only || only.includes('2d')) await check2d(browser, site);
     if (!only || only.includes('views')) await checkViews(browser, site);
     for (const spec of [
-      { name: 'desktop', viewport: { width: 1280, height: 760 }, touch: false, tour: true, guided: true, ferryNote: true, firstLoad: true, motion: 'all' },
+      { name: 'desktop', viewport: { width: 1280, height: 760 }, touch: false, tour: true, guided: true, ferryNote: true, firstLoad: true, motion: 'all', effects: true },
       { name: 'phone', viewport: { width: 390, height: 844 }, touch: true, tour: true, motion: 'stop' },
       { name: 'tablet', viewport: { width: 1024, height: 768 }, touch: true, quick: true, keysWhileLoading: true, guided: true },
       { name: 'landscape', viewport: { width: 844, height: 390 }, touch: true, quick: true },
