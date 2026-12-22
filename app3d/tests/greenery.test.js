@@ -53,13 +53,13 @@ test('hillside meadow gets grass and a few trees, no crops', () => {
 test('the layer builds one cell a frame, nearest first, up to its reach, and lets go when flying', () => {
   const scene = new THREE.Scene(), v = { value: 0 }, B = { near: 760, step: 14, nearShadow: true }, L = new Greenery(scene, { renderY: () => 12 }, createGreenery(world()), { wind: {}, hole: {}, budget: B });
   const at = (x, y, z = 0) => new THREE.Vector3(x - CX, z, y - CY), cam = at(500, 700, 150), to = at(500, 500);
-  L.update(cam, to, 0); assert.equal(L.cells.size, 1);
-  for (let i = 0; i < 40; i++) L.update(cam, to, 0);
+  L.update(cam, to, 0); assert.equal(L.cells.size, 1); assert.equal(L.bare, true, 'the land close by first: the frame gives it more time');
+  let bare = 0; for (let i = 0; i < 40; i++) { L.update(cam, to, 0); if (L.bare) bare = i + 1; } assert.ok(bare > 2 && bare < 16 && !L.bare, `${bare} frames`);
   const full = L.cells.size, u = L.near.uNear.value; assert.ok(full > 10 && full < 34, `${full} cells`); assert.equal(u.z, 760); assert.ok(L.count > 1500 && scene.children.length < full * 6);
   assert.ok(scene.children.some((m) => m.castShadow) && scene.children.filter((m) => !m.userData.tree).every((m) => !m.castShadow));
   L.update(cam, to, 0, { ...B, nearShadow: false }); assert.ok(scene.children.every((m) => !m.castShadow));
   L.update(cam, to, 115, null); assert.ok(L.near.uNear.value.z > 300 && L.near.uNear.value.z < 500);
-  L.update(cam, to, 500); assert.equal(L.cells.size, 0); assert.equal(scene.children.length, 0);
+  L.update(cam, to, 500); assert.equal(L.cells.size, 0); assert.equal(scene.children.length, 0); assert.equal(L.bare, false);
   L.update(cam, to, 0); L.dispose(); assert.equal(scene.children.length, 0); assert.ok(v);
 });
 

@@ -61,9 +61,10 @@ export class Greenery {
     this.near.uNear.value.set(X, Z, Math.max(1, R));
     const far = (i, j) => Math.hypot((i + 0.5) * CELL - gx, (j + 0.5) * CELL - gy) - reach;
     for (const [k, c] of this.cells) { const d = far(c.i, c.j); if (d > this.budget.near * 0.7 + R || R < 1) { this._drop(k, c); continue; } for (const m of c) m.visible = d < R; }
-    if (R < 1) return;
+    this.bare = false; if (R < 1) return;
     let best = null, bd = R;
     for (let i = Math.floor((gx - R) / CELL); i <= Math.floor((gx + R) / CELL); i++) for (let j = Math.floor((gy - R) / CELL); j <= Math.floor((gy + R) / CELL); j++) { const d = far(i, j); if (d < bd && !this.cells.has(i + ',' + j)) { bd = d; best = [i, j]; } }
+    this.bare = bd < R * 0.5;   // the land close by still has nothing on it (just after a start or a jump)
     if (!this.job && best) this.job = { k: best[0] + ',' + best[1], gen: this._build(...best) };   // the nearest one missing; one at a time
     if (this.job && performance.now() < until && advance(this.job.gen, until).done) this.job = null;
   }

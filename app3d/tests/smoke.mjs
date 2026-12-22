@@ -823,6 +823,16 @@ async function tabStaysIn(page, name, where) {
 }
 
 // The bottom left of the picture is free of text (the hint and the map credit that lay there are in 설정 now).
+// After a jump to a new spot the land close by is planted within a second or so of play, not after everything far away.
+async function checkPlanting(page, name) {
+  const r = await page.evaluate(async () => {
+    const H = window.__hs3d, W = H.world, was = [W.player.x, W.player.y], q = W.byId.get('hongju').point, frame = () => new Promise((f) => requestAnimationFrame(f));
+    H.closeDialogs(); H.setMode('walk'); H.teleport(q[0] + 2600, q[1] - 400); await frame(); await frame();
+    let n = 2; for (; n < 90 && (W.greenery.bare || !W.greenery.count); n++) await frame();
+    const out = { frames: n, things: W.greenery.count }; H.teleport(was[0], was[1]); H.closeDialogs(); return out;
+  });
+  check(r.frames <= 45 && r.things > 30, `${name}: trees and grass stand near a new spot after ${r.frames} frames (<= 45; ${r.things} of them)`);
+}
 async function checkCorner(page, name) {
   const r = await page.evaluate(() => {
     const H = window.__hs3d, W = H.world, at = (fx, fy) => { const e = document.elementFromPoint(innerWidth * fx, innerHeight * fy); return e ? e.id || e.className || e.tagName : null; };
@@ -2796,7 +2806,7 @@ async function run(browser, site, spec) {
   if (PART === 'play') {   // the short way: driving past, flying and the corner alone
     await page.evaluate(() => window.__hs3d.closeDialogs());
     await sleep(1500);
-    await checkCorner(page, name); await checkFlight(page, name, spec, shot); await driveArrival(page, name, shot, spec.touch);
+    await checkCorner(page, name); await checkPlanting(page, name); await checkFlight(page, name, spec, shot); await driveArrival(page, name, shot, spec.touch);
     check(errors.length === 0, `${name}: no pageerror${errors.length ? ' — ' + errors.join(' | ').slice(0, 600) : ''}`);
     await ctx.close();
     return;
@@ -2879,6 +2889,7 @@ async function run(browser, site, spec) {
   await checkUi(page, name, 'start', spec.touch);
   await checkHudLayout(page, name, 'start');
   await checkCorner(page, name);
+  await checkPlanting(page, name);
   await checkFlight(page, name, spec, shot);
 
   // floating stick (walking)

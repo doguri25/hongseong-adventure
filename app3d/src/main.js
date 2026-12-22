@@ -490,14 +490,16 @@ function tick(dt, t, still = dt, draw = true) {
   G.effects.update(G.voyage ? null : player, dt, t);   // no dust or trails while the ferry sails
   const [gx, gy] = fromRender(G.cam.tx, G.cam.tz);
   G.ground.update([gx, gy], player.mode, G.flyH);
-  // what is built as the explorer moves gets a few ms of each frame (more behind a dialog, where nothing moves)
-  const until = performance.now() + (!draw ? 60 : G.ctl.paused() ? 12 : 3);
+  // what is built as the explorer moves gets a few ms of each frame (more behind a dialog, where nothing moves,
+  // and just after a jump, or where a frame is long anyway for the graphics card); what is near comes first
+  const until = performance.now() + (!draw ? 60 : G.ctl.paused() ? 12 : Math.max(G.greenery.bare ? 8 : 3, Math.min(8, dt * 200)));
   G.terrain.update(camera.position, 8, until);
   const [X, Z] = toRender(player.x, player.y);
   holePoint.set(X, player.h + (player.mode === 'walk' || player.mode === 'bike' ? 12 : 7), Z);
   G.buildings.setHole(camera.position, holePoint, HOLE[player.mode] || 62);
-  G.props.update(camera.position, QUALITY[G.qstate.props].props, focusPoint.set(cr.target[0], cr.target[1], cr.target[2]), until);
+  focusPoint.set(cr.target[0], cr.target[1], cr.target[2]);
   G.greenery.update(camera.position, focusPoint, G.voyage ? 1e4 : G.flyH, QUALITY[G.qstate.props].props, until);
+  G.props.update(camera.position, QUALITY[G.qstate.props].props, focusPoint, until);
   G.buildings.update(camera.position, focusPoint, G.high, Math.max(until, performance.now() + 1.5));
   G.props.setWind(t, reducedMotion());
   G.lighting.follow([X, player.h, Z], G.flyH, G.cam.dist, G.qstate.shadow, { heading: player.heading, car: isCar(player.mode) });
