@@ -18,8 +18,9 @@ export const GRAVITY = 9;   // m/s²
 // The arrival sparkle (plan Design calls): `count` particles burst from `low` to `high` m above the place's ground,
 // rise rise[0]..rise[1] m/s with up to `spread` m/s sideways from within `radius` m of the pin, fall under GRAVITY and
 // fade over `life` s. Sizes (world metres) shrink from size[0]..size[1] to `shrink` of that. Colour: the pin colour
-// mixed white[0]..white[1] of the way to white (linear).
-export const SPARKLE = { count: 40, life: 1.2, low: 2, high: 30, rise: [8, 20], spread: 3, radius: 2.5, size: [2.2, 3.6], shrink: 0.35, white: [0.2, 0.6] };
+// mixed white[0]..white[1] of the way to white (linear): only a little, as adding it to the bright daylight ground pales it
+// further (at 0.2..0.6 every colour showed as white).
+export const SPARKLE = { count: 40, life: 1.2, low: 2, high: 30, rise: [8, 20], spread: 3, radius: 2.5, size: [2.2, 3.6], shrink: 0.35, white: [0.06, 0.15] };
 // Car dust (plan Design calls): car and supercar on the ground above `from` x speedMax raise `rate` puffs/s x the speed
 // ratio, from the two rear corners in turn; each grows size[0] -> size[1] m and fades from `alpha` over `life` s,
 // drifting up rise[0]..rise[1] m/s and up to `spread` m/s sideways. Colour: `color` (sRGB).
