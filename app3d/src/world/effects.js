@@ -246,7 +246,7 @@ function makePoints(map, additive) {
   const pts = new THREE.Points(geo, mat);
   pts.name = additive ? 'sparkle' : 'dust-cloud';
   pts.frustumCulled = false;   // the particles move every frame; the bounds are never recomputed
-  pts.renderOrder = additive ? 9 : 4;   // the sparkle with the pins (places.js); dust and cloud after the explorer's sprite (3)
+  pts.renderOrder = additive ? 9 : 4;   // the sparkle with the pins (places.js); dust and cloud after the villagers' far drawings (3)
   pts.visible = false;
   pts.onBeforeRender = fitViewport;
   return pts;
