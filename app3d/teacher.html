@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>홍성 탐험대 · 선생님 화면</title>
+<link rel="stylesheet" href="./src/teacher/teacher.css">
+</head>
+<body>
+<header>
+  <div class="head"><h1>홍성 탐험대 · 선생님 화면</h1><a class="btn line" href="./">탐험대 열기</a></div>
+  <p>읍·면과 게임 방식을 고르고 QR을 만들면, 학생들은 태블릿으로 QR을 찍어 바로 같은 게임에 들어옵니다. 점수와 마친 기록은 순위표에 모입니다.</p>
+</header>
+<main>
+  <section class="card set" aria-labelledby="set-h"><h2 id="set-h">게임 정하기</h2>
+    <h3 id="r-h">읍·면 <small>여러 곳을 고를 수 있습니다</small></h3>
+    <div class="seg" id="r" role="group" aria-labelledby="r-h"></div>
+    <h3 id="g-h">게임 방식 <small>여러 개를 고르면 한 판에서 함께 진행합니다</small></h3>
+    <div class="seg wide-items" id="g" role="group" aria-labelledby="g-h"></div>
+    <h3 id="min-h">제한 시간</h3>
+    <div class="seg" id="min" role="group" aria-labelledby="min-h"></div>
+    <h3 id="x-h">게임 요소 <small>켜고 끌 수 있습니다. 처음에는 두세 개만 켜는 것을 권합니다</small></h3>
+    <div class="seg wide-items" id="x" role="group" aria-labelledby="x-h"></div>
+    <p class="note" id="scope" role="status"></p>
+    <button class="btn" id="make" type="button">QR 만들기</button>
+  </section>
+
+  <div class="side">
+    <section class="card" aria-labelledby="qr-h"><h2 id="qr-h">학생에게 보여 줄 QR</h2>
+      <div id="qrbox">
+        <div id="qr"></div>
+        <p id="sum">먼저 게임을 정하고 QR을 만들어 주세요</p>
+        <p id="code"></p>
+        <input id="link" readonly aria-label="게임 주소">
+        <div class="pair"><button class="btn line" id="copy" type="button" disabled>주소 복사</button><button class="btn line" id="big" type="button">순위표 크게 보기</button></div>
+      </div>
+    </section>
+    <section class="card" aria-labelledby="sig-h"><h2 id="sig-h">수업 신호</h2>
+      <p class="note" id="conn" role="status">QR을 만들면 접속한 학생 수가 여기에 나옵니다.</p>
+      <button class="btn line" id="pause" type="button" disabled>모두 멈춤</button>
+      <button class="btn line" id="ranks" type="button" disabled>실시간 순위 보이기</button>
+      <div class="pair"><select id="area" aria-label="모일 읍·면" disabled></select><button class="btn line" id="gather" type="button" disabled>여기로 모여라</button></div>
+    </section>
+  </div>
+
+  <section class="card ranking" aria-labelledby="rank-h"><h2 id="rank-h">우리 반 순위표</h2>
+    <p class="note" id="st">QR을 만들면 그 게임의 기록이 여기에 모입니다.</p>
+    <ol id="rank"></ol>
+  </section>
+  <p class="note wide foot">학생은 진짜 이름 대신 모둠 이름이나 별명을 적습니다. 계정과 연락처는 받지 않으며, 별명과 점수, 게임 속 위치만 같은 방에 전해집니다.</p>
+</main>
+<script type="module" src="./src/teacher/main.js"></script>
+</body>
+</html>

@@ -12,6 +12,7 @@ export default defineConfig({
   root: here('.'),
   base: './',
   publicDir: here('./public'),
+  input: { main: here('./index.html'), teacher: here('./teacher.html') },   // the game and the teacher's page (학급 접속)
   build: { outDir: here('../dist'), emptyOutDir: true },
   server: { fs: { allow: [repoRoot] } },
 });

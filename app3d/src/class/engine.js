@@ -326,7 +326,7 @@ export function createEngine({ link, play, me, room, now = () => performance.now
   const E = {
     st, link, me, play, missions, hunt, land, opened, goal: null, flags: { M, T, H, Z },
     start, tick, finish, settle, close, reviewQuestions, heard, snapshot, restore,
-    score, lands, parts, times, surprise, lastMinute, progress, done, lost, found, missionsDone, clue, askHint,
+    score, lands, parts, times, count: doneCount, surprise, lastMinute, progress, done, lost, found, missionsDone, clue, askHint,
     offer, question, answer, openBox, pick, greet, riddleFor, riddleAnswer, popAnswer, openChest, ranks, ranksShown, shieldLeft,
     get frozen() { return frozen; }, get skew() { return skew; },
     /** The server's clock against this device's, and the room's start (t0), once known. */

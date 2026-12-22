@@ -317,13 +317,19 @@ export class EffectsLayer {
     this._draw();
   }
 
+  /** The same burst at a spot of the render frame, in `color` (class play's boxes and chests) -> how many particles. */
+  shine(X, Y, Z, color) {
+    if (this._reduced) return 0;
+    this.at[0] = X; this.at[1] = Y; this.at[2] = Z;
+    return burst(this.pool, this.at, this.tint.set(color), this.rng, Math.round(SPARKLE.count * this.scale));
+  }
+
   /** An arrival at `place` (one of PlaceLayer.places) -> how many particles it emitted. */
   sparkle(place) {
     if (this._reduced || !place) return 0;
     const it = this.places?.item(place.id);
     if (!it) return 0;
-    this.at[0] = it.X; this.at[1] = it.groundY; this.at[2] = it.Z;
-    return burst(this.pool, this.at, this.tint.set(it.color), this.rng, Math.round(SPARKLE.count * this.scale));
+    return this.shine(it.X, it.groundY, it.Z, it.color);
   }
 
   /**

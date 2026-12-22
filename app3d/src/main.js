@@ -7,6 +7,9 @@
 // save every 2 s while moving). Since phase 2b this module is the game chunk: boot.js (the page's entry) imports it once
 // the start choice (game/view-choice.js) is the 3D, so the light-2D path never fetches it, Three.js or the world data.
 // Auto quality's frame windows also feed the low-frame-rate card (ui/lite-card.js), which offers the light 2D.
+// Behind a class link (?room=, class/options.js) the same world runs 학급 접속: class/play.js, fetched only then, brings the
+// room, the friends and the class's rules, its own start, 우리 반 and end screens in place of the menu, and only the
+// places of the chosen 읍·면; nothing of it touches this device's own save.
 import * as THREE from 'three';
 import { BOUNDS, M_LON, M_LAT, project, unproject, toRender, fromRender } from './frame.js';
 import { decodeFeatures, decodeBuildings, decodeHomes, terrariumHeight } from './data/decode.js';
@@ -34,7 +37,7 @@ import { createCamera, stepCamera } from './sim/camera.js';
 import { arrivals, nearestVisitable, CAR_REACH, CONTACT } from './sim/arrival.js';
 import { haltCar } from './sim/car.js';
 import { createControls } from './input/controls.js';
-import { loadSession, saveSession, resetSession, startPosition, restoreTravel, MODES } from './game/session.js';
+import { loadSession, saveSession, resetSession, startPosition, restoreTravel, MODES, EXTRA_KEY } from './game/session.js';
 import { ferryDocks, startVoyage, advanceVoyage } from './game/ferry.js';
 import { createHud } from './ui/hud.js';
 import { createMinimap } from './ui/minimap.js';
@@ -54,6 +57,9 @@ import { createMapDialog, MAP_KINDS } from './ui/county-map.js';
 import { createThumbs } from './ui/thumbs.js';
 import { writeSave } from './game/files.js';
 import { PLACES } from '#game/content.js';
+import { classLink } from './class/options.js';
+import { playPlaces } from './class/plan.js';
+import { STORAGE_KEY } from '#game/core.js';
 import { districtAt, distance, canVisit } from '#game/geography.js';
 import { RoadNavigator } from '#game/navigation.js';
 import { WaterGuard, blocksWater } from '#game/water.js';
@@ -89,12 +95,19 @@ const HINT = '왼쪽을 누른 채 끌면 움직여요. 오른쪽을 끌면 화�
 const SPEEDS = [0.75, 1, 1.4];
 const FINE_POINTER = matchMedia('(pointer: fine)');
 
+const CLASS = classLink(location.search);   // {room, regs, …} behind a class link, else null
+const classCode = CLASS && Promise.all([import('./class/play.js'), import('./ui/class.css')]);
+
 // localStorage can be missing or throw (private mode, blocked site data): fall back to memory for this run
-const storage = (() => {
-  try { const s = window.localStorage; s.getItem('x'); return s; } catch {}
-  const m = new Map();
-  return { memory: true, getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { m.set(k, String(v)); } };
-})();
+const memoryStore = () => { const m = new Map(); return { memory: true, getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { m.set(k, String(v)); } }; };
+const device = (() => { try { const s = window.localStorage; s.getItem('x'); return s; } catch { return memoryStore(); } })();
+// a class starts everyone alike and leaves this device's own progress alone: a save in memory that takes over only the
+// device's sound, motion and picture settings
+const storage = CLASS ? (() => {
+  const s = memoryStore(), take = (key, names) => { try { const v = JSON.parse(device.getItem(key)); s.setItem(key, JSON.stringify(Object.fromEntries(names.filter((n) => n in v).map((n) => [n, v[n]])))); } catch { /* nothing kept here yet */ } };
+  take(STORAGE_KEY, ['sound', 'music', 'volume', 'motion', 'voiceURI']); take(EXTRA_KEY, ['camera', 'time', 'quality']);
+  return s;
+})() : device;
 
 const hud = createHud(document, {
   onMode: (m) => chooseMode(m), onCamera: () => toggleCamera(),
@@ -104,12 +117,12 @@ const hud = createHud(document, {
   onTurn: (side) => { if (live() && isCar(G.player.mode)) { clearTarget(); G.turn = side; } },   // as the stick: no stale target
   onTalk: () => talk(), onFerry: () => ferry(), onVisit: () => visit(),
   onMap: () => { if (live() && !G.ctl.paused()) G.ctl.open('map'); },   // the minimap: 홍성군 전체 지도
-  onHome: () => { if (live() && !G.ctl.paused()) G.ctl.open('menu'); },
-  onJournal: () => { if (live() && !G.ctl.paused()) G.ctl.open('menu', { tab: 'journal' }); },   // the discovery chip
+  onHome: () => { if (live() && !G.ctl.paused()) G.ctl.open(CLASS ? (G.klass.E.st.over ? 'end' : 'klass') : 'menu'); },
+  onJournal: () => { if (live() && !G.ctl.paused()) G.ctl.open(CLASS ? 'klass' : 'menu', { tab: 'journal' }); },   // the discovery chip
   onGuide: (id) => { if (live() && id) G.ctl.goTo(id); },
   onMissionOpen: () => { if (live()) { G.ctl.dayTick(Date.now()); refreshMission(); } },   // a new KST day refreshes the card
-  onReload: () => { if (G) G.extra.quality = 'low'; rememberQuality(storage, 'low'); location.reload(); },   // the pagehide save must not undo it
-}, { storage });
+  onReload: () => { if (G) G.extra.quality = 'low'; rememberQuality(device, 'low'); location.reload(); },   // the pagehide save must not undo it
+}, { storage: device });
 hud.layout(innerWidth, innerHeight);   // the mission card's fold for this screen shape (hongseong-hud-v1), before boot
 hud.placeCredit(innerWidth > 720 && FINE_POINTER.matches);
 
@@ -211,8 +224,8 @@ async function boot() {
   const water = createWater(scene, lakeLevels);
 
   await step('건물을 세우는 중');
-  const mapped = mappedPlaces(PLACES);
-  const placePoints = mapped.map((p) => { const [x, y] = project([p.lon, p.lat]); return { x, y }; });
+  const everywhere = mappedPlaces(PLACES), mapped = CLASS ? playPlaces(everywhere, CLASS.regs) : everywhere;
+  const placePoints = everywhere.map((p) => { const [x, y] = project([p.lon, p.lat]); return { x, y }; });
   const buildings = new Buildings(scene, field, buildingList, features, placePoints, { low, homes });
   const collider = buildings.collider;
 
@@ -230,11 +243,11 @@ async function boot() {
   const services = { field, navigator, water: waterGuard, waterY: waterSurface(waterGuard, lakeLevels), graph, collider, bounds: MOVE_BOUNDS };
 
   await step('나무와 가로등을 심는 중');
-  const villagers = buildNpcs(places, navigator);
+  const villagers = buildNpcs(places, navigator).filter((n) => !CLASS || CLASS.regs.includes(n.district));
   const props = new Props(scene, field, features, collider, graph, QUALITY[qstate.props].props, { hole: buildings.hole, townRings: buildings.townRings });
   const greenery = new Greenery(scene, field, createGreenery({
     field, density: props.density, clearance: roadClearance(features, { all: true }).clearance, collider, isWater: props.isWater, edges: graph.edges, widths: ROAD_WIDTH,
-    homes: [...homes, ...buildingList.filter((b) => b.ring.length >= 4)], keep: [...places.map((p) => [p.x, p.y]), ...villagers.map((n) => n.point)],
+    homes: [...homes, ...buildingList.filter((b) => b.ring.length >= 4)], keep: [...placePoints.map((p) => [p.x, p.y]), ...villagers.map((n) => n.point)],
   }), { wind: props.wind, hole: buildings.hole, budget: QUALITY[qstate.props].props });
 
   await step('탐험가와 탈것을 준비하는 중');
@@ -255,7 +268,8 @@ async function boot() {
   const cam = createCamera(extra.camera);
   const byId = new Map(places.map((p) => [p.id, p]));
   const minimap = createMinimap($('minimap-canvas'), { image: MINIMAP_IMAGE, world: { w: W, h: H }, places, found: () => state.discovered });
-  const docks = ferryDocks(waterGuard, byId.get('namdang').point, byId.get('tourmap-jukdo').point);
+  const pierAt = (id) => { const p = everywhere.find((q) => q.id === id); return project([p.lon, p.lat]); };
+  const docks = ferryDocks(waterGuard, pierAt('namdang'), pierAt('tourmap-jukdo'));
 
   // the 2D sounds and voice (P4 / P13): heard from the first key or pointer press; the Narrator's change flips every
   // read-aloud button back when the speech ends (P25). Their errors (after a press, often in a dialog) top it (M4)
@@ -282,16 +296,20 @@ async function boot() {
   G.view = controls.read().view;   // live object: the camera eases userYaw in follow mode
 
   // dialogs pause the simulation; closing resumes play. Story-only places (no point) open their story on goTo (P19)
-  const ctl = G.ctl = createController({ state, places, stories: PLACES.filter((p) => p.remote), services: controllerServices(), save, sound, narrator });
+  const ctl = G.ctl = createController({ state, places, stories: CLASS ? [] : PLACES.filter((p) => p.remote), services: controllerServices(), save, sound, narrator });
   const changed = () => { refreshStats(); refreshMission(); save(); };
+  const shell = { root: $('app'), returnFocus: canvas, onClose: () => ctl.close(), ctl };
+  const klass = G.klass = CLASS ? (await classCode)[0].createClassPlay({
+    G, link: CLASS, hud, shell, notify, teleport, settings: settingsView, setting: applySetting, budget: () => G.qstate.props, reduced: () => reducedMotion(),
+    landed: () => { if (G.voyage) { G.voyage = null; hud.setVoyage(null); setPlayerMode(player, 'walk', services); } },
+  }) : null;
   G.dialog = createPlaceDialog(document, {
     root: $('app'), returnFocus: canvas, getState: () => state, onChange: () => { refreshStats(); save(); },
-    onGo: (p) => ctl.goTo(p.id), onJournal: () => ctl.open('menu', { tab: 'journal' }), onClose: () => ctl.close(),
-    onAnswer: (r) => (r.correct ? notify('정답!', r.coins ? `+${r.coins}금화` : '복습 완료', 'ok') : notify('다시 생각해 봐요', '', 'danger')),
+    onGo: (p) => ctl.goTo(p.id), onJournal: () => ctl.open(CLASS ? 'klass' : 'menu', { tab: 'journal' }), onClose: () => ctl.close(), game: klass?.game,
+    onAnswer: (r) => (r.correct ? notify('정답!', klass ? (r.gain ? `+${r.gain}점` : '') : r.coins ? `+${r.coins}금화` : '복습 완료', 'ok') : klass ? notify('아쉬워요', '', 'danger') : notify('다시 생각해 봐요', '', 'danger')),
     sound: ctl.sound, narrator: ctl.narrator,   // P21: one wiring point for GameAudio / Narrator
   });
   // the controller's npc, ferry, help, about and qr dialogs (P26: 자료 출처 is the help at its sources tab)
-  const shell = { root: $('app'), returnFocus: canvas, onClose: () => ctl.close(), ctl };
   G.panels = {
     npc: createNpcDialog(document, { ...shell, getState: () => state, places, frame: (n) => npcLayer.frame(n), changed }),
     // 배 타고 출발: the queued arrivals are dropped (they would pause the boarding, M2), then the boat leaves
@@ -300,6 +318,7 @@ async function boot() {
     about: createAboutDialog(document, shell),
     qr: createQrDialog(document, { ...shell, toast: (m) => hud.toast(m) }),
     lite: createLiteCard(document, { ...shell, lite: leaveForLite }),   // the low-frame-rate card (spec §9)
+    ...klass?.panels,   // join, klass, pop, end, and the villagers' talk in place of the one above
   };
   unlockOnPress(window, sound, () => state);
   document.addEventListener('click', (e) => { if (e.target.closest?.('button')) sound.press(); });   // the 2D click on every button
@@ -312,7 +331,7 @@ async function boot() {
   });
   // 홍성군 전체 지도 with 장소 찾기 and 주변 찾기 (P23): the controller's map, search and nearby kinds
   G.mapDialog = createMapDialog(document, {
-    root: $('app'), returnFocus: canvas, places, districts: world.districts, image: minimap.image || MINIMAP_IMAGE,
+    root: $('app'), returnFocus: canvas, places, list: CLASS ? places : undefined, districts: world.districts, image: minimap.image || MINIMAP_IMAGE,
     getState: () => state, player: () => player, where: whereLabel, reachable, ctl, onClose: () => ctl.close(),
   });
 
@@ -351,7 +370,7 @@ async function boot() {
   hud.loading('첫 화면을 그리는 중', 1);
   G.booted = true;
   G.hintPending = true;   // the controls hint waits until the title closes into play
-  ctl.open('menu', { title: true, fresh });   // the title: paused, the world renders behind it
+  if (klass) klass.begin(); else ctl.open('menu', { title: true, fresh });   // the title: paused, the world renders behind it
   start();
 }
 
@@ -386,6 +405,7 @@ function frame(now) {
 // sound start) but is seen MOMENT ms later, as it covers both; until it is there the world is drawn at the full rate.
 const MOMENT = 900;
 function arrived(place) {
+  if (G.klass && !G.klass.arrive(place)) return;   // a class: nothing to try there now, so no dialog in the way
   G.effects.sparkle(place); G.actors.cheer();
   G.arriving = true; G.momentUntil = G.last + MOMENT + 300;
   try { G.ctl.onArrive(place, true); } finally { G.arriving = false; }
@@ -393,7 +413,7 @@ function arrived(place) {
 
 function tick(dt, t, still = dt) {
   const { player, field, camera } = G;
-  if (!G.ctl.paused()) simulate(dt);
+  if (!G.ctl.paused() && !G.klass?.frozen) simulate(dt);
 
   // camera
   const cr = stepCamera(G.cam, player, dt, G.view, field);
@@ -412,7 +432,7 @@ function tick(dt, t, still = dt) {
   G.post.current.setSpeed(G.speedFx);
   hud.compass(G.cam.yaw);
   hud.speed(player.speed, gaugeMax(), G.voyage ? 'boat' : player.mode);
-  G.minimap.draw(player, G.travel.target || G.missionPoint, G.cam.yaw);
+  G.minimap.draw(player, G.travel.target || G.missionPoint, G.cam.yaw, G.klass?.minimapFriends);
 
   // actors and world layers
   G.actors.update(player, cr, still, t, field);
@@ -433,6 +453,7 @@ function tick(dt, t, still = dt) {
   G.sky.update(camera.position, t);
   G.water.update(t);
   updateTapRing(dt);
+  G.klass?.frame(still, t, camera, cr);
 
   G.renderer.info.reset();
   G.post.current.render(dt, t);
@@ -509,7 +530,7 @@ function controllerServices() {
     holdReach: (place) => holdHere(place),
     ferryLeg: () => { const p = G.player, opt = ferryOption(); return G.voyage || isFlying(p.mode) || p.pending || opt === 'back' ? null : opt === 'out' ? 'board' : 'dock'; },
     toDock: () => { setTarget(G.docks.namdang, null, true); hud.toast(FERRY_HINT); },
-    missionContext: () => ({ player: G.player, navigator: G.navigator }),
+    missionContext: () => (CLASS ? null : { player: G.player, navigator: G.navigator }),   // a class has its own missions
     announce: (place) => {
       if (G.announcedAt === G.last) return;   // several places entered in one step: one notice
       G.announcedAt = G.last;
@@ -560,6 +581,7 @@ function ferryOption() {
   const p = G.player;
   if (G.voyage || isFlying(p.mode) || p.pending) return null;
   const at = [p.x, p.y], jukdo = G.byId.get('tourmap-jukdo');
+  if (!jukdo) return null;   // a class without 서부면 has no place on either side
   if (distance(at, G.docks.namdang) < 150) return 'out';
   if (distance(at, jukdo.point) < 650 && !G.waterGuard.blocked(at)) return 'back';
   return null;
@@ -660,6 +682,7 @@ function applyQuality(next) {
   G.post.current.bloom.enabled = next.bloom;
   if ((next.shadow > 0) !== (prev.shadow > 0)) {
     G.renderer.shadowMap.enabled = G.lighting.sun.castShadow = G.actors.sunShadow = G.npcLayer.sunShadow = next.shadow > 0;
+    G.klass?.setShadow(next.shadow > 0);
     if (!(next.shadow > 0)) { G.lighting.sun.shadow.map?.dispose(); G.lighting.sun.shadow.map = null; }
   }   // a new shadow map size is applied by lighting.follow
   if (next.props !== prev.props) { G.terrain.setLod(QUALITY[next.props].terrainLod); G.effects.setQuality(next.props); }
@@ -683,6 +706,7 @@ function applyMotion() {
   const r = reducedMotion();
   G.actors.reduced = G.placeLayer.reduced = G.npcLayer.reduced = G.effects.reduced = r;
   document.documentElement.classList.toggle('reduce-motion', r);
+  G.klass?.setReduced(r);
 }
 function settingsView() {
   const s = G.state;
@@ -751,7 +775,7 @@ function autoQuality() {
   G.fps = Math.round(1000 / med);
   hud.setFps(G.fps);
   if (document.hidden) return;
-  if (G.slow.sample(times, med, G.qstate) && !G.ctl.paused() && G.panels.lite.due()) G.ctl.open('lite');
+  if (G.slow.sample(times, med, G.qstate) && !CLASS && !G.ctl.paused() && G.panels.lite.due()) G.ctl.open('lite');
   if (times.length < 2) return;   // a very slow device still steps down every few seconds
   applyQuality(nextQuality(G.qstate, med));
 }
@@ -824,6 +848,7 @@ function action(a) {
 // ---------- HUD text, stats, saving
 function refreshStats() {
   if (!G) return;
+  if (G.klass) { G.klass.refreshStats(); return; }
   const ids = new Set(G.places.map((p) => p.id));
   hud.setStats({ coins: G.state.coins, found: G.state.discovered.filter((id) => ids.has(id)).length, total: G.places.length });
 }
@@ -845,7 +870,7 @@ function refreshHud() {
 // the mission card and the minimap's mission pin
 function refreshMission() {
   if (!G) return;
-  const view = missionView(G.state, G.places);
+  const view = G.klass ? G.klass.card() : missionView(G.state, G.places);
   hud.setMission(view);
   G.missionPoint = view.target ? G.byId.get(view.target.id)?.point || null : null;
 }
@@ -859,6 +884,18 @@ function gaugeMax() {
 function save() {
   if (!G || G.resetting) return;
   saveSession(storage, G.state, G.extra, G.player, G.voyage);
+}
+
+// put the player (walking) at a game-frame point, on dry land outside buildings, camera snapped
+function teleport(x, y) {
+  if (G.voyage) return false;
+  const [px, py] = startPosition({ locations: { county: unproject([x, y]) } }, { water: G.waterGuard, collider: G.collider, bounds: G.world.bounds, start: G.world.start });
+  Object.assign(G.player, { mode: 'walk', pending: null, x: px, y: py, h: G.field.renderY(px, py), vx: 0, vy: 0, speed: 0, alt: 0, bank: 0, climb: 0, turnRate: 0, hint: null, route: null, routeKey: null, car: null });
+  G.extra.travel = 'walk';
+  clearTarget(); G.cam.tx = null; G.held.clear();
+  arrivals(G.places, [px, py], [px, py], G.held, 'walk', G.collider);
+  hud.setMode('walk'); save();
+  return [px, py];
 }
 
 // ---------- ready: exposed once the first frame has rendered
@@ -881,17 +918,7 @@ function ready() {
     ctl: G.ctl,
     menu: G.menu,
     get effects() { return G.effects; },   // read-only: the particle layer (effects.live) for the smoke
-    // debug/smoke hook: put the player (walking) at a game-frame point, on dry land outside buildings, camera snapped
-    teleport: (x, y) => {
-      if (G.voyage) return false;
-      const [px, py] = startPosition({ locations: { county: unproject([x, y]) } }, { water: G.waterGuard, collider: G.collider, bounds: G.world.bounds, start: G.world.start });
-      Object.assign(G.player, { mode: 'walk', pending: null, x: px, y: py, h: G.field.renderY(px, py), vx: 0, vy: 0, speed: 0, alt: 0, bank: 0, climb: 0, turnRate: 0, hint: null, route: null, routeKey: null, car: null });
-      G.extra.travel = 'walk';
-      clearTarget(); G.cam.tx = null; G.held.clear();
-      arrivals(G.places, [px, py], [px, py], G.held, 'walk', G.collider);
-      hud.setMode('walk'); save();
-      return [px, py];
-    },
+    teleport,   // debug/smoke hook, and class play's start and 「여기로 모여라」
     world: G,
     info: () => ({
       buildings: G.buildings.rings.length,

@@ -9,9 +9,9 @@ export const OUTFIT_COLORS = Object.fromEntries(Object.keys(OUTFIT_FILTERS).filt
 /** a + (b - a) * k, channel by channel, on 0xrrggbb colours. */
 export const mixHex = (a, b, k) => [16, 8, 0].reduce((o, s) => o | (Math.round(((a >> s) & 255) + (((b >> s) & 255) - ((a >> s) & 255)) * k) << s), 0);
 
-/** The palette slots outfit `id` repaints over `palette`; {} for 'default' and anything unknown. */
+/** The palette slots outfit `id` (or a plain 0xrrggbb: class play's clothes) repaints over `palette`; {} for 'default' and anything unknown. */
 export function outfitColors(id, palette) {
-  const main = Object.hasOwn(OUTFIT_COLORS, id) ? OUTFIT_COLORS[id] : null;
+  const main = typeof id === 'number' ? id : Object.hasOwn(OUTFIT_COLORS, id) ? OUTFIT_COLORS[id] : null;
   if (main === null) return {};
   const out = {
     vest: main, vestDark: mixHex(main, 0x000000, 0.28), scarf: mixHex(main, 0xffffff, 0.42), scarfDark: mixHex(main, 0x000000, 0.1), band: mixHex(main, 0x000000, 0.42),

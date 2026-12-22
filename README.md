@@ -23,6 +23,13 @@ node app3d/tests/smoke.mjs   # 빌드 뒤 브라우저 점검 (Playwright·Chrom
 - 주소 끝에 `?view=3d`를 붙이면 기억한 선택을 지우고 3D판으로 열어요.
 - 두 판은 같은 주소 아래에 있어서 같은 브라우저의 탐방 기록을 함께 써요.
 
+함께 탐방(학급 접속):
+
+- 선생님이 `/teacher.html`에서 읍·면, 게임 방식, 시간을 고르고 `QR 만들기`를 누르면 학생들이 QR로 같은 방에 들어와요. 방식과 점수 규칙은 충남 디오라마와 같아요.
+- 학생은 별명이나 모둠 이름(6자까지)과 캐릭터만 골라요. 로그인이나 실명은 받지 않아요. 위치·점수·깃발은 충남 디오라마와 같은 Firebase 프로젝트를 거쳐 같은 방에만 전해져요.
+- 주소에 `room`이 없으면 지금까지처럼 혼자 탐방하고, 그 기록은 함께 탐방과 섞이지 않아요.
+- 점검: `node app3d/tests/class-smoke.mjs`(가짜 서버로 학생 두 화면과 선생님 화면을 함께 열어요). QR 그림은 qrcode-generator(Kazuhiko Arase, MIT)로 만들어요.
+
 배포: `main`에 합치면(merge) 공개 사이트가 바뀌어요. GitHub Pages와 Vercel이 `dist/`를 배포해요. 자세한 내용은 `DEPLOYMENT.md`에 있어요.
 
 ---

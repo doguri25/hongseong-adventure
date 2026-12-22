@@ -1,0 +1,174 @@
+// The browser check of class play (학급 접속): a teacher's page and two students on the built site (dist/), against the
+// stand-in for the class services (fake-rtdb.mjs), so nothing leaves this machine.
+//   npm run build && SMOKE_OUT=<dir> SMOKE_ONLY=lesson,modes,phone,land,tablet node app3d/tests/class-smoke.mjs
+// lesson: 선생님 화면 → QR → both come in, see each other, greet, open a chest together, stamp, talk to a villager, are
+// stopped, called together, one reloads and one leaves, the end and the ranking. modes: 보물찾기 and 땅 뺏기 in one game.
+// phone, land, tablet: the start, HUD, 우리 반 and end on a phone (both ways round) and a tablet; phone also the teacher's page. Exit code 1 when a check failed.
+import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath } from 'node:url'; import { createRequire } from 'node:module';
+import { start } from './fake-rtdb.mjs';
+const require = createRequire(import.meta.url), { chromium } = (() => { try { return require('playwright'); } catch { return createRequire('/opt/')('playwright'); } })();
+
+const DIST = path.resolve(fileURLToPath(import.meta.url), '../../../dist'), SUB = '/hongseong-adventure/', OUT = process.env.SMOKE_OUT || path.join(process.cwd(), 'class-smoke');
+const ONLY = (process.env.SMOKE_ONLY || 'lesson,modes,phone,land,tablet').split(',');
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.glb': 'model/gltf-binary' };
+const site = http.createServer((q, r) => {
+  let p = decodeURIComponent(q.url.split('?')[0]); if (p.startsWith(SUB)) p = p.slice(SUB.length); if (!p || p.endsWith('/')) p += 'index.html';
+  const f = path.join(DIST, p); if (!f.startsWith(DIST) || !fs.existsSync(f)) { r.writeHead(404).end(); return; }
+  r.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(r);
+}).listen(0);
+const BASE = `http://localhost:${site.address().port}${SUB}`;
+fs.mkdirSync(OUT, { recursive: true });
+let ok = 0; const failed = [];
+const check = (good, text) => { if (good) { ok++; console.log('ok   ' + text); } else { failed.push(text); console.log('FAIL ' + text); } };
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (f, ms = 15000) => { const end = Date.now() + ms; for (;;) { const v = await f(); if (v || Date.now() > end) return v; await wait(200); } };
+const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const errors = [], seenErrors = new Set(), report = (e) => { if (!seenErrors.has(e)) { seenErrors.add(e); errors.push(e); } };
+async function page(db, name, url, options) {
+  const c = await browser.newContext({ locale: 'ko-KR', ...options });
+  await c.addInitScript((n) => { globalThis.__HS_NET = n; }, db.net);
+  const p = await c.newPage(); p.name = name;
+  p.on('pageerror', (e) => report(`${name}: ${e.stack || e}`)); p.on('console', (m) => { if (m.type() === 'error' && !/WebGL|GPU|404/.test(m.text())) report(`${name}: ${m.text().slice(0, 300)}`); });
+  await p.goto(url); return p;
+}
+const ready = (p) => p.waitForFunction(() => window.__hs3d?.ready, null, { timeout: 150000, polling: 300 });
+const shot = (p, n) => p.screenshot({ path: path.join(OUT, n + '.png') });
+const inGame = (p, f, a) => p.evaluate(`(${f})(window.__hs3d.world, window.__hs3d.world.klass, ${JSON.stringify(a ?? null)})`);
+async function join(p, name, kind = 0, color = 3) { await p.click(`[data-kind="${kind}"]`); await p.click(`[data-color="${color}"]`); await p.fill('#join-name', name); await p.click('#join-go'); await p.waitForFunction(() => window.__hs3d.world.klass.E.st.on); }
+const closeKlass = async (p) => { if (await p.isVisible('#klass-done')) await p.click('#klass-done'); };
+const idle = (p) => p.waitForFunction(() => !window.__hs3d.world.ctl.paused(), null, { timeout: 20000 });
+async function storyToQuiz(p) { for (let i = 0; i < 12; i++) { if (await p.isVisible('#to-quiz')) { await p.click('#to-quiz'); break; } if (await p.isVisible('#next-page')) await p.click('#next-page'); await wait(150); } }
+/** Walks to a place that fits, opens it, answers (right or wrong) and goes on -> the place's name and index. */
+async function visit(p, right, pick = '(G, K, p) => true') {
+  const place = await inGame(p, `(G, K) => { const fits = ${pick}, p = G.places.find((p) => p.pages?.length && K.E.offer(p).ok && !K.game.read(p) && fits(G, K, p)); window.__hs3d.closeDialogs(); window.__hs3d.teleport(p.x + 24, p.y + 24); window.__hs3d.openPlace(p.id); return { id: p.id, name: p.name, index: p.index, area: p.area }; }`);
+  await wait(400); await storyToQuiz(p);
+  const n = await inGame(p, '(G, K, a) => { const q = K.game.quiz(G.places.find((p) => p.id === a.id)); return q.options.findIndex((o) => o.ok === a.right); }', { id: place.id, right });
+  await p.click(`#place-dialog .options button >> nth=${n}`); await wait(250);
+  place.said = await p.textContent('#quiz-feedback');
+  return place;
+}
+const overlaps = (p, ids) => p.evaluate((ids) => {
+  const boxes = ids.map((s) => [s, document.querySelector(s)]).filter(([, n]) => n && n.getClientRects().length && getComputedStyle(n).visibility !== 'hidden').map(([s, n]) => [s, n.getBoundingClientRect()]), out = [];
+  for (let i = 0; i < boxes.length; i++) { const [a, r] = boxes[i]; if (r.left < -1 || r.top < -1 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1) out.push(a + ' leaves the screen'); for (const [b, q] of boxes.slice(i + 1)) if (r.left < q.right - 1 && q.left < r.right - 1 && r.top < q.bottom - 1 && q.top < r.bottom - 1) out.push(a + ' on ' + b); }
+  return out;
+}, ids);
+const HUD = ['.hud-tl .home', '.stats', '.cls-emotes', '#mission', '#minimap', '#visit', '#mode-btn'];
+
+async function lesson() {
+  const db = await start(), T = await page(db, 'teacher', BASE + 'teacher.html', { viewport: { width: 1280, height: 900 } });
+  check(await T.textContent('#scope').then((t) => t.startsWith('홍성읍 안의 장소만')), 'the teacher page opens with 홍성읍 and 미션 탐방 chosen');
+  await T.click('#r [data-v="홍성읍"]'); check(await T.getAttribute('#r [data-v="홍성읍"]', 'aria-pressed') === 'true', 'the last 읍·면 cannot be switched off');
+  await T.click('#r [data-v="홍북읍"]'); await T.click('#g [data-v="t"]'); await T.click('#x [data-v="q"]'); await T.click('#x [data-v="e"]'); await T.click('#make');   // no 돌발 퀴즈 or 깜짝 임무: they come at chance times
+  const link = await T.inputValue('#link'), q = new URL(link).searchParams, room = q.get('room');
+  check(link.startsWith(BASE + '?') && q.get('g') === 'mt' && q.get('r') === '홍성읍,홍북읍' && /^HS[A-Z2-9]{5}$/.test(room) && !q.get('x').includes('q'), 'QR 만들기 makes the class link ' + decodeURIComponent(link.slice(BASE.length)));
+  check(await T.locator('#qr svg path').count() > 0 && (await T.textContent('#sum')) === '홍성읍·홍북읍 · 미션 탐방 + 도장 모으기 · 15분', 'the QR and the summary line stand beside it');
+  await shot(T, 'teacher-1');
+
+  const A = await page(db, 'A', link, { viewport: { width: 1280, height: 720 } });
+  await A.evaluate(() => localStorage.setItem('hongseong-adventure-v1', JSON.stringify({ version: 1, coins: 777, discovered: ['library'], startedAt: 1 })));
+  await A.reload(); const B = await page(db, 'B', link, { viewport: { width: 640, height: 400 } });
+  await Promise.all([ready(A), ready(B)]);
+  check(await A.isVisible('#join-panel') && !(await A.isVisible('#menu-dialog')), 'the link opens at 우리 반 탐험대 들어가기, not the menu');
+  await A.keyboard.press('Escape'); check(await A.isVisible('#join-panel') && await A.isDisabled('#join-go'), 'it cannot be closed, and needs a name');
+  await A.fill('#join-name', '하늘바다구름별'); check((await A.inputValue('#join-name')).length === 6, 'a name has six letters at most');
+  await shot(A, 'join'); await join(A, '하늘', 0, 3); await join(B, '바다', 2, 5);
+  const g = await inGame(A, '(G, K) => ({ areas: [...new Set(G.places.map((p) => p.area.replace("홍성군 ", "")))].sort(), n: G.places.length, missions: K.E.missions.length, chests: K.things.chests.length, boxes: K.things.boxes.length, picks: K.things.picks.length, coins: G.state.coins, wet: [...K.things.chests, ...K.things.boxes, ...K.things.picks].filter((o) => G.services.water.blocked([o.x, o.y]) || G.services.collider.blocked(o.x, o.y, 2)).length })');
+  check(g.areas.join() === '홍북읍,홍성읍' && g.n > 40, `only the places of the two 읍 are asked about (${g.n})`);
+  check(g.missions === 5 && g.chests >= 6 && g.boxes >= 40 && g.picks >= 80 && !g.wet, `five missions, ${g.chests} chests, ${g.boxes} boxes and ${g.picks} 특산물 lie about, none in water or a wall`);
+  check(g.coins === 0, 'the class starts everyone alike (the device keeps its own coins)');
+  await wait(400); check(await A.isVisible('#klass-panel') && (await A.locator('#klass-body .cls-list li').count()) === 5, '우리 반 opens with the missions'); await shot(A, 'klass');
+  await A.click('#klass-tab-how'); await shot(A, 'klass-how'); await A.click('#klass-tab-settings'); await shot(A, 'klass-settings');
+  await closeKlass(A); await closeKlass(B); await idle(A); await idle(B);
+  check(!!(await until(async () => /지금 2명이/.test(await T.textContent('#conn')))), 'the teacher sees two people there: ' + await T.textContent('#conn'));
+
+  // together
+  const at = await inGame(A, '(G) => [G.player.x, G.player.y]'); await inGame(B, '(G, K, a) => window.__hs3d.teleport(a[0] + 45, a[1] - 25)', at);
+  const seen = await until(() => inGame(A, '(G, K) => { const f = [...K.presence.friends.values()][0]; return f && f.shown && Math.hypot(f.x - G.player.x, f.y - G.player.y) < 90 ? { n: f.n, c: f.c } : null; }'), 20000);
+  check(seen?.n === '바다' && seen.c === 25, 'A sees 바다 the raccoon in green-blue beside them'); check(await A.locator('.cls-tag:not([hidden])').count() === 2, 'both names stand over the heads');
+  check((await inGame(A, '(G, K) => K.minimapFriends.length')) === 1, 'and the friend is a dot on the small map');
+  await B.click('[data-emote="3"]'); check(!!(await until(async () => (await A.textContent('.cls-tags')).includes('여기야!'), 9000)), '「여기야!」 shows over the friend'); await shot(A, 'together');
+  const chest = await inGame(A, '(G, K) => { const c = K.things.chests[0]; window.__hs3d.teleport(c.x + 22, c.y + 8); return [c.x, c.y, c.key]; }');
+  check(!!(await until(async () => (await A.textContent('#toast')).includes('친구와 둘이'), 15000)), 'a chest tells a lone explorer to call a friend'); await shot(A, 'chest-1');
+  await inGame(B, '(G, K, c) => window.__hs3d.teleport(c[0] - 22, c[1] + 8)', chest);
+  const both = await until(async () => { const [a, b] = [await inGame(A, '(G, K) => K.E.st.pts'), await inGame(B, '(G, K) => K.E.st.pts')]; return a >= 100 && b >= 100 && [a, b]; }, 25000);
+  check(!!both, `two beside the chest open it, 100 points each (${both})`); await shot(A, 'chest-2');
+
+  // a stamp, a flag, the class goal, a miss
+  const one = await visit(A, true); check(one.said.startsWith('정답이에요! +'), `a right answer at ${one.name}: "${one.said.slice(0, 60)}"`); await shot(A, 'quiz'); await A.click('#continue-walk'); await idle(A);
+  check(!!(await until(() => db.at(`rooms/${room}/flags/p${one.index}`) || Object.keys(db.at(`rooms/${room}/flags`) || {}).length)), 'the first in the class plants a flag there');
+  check(!!(await until(async () => (await A.textContent('#found-btn')).replace(/\s+/g, ' ').includes('도장 1 · 반 1/'), 6000)), 'the HUD counts the stamp and the class goal: ' + (await A.textContent('#found-btn')).trim()); await wait(700); await shot(A, 'flag');
+  const two = await visit(A, false); check(two.said.startsWith('아쉬워요.'), `a wrong answer at ${two.name} is told kindly`); await A.click('#continue-walk'); await idle(A);
+  check((await inGame(A, '(G, K, id) => K.E.offer(G.places.find((p) => p.id === id)).ok', two.id)) === false, 'and that place cannot be tried again');
+  check(!!(await until(async () => /하늘\s*\d+점/.test(await T.textContent('#rank')) && /바다/.test(await T.textContent('#rank')), 9000)), 'the teacher\'s ranking shows both with their points');
+
+  // a villager
+  const pts = await inGame(A, '(G, K) => { const s = K.E.score(); G.ctl.open("npc", { npc: G.npcLayer.npcs[0] }); return s; }'); await A.waitForSelector('#npc-quiz'); await shot(A, 'npc');
+  await A.click('#npc-quiz'); const r = await inGame(A, '(G, K) => K.panels.npc.question.options.findIndex((o) => o.ok)'); await A.click(`#npc-panel .options button >> nth=${r}`); await A.click('#npc-done');
+  check((await inGame(A, '(G, K) => K.E.score()')) === pts + 30, 'a villager\'s hello is worth 10 and the question 20');
+
+  // the teacher's signals
+  await T.click('#pause'); check(!!(await until(() => A.isVisible('#class-freeze'))) && !!(await until(() => B.isVisible('#class-freeze'))), '모두 멈춤 covers both screens'); await shot(A, 'frozen');
+  const left = await inGame(A, '(G, K) => K.E.st.left'); await A.keyboard.down('w'); await wait(1500); await A.keyboard.up('w');
+  check(Math.abs((await inGame(A, '(G, K) => K.E.st.left')) - left) < 0.6 && await A.evaluate(() => document.getElementById('app').inert), 'the clock stands and nothing behind can be pressed');
+  await T.click('#pause'); check(!!(await until(async () => !(await A.isVisible('#class-freeze')))), '다시 시작 takes it away');
+  await T.selectOption('#area', '홍북읍'); await T.click('#gather');
+  check(!!(await until(() => inGame(A, '(G) => { const p = G.places.find((p) => p.name === "홍북읍 행정복지센터"); return p && Math.hypot(p.x - G.player.x, p.y - G.player.y) < 400; }'))), '여기로 모여라 brings A to 홍북읍 행정복지센터');
+  await T.click('#ranks'); await wait(300); await T.click('#ranks'); check(!!(await until(async () => /1등/.test(await A.textContent('.cls-tags')) || /1등/.test(await B.textContent('.cls-tags')), 12000)), 'the ranks stand over the heads'); await wait(500); await shot(A, 'gathered');
+
+  // a reload goes on, leaving is seen
+  const before = await inGame(B, '(G, K) => ({ s: K.E.score(), me: K.E.st.name })'); await B.reload(); await ready(B);
+  const after = await inGame(B, '(G, K) => ({ s: K.E.score(), me: K.E.st.name, on: K.E.st.on })'); check(after.on && after.s === before.s && after.me === '바다', `after a reload 바다 goes on with ${after.s} points`);
+  check(!!(await until(() => inGame(A, '(G, K) => K.presence.friends.size === 1'), 12000)), 'and is there again, once');
+  await B.goto('about:blank'); check(!!(await until(() => inGame(A, '(G, K) => K.presence.friends.size === 0'), 12000)), 'someone who leaves is gone from the map');
+  check(!!(await until(async () => /나간 팀 1팀/.test(await T.textContent('#st')), 9000)), 'the teacher sees who left: ' + await T.textContent('#st')); await shot(T, 'teacher-2');
+
+  // the end
+  await inGame(A, '(G, K) => { K.E.st.t0 -= (K.E.st.left - 0.4) * 1000; }'); check(!!(await until(() => A.isVisible('#end-panel'))), 'when the time is up the end opens by itself');
+  for (let i = 0; i < 3 && await A.isVisible('#end-panel .options'); i++) { await A.click('#end-panel .options button >> nth=0'); if (!i) await shot(A, 'review'); await A.click('#end-next'); await wait(200); }
+  check(!!(await until(() => db.scores.length === 1)), 'the result is saved for the class'); check(!!(await until(async () => /우리 반 \d팀 가운데 \d등/.test(await A.textContent('#end-body')))), 'the ranking tells the place in the class'); await shot(A, 'result');
+  await A.click('#end-journal'); check((await A.locator('.cls-journal li').count()) === 1, '탐방 일지 lists the stamped place'); await shot(A, 'journal'); await A.click('#end-back'); await A.click('#end-free'); await idle(A);
+  check(!(await A.isVisible('.cls-emotes')) && /내 점수/.test(await A.textContent('#mission')), 'then the county is free to walk'); await A.click('#home-btn'); check(await A.isVisible('#end-panel'), 'and the home button shows the result again');
+  check(!!(await until(async () => /마친 팀 1팀/.test(await T.textContent('#st')), 14000)), 'the teacher sees who finished');
+  const own = await A.evaluate(() => JSON.parse(localStorage.getItem('hongseong-adventure-v1'))); check(own.coins === 777 && own.discovered.join() === 'library', 'the device\'s own save is as it was');
+  await T.reload(); check(!!(await until(async () => (await T.inputValue('#link')) === link && /하늘/.test(await T.textContent('#rank')), 12000)), 'the teacher page opened again keeps the room and its ranking');
+  await T.click('#big'); await shot(T, 'teacher-3');
+  await db.close();
+}
+
+async function modes() {
+  const db = await start(), link = BASE + '?g=hz&r=' + encodeURIComponent('홍성읍') + '&min=10&x=nofcvpt&room=HSMODES', A = await page(db, 'A', link, { viewport: { width: 1024, height: 768 } }), B = await page(db, 'B', link, { viewport: { width: 480, height: 360 } });
+  await Promise.all([ready(A), ready(B)]); await join(A, '누리', 1, 1); await join(B, '보라', 0, 7); await wait(500);
+  check((await A.textContent('#klass-body')).includes('보물 단서 1 / 5'), '보물찾기: 우리 반 shows the first clue'); await A.click('#klass-hint'); check(!!(await A.locator('#klass-body .speech small').count()), 'and gives a hint'); await shot(A, 'hunt');
+  await closeKlass(A); await closeKlass(B); await idle(A); await idle(B);
+  check(!(await A.isVisible('#mission-go')) && /여기는 어디일까요/.test(await A.textContent('#mission')), 'the mission card keeps the clue and no way there'); await wait(600); await shot(A, 'hunt-hud');
+  const hint = '(G, K, p) => K.E.hunt.find((h) => !K.E.st.got.includes(h)) === p', find = await visit(A, true, hint); check(/보물/.test(find.said), `finding the hidden place: "${find.said.slice(0, 80)}"`); await A.click('#continue-walk');
+  check(!!(await until(() => A.isVisible('#klass-panel'), 9000)) && (await A.textContent('#klass-body')).includes('보물 단서 2 / 5'), 'the next clue comes up by itself'); await closeKlass(A); await idle(A);
+  check(!!(await until(() => inGame(A, '(G, K) => K.E.lands() === 1'), 8000)), '땅 뺏기: the answer also makes the place A\'s land'); check(!!(await until(() => inGame(B, '(G, K) => K.E.land.size === 1'), 8000)), 'B hears of it');
+  const of = (s) => inGame(B, '(G, K, id) => K.E.offer(G.places.find((p) => p.id === id))', s); check((await of(find.id)).ok === false, 'a new flag is guarded: "' + (await of(find.id)).text + '"');
+  await inGame(B, '(G, K) => { for (const o of K.E.land.values()) o.t = Date.now() - 61000; }'); const took = await visit(B, true, `(G, K, p) => p.id === ${JSON.stringify(find.id)}`); await B.click('#continue-walk');
+  check(!!(await until(() => inGame(B, '(G, K) => K.E.lands() === 1'), 8000)) && !!(await until(() => inGame(A, '(G, K) => K.E.lands() === 0'), 8000)), `after a minute B takes ${took.name} from A`); await wait(800); await shot(A, 'land-lost');
+  await inGame(A, '(G, K) => { K.E.st.pts += 0; G.ctl.open("pop", { question: K.game.quiz(G.places.find((p) => p.pages?.length && !K.E.st.got.includes(p))) }); }'); await wait(400); await shot(A, 'pop'); await A.keyboard.press('Escape'); check(await A.isVisible('#pop-panel'), '돌발 퀴즈 cannot be waved away');
+  await inGame(A, '(G, K) => K.panels.pop.step(25)'); check((await A.textContent('#pop-body')).includes('시간이 다 됐어요'), 'it ends after 20 seconds with the answer'); await A.click('#pop-done');
+  await db.close();
+}
+
+async function device(name, width, height) {
+  const db = await start(), link = BASE + '?g=mtz&min=15&room=HSPHONE';
+  {
+    const p = await page(db, name, link, { viewport: { width, height }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 }); await ready(p);
+    const fit = await p.evaluate(() => { const r = document.getElementById('join-panel').getBoundingClientRect(), b = document.getElementById('join-go').getBoundingClientRect(), body = document.getElementById('join-body'); return { in: r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight + 1 && b.bottom <= innerHeight, wide: body.scrollWidth <= body.clientWidth + 1, small: [...document.querySelectorAll('#join-panel button:not([hidden]), #join-name')].filter((n) => { const q = n.getBoundingClientRect(); return q.width && (q.width < 43.5 || q.height < 43.5); }).length }; });
+    check(fit.in && fit.wide && !fit.small, `${name}: the start fits, every button is 44 px or more ${JSON.stringify(fit)}`); await shot(p, name + '-join'); await join(p, name.slice(0, 6), 2, 8); await wait(700); await shot(p, name + '-klass'); await closeKlass(p); await idle(p); await wait(900);
+    const bad = await overlaps(p, HUD); check(!bad.length, `${name}: nothing of the HUD lies on something else ${bad.join(', ')}`); await shot(p, name + '-hud');
+    const place = await visit(p, true); await wait(300); await shot(p, name + '-quiz'); check(await p.locator('#continue-walk').isVisible(), `${name}: a stamp at ${place.name}`); await p.click('#continue-walk'); await idle(p);
+    await inGame(p, '(G, K) => { K.E.st.t0 -= (K.E.st.left - 0.3) * 1000; }'); await p.waitForSelector('#end-panel:visible'); for (let i = 0; i < 3 && await p.isVisible('#end-panel .options'); i++) { await p.click('#end-panel .options button >> nth=0'); await p.click('#end-next'); await wait(200); }
+    await p.waitForSelector('.cls-rank'); const end = await p.evaluate(() => { const b = document.getElementById('end-body'), f = document.getElementById('end-free').getBoundingClientRect(); return b.scrollWidth <= b.clientWidth + 1 && f.right <= innerWidth && f.bottom <= innerHeight; }); check(end, `${name}: the result fits`); await shot(p, name + '-end'); await p.context().close();
+  }
+  if (name === 'phone') { const T = await page(db, 'teacher', BASE + 'teacher.html', { viewport: { width: 390, height: 844 }, isMobile: true, deviceScaleFactor: 2 }); await T.click('#make'); check(await T.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the teacher page fits a phone'); await T.screenshot({ path: path.join(OUT, 'teacher-phone.png'), fullPage: true }); }
+  await db.close();
+}
+
+try { for (const [n, f] of Object.entries({ lesson, modes, phone: () => device('phone', 390, 844), land: () => device('land', 844, 390), tablet: () => device('tablet', 820, 1180) })) if (ONLY.includes(n)) await f(); } catch (e) { failed.push('stopped: ' + (e.stack || e)); console.log('FAIL stopped', e.stack || e); for (const c of browser.contexts()) for (const p of c.pages()) await shot(p, 'stopped-' + p.name).catch(() => {}); }
+for (const e of errors) console.log('page error', e);
+check(!errors.length, 'no page reports an error');
+await browser.close(); site.close(); site.closeAllConnections?.();
+console.log(`${ok} ok, ${failed.length} failed`); process.exit(failed.length ? 1 : 0);

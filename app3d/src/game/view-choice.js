@@ -1,6 +1,7 @@
 // The start choice between the 3D and the light 2D (spec §9-§10, phase 2b). Pure: no DOM, no imports, so boot.js (the
 // page's entry) stays a few hundred bytes and decides before any of the 3D game (Three.js, the world data) is fetched.
 // The rules, in order:
+//   0. ?room= (a class link: class play is in the 3D only) -> the 3D, nothing remembered or cleared
 //   1. ?view=2d                       -> the 2D, and remembered ('2d' stored)
 //   2. ?view=3d                       -> the 3D, and the remembered choice cleared (the teacher's way back)
 //   3. a remembered '2d'              -> the 2D (storage left as it is)
@@ -29,6 +30,7 @@ function viewParam(search) {
  * unless a probe said otherwise): a function is called only when the rules reach it.
  */
 export function chooseView({ search = '', stored = null, webgl2 = true } = {}) {
+  if (/[?&]room=\w/.test(String(search ?? ''))) return { view: '3d' };
   const asked = viewParam(search);
   if (asked === '2d') return { view: '2d', store: '2d' };
   if (asked === '3d') return { view: '3d', store: null };

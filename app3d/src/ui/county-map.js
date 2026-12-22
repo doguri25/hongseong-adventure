@@ -272,6 +272,7 @@ export function createCountyMap(canvas, { image, places = [], districts = [], on
  * close() is the player's way out (×, Escape, a tap beside the panel, 계속 탐방하기). ctx:
  *   root, returnFocus      #app (its other children go inert) and the canvas (focus on close)
  *   places, districts      the mapped places (with point) and world.json's districts
+ *   list                   every place to list and search (default: all of the game's; class play: the ones it visits)
  *   image                  the county picture (URL or the minimap's <img>)
  *   getState(), player()   the shared save state (discovered); the player {x, y}
  *   where()                the player's district line for the header (현재 위치 · …)
@@ -285,8 +286,8 @@ export function createMapDialog(doc, ctx) {
   const zoomLabel = $('map-zoom'), zoomIn = $('map-in'), zoomOut = $('map-out'), note = panel.querySelector('.map-note');
   const sound = ctx.ctl?.sound || QUIET;
   const byId = new Map(ctx.places.map((p) => [p.id, p]));
-  const all = PLACES.map((p) => byId.get(p.id) || p);   // every place, the mapped ones with their point
-  const stories = PLACES.filter((p) => p.remote);
+  const all = (ctx.list || PLACES).map((p) => byId.get(p.id) || p);   // every place, the mapped ones with their point
+  const stories = all.filter((p) => p.remote);
   const districts = districtList(ctx.districts || [], ctx.places);
   const tabs = MAP_KINDS.map((k) => $('mtab-' + k)), panes = Object.fromEntries(MAP_KINDS.map((k) => [k, $('mview-' + k)]));
   const from = () => { const p = ctx.player?.(); return p ? [p.x, p.y] : null; };

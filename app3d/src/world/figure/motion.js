@@ -110,6 +110,7 @@ export const GESTURES = {
     p.lift = 3.2 * j; p.head[0] = 0.16; p.earR[0] = p.earL[0] = -0.2 * j; p.cape[0] = -0.8 * j; p.packY = 0.5 * j;
     for (const s of ['R', 'L']) { set(p, 'leg' + s, 0.25 * j, 0, s === 'R' ? 0.16 * j : -0.16 * j); set(p, 'shin' + s, -0.65 * j, 0, 0); set(p, 'foot' + s, -0.4 * j, 0, 0); }
   } },
+  clap: { time: 1.8, face: 'happy', pose(p, u) { const c = 0.5 + 0.5 * Math.sin(u * TAU * 7); p.reachR = p.reachL = 0.5; for (const s of ['R', 'L']) { const k = s === 'R' ? 1 : -1; set(p, 'arm' + s, 1.25, 0, k * (0.2 + 0.3 * c)); set(p, 'fore' + s, 0.55, 0, -k * (0.75 - 0.35 * c)); } p.head[0] = 0.1; } },
   look: { time: 3.4, face: null, pose(p, u) { p.reachR = 0.75; set(p, 'armR', 2.0, 0, 0.95); set(p, 'foreR', 0.9, 0.5, -0.35); p.head[1] = 0.55 * Math.sin(u * TAU); p.chest[1] = 0.22 * Math.sin(u * TAU); p.chest[0] = -0.08; } },
   stretch: { time: 2.8, face: 'blink', pose(p, u) { const h = Math.sin(Math.PI * u); p.reachR = p.reachL = 0.9; set(p, 'armR', 0.1, 0, 2.3); set(p, 'armL', 0.1, 0, -2.3); set(p, 'foreR', 0, 0, 0.35); set(p, 'foreL', 0, 0, -0.35); p.chest[0] = 0.14 * h; p.head[0] = 0.2 * h; p.chestS = 0.03 * h; } },
 };

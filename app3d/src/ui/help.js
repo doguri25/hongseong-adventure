@@ -19,14 +19,15 @@ const web = (label, href) => el('a', { className: 'btn', href, target: '_blank',
 const links = (...items) => el('div', { className: 'links' }, items.filter(Boolean));
 
 /**
- * createPanelDialog(doc, {id, kind, root, returnFocus, onClose}) -> {scrim, panel, tag, title, blurb, body, footer,
+ * createPanelDialog(doc, {id, kind, root, returnFocus, onClose, fixed}) -> {scrim, panel, tag, title, blurb, body, footer,
  * isOpen, show(focusNode), hide(), close()}: a scrim > section.dialog.panel-dialog.<kind> (role dialog, aria-modal)
  * with the header (tag, title, line, ×), a scrolling body and a footer, appended to `root` (#app) before the loading
  * overlays. show() opens it modal (dom.js openModal: the rest of #app inert, Escape) and focuses `focusNode`; hide()
  * is the controller's hideDialog (idempotent, no onClose); close() is the player's way out (×, Escape, a tap beside
- * the panel, the footer buttons): hide, then onClose (ctl.close). Ids are `${id}-dialog`, `-panel`, `-title`, ….
+ * the panel, the footer buttons): hide, then onClose (ctl.close). While `fixed` (a live property: class play's start and
+ * end) there is no ×, and Escape and a tap beside it do nothing. Ids are `${id}-dialog`, `-panel`, `-title`, ….
  */
-export function createPanelDialog(doc, { id, kind = id, root, returnFocus, onClose }) {
+export function createPanelDialog(doc, { id, kind = id, root, returnFocus, onClose, fixed = false }) {
   const tag = el('span', { className: 'tag', id: `${id}-tag` }), title = el('h2', { id: `${id}-title` }), blurb = el('p', { className: 'blurb', id: `${id}-blurb` });
   const x = el('button', { type: 'button', className: 'close', id: `${id}-close`, 'aria-label': '닫기', title: '닫기 (Esc)' }, '×');
   const body = el('div', { className: 'body', id: `${id}-body` }), footer = el('footer', { id: `${id}-footer` });
@@ -38,16 +39,19 @@ export function createPanelDialog(doc, { id, kind = id, root, returnFocus, onClo
   const d = {
     scrim, panel, tag, title, blurb, body, footer,
     get isOpen() { return open; },
+    get fixed() { return fixed; }, set fixed(v) { fixed = v; x.hidden = v; },
     show(node) {
       scrim.hidden = false; open = true;
-      openModal(panel, { root, returnFocus, onClose: () => d.close() });
+      openModal(panel, { root, returnFocus, onClose: leave });
       if (node) focus(node);
     },
     hide() { if (!open) return; open = false; scrim.hidden = true; closeModal(panel); },
     close() { if (!open) return; d.hide(); onClose?.(); },
   };
-  x.onclick = () => d.close();
-  scrim.addEventListener('pointerdown', (e) => { if (e.target === scrim) d.close(); });
+  const leave = () => { if (!fixed) d.close(); };
+  x.hidden = fixed;
+  x.onclick = leave;
+  scrim.addEventListener('pointerdown', (e) => { if (e.target === scrim) leave(); });
   return d;
 }
 
@@ -99,6 +103,8 @@ export const TEACHER = [
   ['저장:', '이름·계정·GPS 없이 브라우저에 저장해요. 브라우저 데이터 삭제나 시크릿 모드에서는 기록이 사라질 수 있어요. 결과 또는 이어하기 파일을 내려받아 보관할 수 있어요.'],
   ['열람:', '누구나 https://doguri25.github.io/hongseong-adventure/ 에서 열 수 있어요. QR 코드는 이 접속 주소를 담고 있어요.'],
 ];
+
+export const TOGETHER = '선생님 화면에서 읍·면과 게임 방식을 고르고 QR을 만들면, 학생들이 태블릿으로 QR을 찍어 같은 홍성에 함께 들어와요. 이름 대신 모둠 이름이나 별명을 쓰고, 이 기기에 저장된 혼자 하는 탐방 기록은 바뀌지 않아요.';
 
 /**
  * A note's web address cut where the line may wrap: [before, host, path, after], the host with its slash
@@ -224,7 +230,7 @@ export function createHelpDialog(doc, ctx) {
       section('화면 움직이기', list(CONTROLS)),
       section('키보드', list(KEYS, true)),
     ] : view === 'settings' ? shortcuts()
-      : view === 'teacher' ? [section('선생님을 위한 안내', ...TEACHER.map(([label, text]) => (label ? P(el('strong', {}, label), ' ', addressNote(text)) : P(text))))]
+      : view === 'teacher' ? [section('반 전체가 함께 하기', P(TOGETHER), el('div', { className: 'links' }, el('a', { className: 'btn', id: 'help-class', href: './teacher.html', target: '_blank', rel: 'noopener' }, '학급 접속 만들기'))), section('선생님을 위한 안내', ...TEACHER.map(([label, text]) => (label ? P(el('strong', {}, label), ' ', addressNote(text)) : P(text))))]
         : sources();
     d.body.replaceChildren(...parts);
   }
