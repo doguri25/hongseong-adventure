@@ -305,6 +305,16 @@ test('a plane slows to a stop after the stick is let go, and 위로 / 아래로 
     assert.ok(p.alt - ground <= FLIGHT[mode].high + 1, `${mode} highest: ${(p.alt - ground).toFixed(0)}`);
   }
 });
+test('위로 and 아래로 answer at once, also right after one another', () => {
+  for (const mode of ['slowplane', 'plane']) {
+    const s = openWorld(), p = airborne(mode, s), none = { x: 0, y: 0, camYaw: 0, camMode: 'tilt', target: null };
+    run(p, none, s, 120);
+    run(p, { ...none, lift: 1 }, s, 45); const top = p.alt;
+    run(p, { ...none, lift: -1 }, s, 6); assert.ok(p.climb < 0 && p.alt < top, `${mode} goes down within 6 steps of 아래로 (${p.climb.toFixed(1)} m/s)`);
+    run(p, { ...none, lift: -1 }, s, 20); const low = p.alt;
+    run(p, { ...none, lift: 1 }, s, 6); assert.ok(p.climb > 0 && p.alt > low, `${mode} goes up within 6 steps of 위로 (${p.climb.toFixed(1)} m/s)`);
+  }
+});
 test('a flight to a place slows down to it and ends over it, from any side', () => {
   for (const mode of ['slowplane', 'plane']) for (const goal of [[0, 9000], [7000, -2000], [-600, 300]]) {
     const s = openWorld(), p = airborne(mode, s);

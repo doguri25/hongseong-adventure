@@ -182,7 +182,10 @@ export function stepPlayer(p, input, s, dt) {
     const ground = s.field.renderY(p.x, p.y), ahead = s.field.renderY(p.x + p.vx * 1.5, p.y + p.vy * 1.5);
     const floor = p.pending ? descentFloor(p, s, ground) : ground;
     if (p.cruise === null) p.cruise = V.altitude;
-    if (input.lift && !p.pending) p.cruise = clamp(p.cruise + input.lift * V.lift * dt, V.low, V.high);
+    if (input.lift && !p.pending) {   // from where the plane is, not from a height it is still on its way to: 아래로 goes down at once
+      const now = p.alt - Math.max(ground, ahead), from = input.lift > 0 ? Math.max(p.cruise, now) : Math.min(p.cruise, now);
+      p.cruise = clamp(from + input.lift * V.lift * dt, V.low, V.high);
+    }
     const desired = p.pending ? floor : Math.max(ground, ahead) + p.cruise, prev = p.alt;
     p.alt = damp(p.alt, desired, p.pending ? 1.4 : input.lift ? 2.4 : 0.9, dt);
     p.alt = Math.max(p.alt, floor + (p.pending ? 0 : 3));

@@ -5,7 +5,7 @@
 // map with no page errors. The 3D is then opened at /hongseong-adventure/ in Chromium (SwiftShader WebGL) at a desktop and a phone
 // viewport, waits for window.__hs3d.ready, then checks: no page errors, all six travel modes are accepted or refused
 // with a toast, the floating stick moves the player, and a lost WebGL context shows #lost. A quick touch-tablet pass
-// checks the credit stays collapsed, a short touch in the stick zone taps, and action keys pressed while the world
+// checks nothing lies in the bottom left and 설정 has the map credit, a short touch in the stick zone taps, and action keys pressed while the world
 // is still loading are ignored; a quick phone-landscape pass covers the short screen. At all four viewports the HUD
 // is checked: every control >= 44x44, nothing interactive in the stick zone on touch screens (folded and open mission
 // card, vehicle picker, car turn buttons), the minimap draws, the 탐방 button opens a place in reach, and a driven
@@ -166,7 +166,7 @@ async function dragStick(page, label) {
 
 // Accessibility floor for the HUD and dialogs: every visible control is at least 44x44 CSS px, every sentence a child
 // reads is at least 15 px; short labels inside buttons and chips may be smaller (labels 13, factor / key labels 12).
-const TEXT_15 = ['#where', '.stats', '.hint', '.credit .lead', '.credit summary', '#toast', '.notice span', '#turn-hint', '.act', '#mission-detail', '#npc-body', '#place-body', '.dialog .blurb', '.dialog .meta', '.dialog .reward', '.quiz .feedback', '#loading-step', '#lost p',
+const TEXT_15 = ['#where', '.stats', '#how-list li', '#credit .note', '#toast', '.notice span', '#turn-hint', '.act', '#mission-detail', '#npc-body', '#place-body', '.dialog .blurb', '.dialog .meta', '.dialog .reward', '.quiz .feedback', '#loading-step', '#lost p',
   '.menu .lead', '.menu .note', '.menu .status', '.mis-card p', '.card .desc', '.product p', '.reset-confirm p', '.tally', '.wallet',
   '#found-btn', '.tally dt', '.tally dd', '.tally small', '.j-desc', '.j-empty', '.j-note label', '#journal-note',
   '.place-hero figcaption', '#place-caption', '.speech', '.speech small', '.quiz .options button', '.quiz .q-text', '.quiz .lead', '.rv p', '.rv .num small', '.src p', '.src .facts span',
@@ -183,7 +183,7 @@ const LABEL_MIN = [['.travel button span', 13], ['.travel button small', 12], ['
 // touch screens: nothing interactive in the stick zone (left 42 % of the width, lower 45 % of the height) while
 // playing; the discovery chip (a button: the 수첩) clear of every other HUD piece; overlaps() as ui/dom.js: edges that
 // only touch do not count
-const HUD_PIECES = ['#home-btn', '.where-chip', '.coin-chip', '#mission', '#minimap', '.cam-pad', '#credit-dock > *', '.hud-br > *'];
+const HUD_PIECES = ['#home-btn', '.where-chip', '.coin-chip', '#mission', '#minimap', '.cam-pad', '.hud-br > *'];
 async function measureUi(page, touch) {
   return page.evaluate(({ TEXT_15, LABEL_MIN, HUD_PIECES, touch }) => {
     const small = [], fonts = [], inZone = [], clash = [];
@@ -822,8 +822,64 @@ async function tabStaysIn(page, name, where) {
   check(outside.length === 0 && visited.size >= 2, `${name}: Tab stays inside the ${where} (${visited.size} controls visited${outside.length ? ' — reached ' + outside.join(', ') : ''})`);
 }
 
-// Arrival while driving: the dialog stops player and car, closing it fires nothing again, and the arrival shows the
-// big notice (도착! / 새로운 발견! / 직행 미션 성공! / 탐방 미션 완료!). The whole place dialog on the way: focus moves in,
+// The bottom left of the picture is free of text (the hint and the map credit that lay there are in 설정 now).
+async function checkCorner(page, name) {
+  const r = await page.evaluate(() => {
+    const H = window.__hs3d, W = H.world, at = (fx, fy) => { const e = document.elementFromPoint(innerWidth * fx, innerHeight * fy); return e ? e.id || e.className || e.tagName : null; };
+    const spots = [[0.03, 0.97], [0.1, 0.95], [0.2, 0.97], [0.3, 0.93], [0.05, 0.85]].map(([x, y]) => at(x, y));
+    W.ctl.open('menu', { tab: 'settings' });
+    const how = document.getElementById('how-list'), credit = document.getElementById('credit'), seen = (e) => !!e && e.offsetParent !== null && e.getBoundingClientRect().height > 0;
+    const out = { spots, how: seen(how) && how.children.length, credit: seen(credit), osm: /OpenStreetMap/.test(credit?.textContent || ''), corner: document.querySelectorAll('.corner, #credit-dock').length };
+    H.closeDialogs();
+    return out;
+  });
+  check(r.spots.every((e) => e === 'c') && r.corner === 0, `${name}: nothing lies over the picture in the bottom left (${r.spots.join(', ')})`);
+  check(r.how >= 4 && r.credit && r.osm, `${name}: 설정 shows how to play and where the map comes from (${JSON.stringify(r)})`);
+}
+
+// Flying: the stick (touch) or the keys turn the plane the way they are pushed, 위로 and 아래로 (Space, Shift) change its
+// height for as long as they are held, and the big button reads 내리기 and gets it down to the ground.
+async function checkFlight(page, name, spec, shot) {
+  const at = () => page.evaluate(() => { const W = window.__hs3d.world, p = W.player; return { x: p.x, y: p.y, h: p.h, head: p.heading, mode: p.mode, pending: p.pending, speed: p.speed }; });
+  const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+  await page.evaluate(() => { const H = window.__hs3d, W = H.world; H.closeDialogs(); H.teleport(...W.byId.get('hongju').point); H.setMode('slowplane'); });
+  await page.waitForFunction(() => { const p = window.__hs3d.world.player; return p.mode === 'slowplane' && p.h - window.__hs3d.world.field.renderY(p.x, p.y) > 80; }, null, { timeout: 60000, polling: 200 }).catch(() => {});
+  const look = await page.evaluate(() => { const seen = (id) => { const e = document.getElementById(id); return !e.hidden && e.offsetParent !== null; }; return { up: seen('fly-up'), down: seen('fly-down'), text: document.querySelector('#visit-btn .lbl').textContent, off: document.getElementById('visit-btn').getAttribute('aria-disabled') }; });
+  check(look.up && look.down && look.text === '내리기' && look.off === 'false', `${name}: in a plane 위로, 아래로 and 내리기 are there (${JSON.stringify(look)})`);
+  await checkUi(page, name, 'in the plane', spec.touch); await checkHudLayout(page, name, 'in the plane'); await shot('8b-plane');
+  // left and right: seen from behind, the heading follows the push
+  const turns = [];
+  for (const [side, key, dx] of [['left', 'KeyA', -70], ['right', 'KeyD', 70]]) {
+    const a = await at();
+    if (spec.touch) await page.evaluate(async (dx) => {
+      const c = document.getElementById('c'), x = innerWidth * 0.2, y = innerHeight * 0.75, ev = (type, X, Y) => c.dispatchEvent(new PointerEvent(type, { pointerId: 61, pointerType: 'touch', isPrimary: true, clientX: X, clientY: Y, bubbles: true, cancelable: true }));
+      ev('pointerdown', x, y); for (let i = 1; i <= 5; i++) ev('pointermove', x + dx * i / 5, y); await new Promise((f) => setTimeout(f, 1600)); ev('pointerup', x + dx, y);
+    }, dx);
+    else { await page.keyboard.down(key); await sleep(1600); await page.keyboard.up(key); }
+    const b = await at(); turns.push({ side, by: +(wrap(b.head - a.head) * 180 / Math.PI).toFixed(0) });
+  }
+  check(turns[0].by < -8 && turns[1].by > 8, `${name}: the plane turns the way the ${spec.touch ? 'stick' : 'key'} is pushed (${turns.map((t) => `${t.side} ${t.by} deg`).join(', ')})`);
+  // up and down
+  const lift = [];
+  for (const [id, key] of [['fly-up', 'Space'], ['fly-down', 'ShiftLeft']]) {
+    const a = await at();
+    if (spec.touch) await page.evaluate(async (id) => { const b = document.getElementById(id), ev = (type) => b.dispatchEvent(new PointerEvent(type, { pointerId: 62, pointerType: 'touch', isPrimary: true, bubbles: true, cancelable: true })); ev('pointerdown'); await new Promise((f) => setTimeout(f, 1600)); ev('pointerup'); }, id);
+    else { await page.keyboard.down(key); await sleep(1600); await page.keyboard.up(key); }
+    const b = await at(); lift.push(Math.round(b.h - a.h));
+  }
+  check(lift[0] > 5 && lift[1] < -5, `${name}: 위로 raises the plane and 아래로 lowers it (${lift.join(' m, ')} m)`);
+  // down to the ground with the big button
+  await page.click('#visit-btn');
+  await page.waitForFunction(() => window.__hs3d.world.player.mode === 'walk' && !window.__hs3d.world.player.pending, null, { timeout: 60000, polling: 200 }).catch(() => {});
+  const down = await page.evaluate(() => { const W = window.__hs3d.world, p = W.player; return { mode: p.mode, up: Math.round(p.h - W.field.renderY(p.x, p.y)), text: document.querySelector('#visit-btn .lbl').textContent, open: W.dialog.isOpen }; });
+  check(down.mode === 'walk' && down.up < 3 && !down.open, `${name}: 내리기 lands and the explorer walks on (${JSON.stringify(down)})`);
+  await page.evaluate(() => { const W = window.__hs3d.world; window.__hs3d.closeDialogs(); window.__hs3d.teleport(...W.world.start); });
+  await sleep(600);
+}
+
+// Passing a place while driving does not stop anything: 탐방 lights up with the place's name. Pressing it stops player and
+// car and opens the dialog, closing that fires nothing again, and the visit shows the big notice (도착! / 새로운 발견! /
+// 직행 미션 성공! / 탐방 미션 완료!). The whole place dialog on the way: focus moves in,
 // the story (the picture with its 2D kind label, the page count, 사진·자료 출처 and back), paging to the quiz, a wrong
 // and a right answer, the reward (the coins and points this visit earned: discovery + quiz + mission bonus) with the
 // coin sound, Tab kept inside, then 계속 탐방하기 closes into play with the focus back on the map.
@@ -845,12 +901,24 @@ async function driveArrival(page, name, shot, touch) {
     return null;
   });
   if (!drive) { check(false, `${name}: found a road-side place to drive to`); return; }
+  const pass = await page.evaluate(async (id) => {
+    const W = window.__hs3d.world, b = document.getElementById('visit-btn'), tag = document.getElementById('visit-tag'), t0 = performance.now(); let speed = 0;
+    while (performance.now() - t0 < 60000 && !(W.passed && W.passed.place.id === id)) { speed = W.player.speed; if (W.dialog.isOpen) break; await new Promise((f) => requestAnimationFrame(f)); }
+    const first = { passed: W.passed?.place.id ?? null, speed: W.player.speed, before: speed, open: W.dialog.isOpen, paused: W.ctl.paused(), tag: tag.hidden ? '' : tag.textContent, off: b.getAttribute('aria-disabled'), label: b.getAttribute('aria-label') };
+    await new Promise((f) => setTimeout(f, 900));
+    return { ...first, name: W.byId.get(id).name, short: W.byId.get(id).short || W.byId.get(id).name, later: { open: W.dialog.isOpen, paused: W.ctl.paused(), found: W.state.discovered.includes(id) } };
+  }, drive.id);
+  check(pass.passed === drive.id && !pass.open && !pass.paused && pass.speed > 1 && !pass.later.open && !pass.later.paused, `${name}: driving past ${drive.id} stops nothing and opens nothing (${JSON.stringify(pass)})`);
+  check(pass.off === 'false' && pass.label.includes(pass.name) && pass.tag === pass.short, `${name}: 탐방 lights up and names the place passed ("${pass.tag}", "${pass.label}")`);
+  await shot('8-pass-by');
+  await page.evaluate(() => { window.__sounds.length = 0; });
+  await page.click('#visit-btn');
   let opened = null;
-  for (let i = 0; i < 120 && !opened; i++) {
-    await sleep(500);
+  for (let i = 0; i < 40 && !opened; i++) {
+    await sleep(250);
     opened = await page.evaluate(() => { const W = window.__hs3d.world; return W.dialog.isOpen ? { id: W.dialog.place?.id, speed: W.player.speed, carSpeed: W.player.car ? W.player.car.speed : null, hasCar: !!W.player.car, paused: W.ctl.paused(), focusIn: !!document.activeElement?.closest('#place-dialog [role="dialog"]'), focus: document.activeElement?.id } : null; });
   }
-  check(!!opened && opened.hasCar && opened.paused, `${name}: driving into a place opens its dialog and pauses (${opened ? opened.id : 'never opened'})`);
+  check(!!opened && opened.hasCar && opened.paused, `${name}: pressing 탐방 there opens the place's dialog and pauses (${opened ? opened.id : 'never opened'})`);
   if (!opened) return;
   check(opened.focusIn && opened.focus === 'next-page', `${name}: focus moves into the place dialog, on 다음 이야기 (${opened.focus})`);
   await noticeShot(page, shot, '9-arrival-notice');
@@ -1633,12 +1701,13 @@ async function checkTalk(page, name, spec, shot) {
     const c = document.getElementById('voyage-status');
     const r = { voyage: !!W.voyage, returning: W.voyage?.returning, chip: c.hidden ? '' : c.textContent, paused: W.ctl.paused() };
     if (W.voyage) W.voyage.elapsed = W.voyage.duration - 0.05;
-    for (let i = 0; i < 80 && !W.dialog.isOpen; i++) await new Promise((f) => setTimeout(f, 250));
-    r.place = W.dialog.isOpen ? W.dialog.place?.id : null; r.mode = W.player.mode;
+    for (let i = 0; i < 80 && W.voyage; i++) await new Promise((f) => setTimeout(f, 250));
+    await new Promise((f) => setTimeout(f, 600));
+    r.open = W.dialog.isOpen; r.place = W.passed?.place.id ?? null; r.mode = W.player.mode;
     for (let i = 0; i < 4 && W.ctl.paused(); i++) window.__hs3d.closeDialogs();
     return r;
   });
-  check(ret.voyage && ret.returning && ret.chip === '남당항으로 돌아가는 중…' && !ret.paused && ret.place === 'namdang' && ret.mode === 'walk', `${name}: 죽도에서 돌아가기 sails back to 남당항 (${JSON.stringify(ret)})`);
+  check(ret.voyage && ret.returning && ret.chip === '남당항으로 돌아가는 중…' && !ret.paused && !ret.open && ret.place === 'namdang' && ret.mode === 'walk', `${name}: 죽도에서 돌아가기 sails back to 남당항, whose 탐방 lights up and which stops nobody (${JSON.stringify(ret)})`);
 
   // ---- footsteps while walking (the 2D cadence), from the start spot
   await back();
@@ -1786,7 +1855,7 @@ async function checkMenuLayout(page, name, where) {
 // camera pad, the credit and hint, the bottom-right action row and its extras (car turns, ferry, turn hint, voyage
 // chip), the vehicle picker when open — each inside the screen and clear of one another (overlaps() as ui/dom.js;
 // edges that only touch do not count; nested parts do not count).
-const HUD_PARTS = ['#home-btn', '.where-chip', '.coin-chip', '#found-btn', '#mission', '#minimap', '.cam-pad', '#credit-dock > *', '.corner > .hint', '.corner > .credit', '.acts-extra > *', '.acts > *', '#travel'];
+const HUD_PARTS = ['#home-btn', '.where-chip', '.coin-chip', '#found-btn', '#mission', '#minimap', '.cam-pad', '#visit-tag', '.acts-extra > *', '.acts > *', '#travel'];
 async function checkHudLayout(page, name, where) {
   const r = await page.evaluate((SEL) => {
     const overlaps = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
@@ -2495,7 +2564,7 @@ async function checkEffects(page, name) {
   const median = (l) => { const s = [...l].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
   // one more frame seen from `look`, then the shot
   const freeze = async (file, look) => {
-    const veil = (v) => page.evaluate((v) => { for (const e of document.querySelectorAll('#place-dialog, #mission, .corner, #toast, .notice')) e.style.visibility = v; }, v);
+    const veil = (v) => page.evaluate((v) => { for (const e of document.querySelectorAll('#place-dialog, #mission, #toast, .notice')) e.style.visibility = v; }, v);
     await page.evaluate((look) => window.__fx.look(look), look);
     await step(1); await veil('hidden');
     await page.screenshot({ path: path.join(OUT, file) });
@@ -2509,7 +2578,7 @@ async function checkEffects(page, name) {
       const F = window.__fx, W = window.__hs3d.world, q = W.byId.get('hongju').point, p = window.__hs3d.teleport(q[0], q[1] - 140);
       F.look(); F.take();
       await F.step(3);
-      W.target = [q[0], q[1]];
+      W.ctl.goTo('hongju');   // a guided trip: it opens its own place on arrival
       if (await F.until(() => W.dialog.isOpen, 120)) await F.step(9);   // the green arrival flash (0.6 s) mostly gone
       return Math.round(Math.hypot(p[0] - q[0], p[1] - q[1]));
     });
@@ -2533,7 +2602,7 @@ async function checkEffects(page, name) {
   const { log: walked, ...a } = await arrive('effects-sparkle.png');
   moving.push(...walked); result.arrival = a;
   check(a.place === 'hongju' && a.before === 0 && a.soon > 30 && a.goneAfter !== null && a.goneAfter <= 2 && a.late === 0 && a.bursts === 1 && a.standing === 0 && a.held,
-    `${name}: arriving at a place, ${a.soon} particles sparkle within 0.3 s of its dialog opening (> 30) and are gone after ${a.goneAfter} s (<= 2 s): one burst, and no more while the explorer goes on standing there (${JSON.stringify(a)})`);
+    `${name}: arriving at the end of a guided trip, ${a.soon} particles sparkle within 0.3 s of its dialog opening (> 30) and are gone after ${a.goneAfter} s (<= 2 s): one burst, and no more while the explorer goes on standing there (${JSON.stringify(a)})`);
   check(a.shown === '0 none / 1 / auto' && a.smooth, `${name}: the sparkle and the cheer are seen first: the place dialog opens out of sight and out of reach, every frame of those 0.9 s is drawn, then it shows (${a.shown}, ${a.smooth})`);
 
   // ---- a teleport into the place's reach: held (no arrival), no sparkle
@@ -2662,6 +2731,7 @@ function logFirstLoad(name, paths) {
   console.log(`  ${name} first load: ${files.length} files until __hs3d.ready, ${mb(raw)} (${raw} bytes) as served here, about ${mb(wire)} (${wire} bytes) with the text files gzipped; largest: ${big}`);
 }
 
+const PART = process.env.SMOKE_PART || '';   // 'play': only driving past a place, flying and the bottom-left corner (a minute a viewport)
 async function run(browser, site, spec) {
   const { name, viewport, touch } = spec;
   const ctx = await browser.newContext({ viewport, hasTouch: touch, isMobile: touch, deviceScaleFactor: touch ? 2 : 1, locale: 'ko-KR' });
@@ -2714,6 +2784,14 @@ async function run(browser, site, spec) {
     await ctx.close();
     return;
   }
+  if (PART === 'play') {   // the short way: driving past, flying and the corner alone
+    await page.evaluate(() => window.__hs3d.closeDialogs());
+    await sleep(1500);
+    await checkCorner(page, name); await checkFlight(page, name, spec, shot); await driveArrival(page, name, shot, spec.touch);
+    check(errors.length === 0, `${name}: no pageerror${errors.length ? ' — ' + errors.join(' | ').slice(0, 600) : ''}`);
+    await ctx.close();
+    return;
+  }
   await checkBootFacing(page, name, 'at boot (a first run)');
   // let the ground levels, terrain chunks and trees stream in
   await page.waitForFunction(() => window.__hs3d.info().groundLevels >= 2, null, { timeout: 120000, polling: 1000 }).catch(() => {});
@@ -2752,9 +2830,8 @@ async function run(browser, site, spec) {
   }
   await shot('1-start');
   if (spec.quick) {
-    // touch tablet: the credit stays a collapsed toggle, and a short still touch in the stick zone taps the map
-    const credit = await page.evaluate(() => { const d = document.getElementById('credit'), r = d.querySelector('summary').getBoundingClientRect(); return { open: d.open, w: r.width, h: r.height }; });
-    check(!credit.open && credit.w >= 44 && credit.h >= 44, `${name}: credit collapsed behind its ${credit.w.toFixed(0)}x${credit.h.toFixed(0)} toggle`);
+    // touch tablet: nothing in the bottom left, and a short still touch in the stick zone taps the map
+    await checkCorner(page, name);
     const tapped = await page.evaluate(() => {
       const c = document.getElementById('c'), x = Math.round(innerWidth * 0.2), y = Math.round(innerHeight * 0.62), W = window.__hs3d.world;
       const ev = (type) => c.dispatchEvent(new PointerEvent(type, { pointerId: 51, pointerType: 'touch', isPrimary: true, clientX: x, clientY: y, bubbles: true, cancelable: true }));
@@ -2792,7 +2869,8 @@ async function run(browser, site, spec) {
   }
   await checkUi(page, name, 'start', spec.touch);
   await checkHudLayout(page, name, 'start');
-  if (spec.touch) { await page.evaluate(() => { document.getElementById('credit').open = true; }); await sleep(300); await checkUi(page, name, 'credit open', spec.touch); await shot('1b-credit-open'); await page.evaluate(() => { document.getElementById('credit').open = false; }); }
+  await checkCorner(page, name);
+  await checkFlight(page, name, spec, shot);
 
   // floating stick (walking)
   const drag = await dragStick(page, name);
