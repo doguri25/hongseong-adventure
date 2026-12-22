@@ -1,40 +1,49 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { levelFor, needsRepaint, nearRadius, W, H } from '../src/world/ground.js';
+import { LEVELS, N, REACH, W, H, levelStrength, windowOrigin, finishedRect } from '../src/world/ground.js';
+import { makeIndex, pickIndex } from '../src/world/paint.js';
 
-test('near radius by mode', () => {
-  assert.equal(levelFor('near', { x: 0, y: 0, mode: 'walk' }).R, 650);
-  assert.equal(levelFor('near', { x: 0, y: 0, mode: 'bike' }).R, 650);
-  for (const m of ['car', 'supercar', 'slowplane', 'boat']) assert.equal(levelFor('near', { x: 0, y: 0, mode: m }).R, 1100);
-  assert.equal(levelFor('near', { x: 0, y: 0, mode: 'plane' }), null);
-  assert.equal(nearRadius('plane'), null);
+test('levels: each finer one covers less, and the near one shows a metre in two pixels', () => {
+  assert.ok(LEVELS.mid.tile > LEVELS.road.tile && LEVELS.road.tile > LEVELS.near.tile);
+  assert.equal(2048 / (LEVELS.near.tile * N), 2);
+  assert.ok(LEVELS.mid.tile * REACH >= 3000);
+  assert.ok(W > 30000 && H > 20000);
 });
 
-test('mid is 3000 m and base covers the county', () => {
-  assert.equal(levelFor('mid', { x: 100, y: 100, mode: 'plane' }).R, 3000);
-  const b = levelFor('base', { x: 5, y: 5, mode: 'walk' });
-  assert.equal(b.wx, W); assert.equal(b.wy, H);
-  assert.equal(b.cx, W / 2); assert.equal(b.cy, H / 2);
+test('levels fade out with height; the jet uses the mid level alone', () => {
+  assert.equal(levelStrength('near', 'walk', 0), 1); assert.equal(levelStrength('near', 'slowplane', 260), 0); assert.equal(levelStrength('near', 'slowplane', 100), 1);
+  assert.equal(levelStrength('road', 'slowplane', 270), 1); assert.equal(levelStrength('road', 'slowplane', 900), 0);
+  assert.equal(levelStrength('road', 'plane', 100), 0); assert.equal(levelStrength('near', 'plane', 0), 0); assert.equal(levelStrength('mid', 'plane', 1700), 1);
 });
 
-test('centre snaps to 25 m', () => {
-  const l = levelFor('near', { x: 1012.4, y: 962.4, mode: 'walk' });
-  assert.equal(l.cx, 1000); assert.equal(l.cy, 950);
-  assert.equal(levelFor('mid', { x: 1013, y: 1037, mode: 'car' }).cx, 1025);
+test('the window keeps the focus at least REACH tiles from its edges, all the way along a walk', () => {
+  let o = null, moves = 0;
+  for (let x = 0; x < 3000; x += 3) { const n = windowOrigin(x, 128, o); if (n !== o) moves++; o = n; assert.ok(x / 128 - o >= REACH + 0.29 && o + N - x / 128 >= REACH + 0.29, `at ${x}`); }
+  assert.ok(moves <= 3000 / 128 + 2);
 });
 
-test('repaint when the target drifts more than 0.3 R', () => {
-  const lv = { cx: 1000, cy: 1000, R: 650 };
-  assert.equal(needsRepaint(lv, 1000, 1000), false);
-  assert.equal(needsRepaint(lv, 1000 + 195, 1000), false);
-  assert.equal(needsRepaint(lv, 1000 + 195.5, 1000), true);
-  assert.equal(needsRepaint(lv, 1000 + 150, 1000 + 150), true);
-  assert.equal(needsRepaint(null, 0, 0), true);
+test('to and fro over a tile edge does not move the window', () => {
+  let o = windowOrigin(1000, 128), moves = 0;
+  for (let k = 0; k < 40; k++) { const n = windowOrigin(1000 + (k % 2 ? 60 : -60), 128, o); if (n !== o) moves++; o = n; }
+  assert.ok(moves <= 1);
 });
 
-test('the near level is off (no repaint) while flying above 260 m', () => {
-  assert.equal(levelFor('near', { x: 0, y: 0, mode: 'slowplane', fly: 270 }), null);
-  assert.equal(levelFor('near', { x: 0, y: 0, mode: 'slowplane', fly: 250 }).R, 1100);
-  assert.equal(levelFor('near', { x: 0, y: 0, mode: 'walk' }).R, 650);   // no fly given: on the ground
-  assert.equal(levelFor('mid', { x: 0, y: 0, mode: 'slowplane', fly: 600 }).R, 3000);
+test('only finished tiles show: a missing column at the far side costs that column alone', () => {
+  const o = [10, 20], at = [14.2, 24.1];
+  assert.deepEqual(finishedRect(o, () => true, at), [10, 20, 18, 28]);
+  assert.deepEqual(finishedRect(o, (i) => i !== 17, at), [10, 20, 17, 28]);
+  assert.deepEqual(finishedRect(o, (i, j) => j !== 20, at), [10, 21, 18, 28]);
+  assert.deepEqual(finishedRect(o, (i, j) => !(i === 10 && j === 27), at), [11, 20, 18, 28]);
+  assert.equal(finishedRect(o, (i, j) => !(i === 14 && j === 24), at), null);
+  assert.equal(finishedRect(o, () => false, at), null);
+});
+
+test('the index finds everything near a tile, in the map order', () => {
+  const f = [[0, 0, 5000, 5000], [900, 900, 910, 910], [1020, 100, 1040, 120], [3000, 3000, 3010, 3010]].map((bounds, n) => ({ bounds, n }));
+  const ix = makeIndex(f, [{ bounds: [130, 10, 140, 20] }]);
+  const at = pickIndex(ix, 896, 896, 1024, 1024);
+  assert.deepEqual(at.features.map((x) => x.n), [0, 1]);
+  assert.ok(pickIndex(ix, 896, 0, 1024, 128).features.some((x) => x.n === 2), 'a thing just over the edge reaches in with its verge');
+  assert.equal(pickIndex(ix, 0, 0, 128, 128).buildings.length, 1);
+  assert.equal(pickIndex(ix, 2000, 2000, 2128, 2128).buildings.length, 0);
 });

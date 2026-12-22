@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { inflateSync } from 'node:zlib';
-import { decodeFeatures, decodeBuildings, terrariumHeight } from '../src/data/decode.js';
+import { decodeFeatures, decodeBuildings, decodeSteps, terrariumHeight } from '../src/data/decode.js';
 import { project, BOUNDS } from '../src/frame.js';
 
 const dir = new URL('../public/data/', import.meta.url);
@@ -39,7 +39,7 @@ function decodePng(buf) {
 const world = readJson('world.json');
 const features = decodeFeatures(readJson('features.json'));
 const buildings = decodeBuildings(readJson('buildings.json'));
-const png = decodePng(read('heights.png'));
+const png = decodePng(readFileSync(new URL('../../tools/3d/heights.png', import.meta.url)));
 const heightAt = (x, y) => {
   const i = Math.round(x / world.grid.cell), j = Math.round(y / world.grid.cell), o = (j * png.width + i) * png.ch;
   return terrariumHeight(png.data[o], png.data[o + 1], png.data[o + 2]);
@@ -82,6 +82,16 @@ test('terrarium decode', () => {
   assert.equal(terrariumHeight(128, 0, 0), 0);
   assert.equal(terrariumHeight(127, 255, 0), -1);
   assert.equal(terrariumHeight(128, 1, 128), 1.5);
+});
+
+test('the small height map: steps from the neighbours, undone', () => {
+  const w = 5, h = 4, q = Array.from({ length: w * h }, (_, i) => Math.round(400 * Math.sin(i * 1.7))), px = new Uint8Array(w * h * 4);
+  for (let j = 0, i = 0; j < h; j++) for (let x = 0; x < w; x++, i++) {
+    const guess = j ? (x ? Math.floor((q[i - 1] + q[i - w]) / 2) : q[i - w]) : x ? q[i - 1] : 0, r = q[i] - guess + 128;
+    px[i * 4] = r & 255; px[i * 4 + 1] = (r >> 8) + 128; px[i * 4 + 3] = 255;
+  }
+  decodeSteps(px, w, h, 0.2).forEach((v, i) => assert.ok(Math.abs(v - q[i] * 0.2) < 1e-4, `${i}: ${v} for ${q[i] * 0.2}`));
+  assert.ok(read('heights.webp').length < 1e6, 'small');
 });
 
 test('Yongbongsan is a hill', () => {

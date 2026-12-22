@@ -12,7 +12,8 @@
 // places of the chosen 읍·면; nothing of it touches this device's own save.
 import * as THREE from 'three';
 import { BOUNDS, M_LON, M_LAT, project, unproject, toRender, fromRender } from './frame.js';
-import { decodeFeatures, decodeBuildings, decodeHomes, terrariumHeight } from './data/decode.js';
+import { FILES, answer } from './data/early.js';
+import { decodeFeatures, decodeBuildings, decodeHomes, decodeSteps } from './data/decode.js';
 import { HeightField, carveWater, shoreRamp } from './world/heightfield.js';
 import { Terrain } from './world/terrain.js';
 import { Ground } from './world/ground.js';
@@ -26,7 +27,7 @@ import { PlaceLayer, mappedPlaces, loadLabelFonts } from './world/places.js';
 import { NpcLayer, buildNpcs } from './world/npcs.js';
 import { Actors } from './world/actors.js';
 import { EffectsLayer } from './world/effects.js';
-import { loadActorAssets } from './world/actor-assets.js';
+import { loadActorAssets, loadCar } from './world/actor-assets.js';
 import { createSky, TIMES } from './render/sky.js';
 import { createLighting } from './render/lighting.js';
 import { createPost } from './render/post.js';
@@ -133,7 +134,8 @@ const live = () => !!(G && G.booted);
 const nextFrame = () => new Promise((r) => { let done = false; const go = () => { if (!done) { done = true; r(); } }; requestAnimationFrame(() => setTimeout(go, 0)); setTimeout(go, 60); });
 let stepIndex = 0;
 const STEPS = 15;
-async function step(text) { hud.loading(text, stepIndex++ / STEPS); await nextFrame(); }
+let between = null;   // runs between the steps: takes in the ground tiles the worker has painted meanwhile
+async function step(text) { hud.loading(text, stepIndex++ / STEPS); await nextFrame(); between?.(); }
 
 async function fetchAll(list) {
   let done = 0;
@@ -141,7 +143,7 @@ async function fetchAll(list) {
   return Promise.all(list.map(async ([url, kind, optional]) => {
     let v = null;
     try {
-      const res = await fetch(url);
+      const res = await answer(url);
       if (!res.ok) throw new Error(`${url}: ${res.status}`);
       v = kind === 'json' ? await res.json() : await res.blob();
     } catch (e) { if (!optional) throw e; console.warn('left out', url, e); }
@@ -150,20 +152,19 @@ async function fetchAll(list) {
   }));
 }
 
-// Terrarium PNG -> metres. Decoded without colour conversion so the RGB bytes stay exact.
+// heights.webp -> metres. Decoded without colour conversion so the bytes stay exact.
 async function decodeHeights(blob, grid) {
   let img;
   try { img = await createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }); }
   catch { img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(blob); }); }
   const w = img.width, h = img.height;
-  if (w !== grid.w || h !== grid.h) throw new Error(`heights.png ${w}x${h} does not match grid ${grid.w}x${grid.h}`);
+  if (w !== grid.w || h !== grid.h) throw new Error(`heights.webp ${w}x${h} does not match grid ${grid.w}x${grid.h}`);
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   const g = c.getContext('2d', { willReadFrequently: true, colorSpace: 'srgb' });
   g.drawImage(img, 0, 0);
-  const px = g.getImageData(0, 0, w, h).data, out = new Float32Array(w * h);
-  for (let i = 0, k = 0; i < out.length; i++, k += 4) out[i] = terrariumHeight(px[k], px[k + 1], px[k + 2]);
+  const px = g.getImageData(0, 0, w, h).data;
   img.close?.();
-  return out;
+  return decodeSteps(px, w, h);
 }
 
 // ---------- boot
@@ -183,9 +184,7 @@ async function boot() {
   renderer.info.autoReset = false;   // the post chain renders several passes; count a whole frame
 
   const fontsReady = loadLabelFonts();
-  const [world, featJson, buildJson, heightBlob, homesJson] = await fetchAll([
-    ['./data/world.json', 'json'], ['./data/features.json', 'json'], ['./data/buildings.json', 'json'], ['./data/heights.png', 'blob'], ['./data/homes.json', 'json', true],
-  ]);
+  const [world, featJson, buildJson, heightBlob, homesJson] = await fetchAll(FILES);
   stepIndex = 2;
 
   await step('높이 자료를 푸는 중');
@@ -252,7 +251,7 @@ async function boot() {
   await step('탐험가와 탈것을 준비하는 중');
   const reduced = REDUCED || state.motion === false;
   const assets = await loadActorAssets();
-  const actors = new Actors(scene, assets, { character: state.character, outfit: state.equipped?.outfit, equipped: state.equipped, reduced, waterY: services.waterY });
+  const actors = new Actors(scene, { character: state.character, outfit: state.equipped?.outfit, equipped: state.equipped, reduced, waterY: services.waterY });
   // the arrival sparkle (at the place layer's own spots), dust and trails: half as many on the low geometry budget
   const effects = new EffectsLayer(scene, { reduced, quality: qstate.props, places: placeLayer });
   const npcLayer = new NpcLayer(scene, villagers, assets, field, { reduced });
@@ -260,6 +259,8 @@ async function boot() {
 
   await step('이어서 할 곳을 찾는 중');
   const [sx, sy] = startPosition(state, { water: waterGuard, collider, bounds: world.bounds, start: world.start });
+  ground.warm([sx, sy], 'walk');   // painted in the worker while the rest is built, on screen with the first picture
+  between = () => ground.flush();
   const player = createPlayer({ x: sx, y: sy, mode: 'walk', movementMode: state.movementMode, speedSetting: state.speed });
   player.h = field.renderY(sx, sy);
   const held = new Set();
@@ -358,7 +359,7 @@ async function boot() {
   addEventListener('resize', resize);
   watchContextLoss(canvas, {
     onLost: () => { G.running = false; hud.lost(true); save(); },
-    onRestored: () => { hud.lost(false); applyTime(G.timeKey); start(); },
+    onRestored: () => { hud.lost(false); G.ground.restore(); applyTime(G.timeKey); start(); },
   });
   document.addEventListener('visibilitychange', () => { sound.visibility(document.hidden, state); if (document.hidden) save(); else if (live()) ctl.dayTick(); });
   // a page put in the back/forward cache (persisted) saves its last and then nothing more: the light 2D may run and save
@@ -910,9 +911,13 @@ function teleport(x, y) {
   return [px, py];
 }
 
+// The two car models, after the first picture (world/actor-assets.js): until they are here a plain car drives.
+function loadCars() { for (const mode of ['car', 'supercar']) loadCar(mode).then((model) => G.actors.setCar(mode, model)); }
+
 // ---------- ready: exposed once the first frame has rendered
 function ready() {
   hud.loaded();
+  setTimeout(loadCars, isCar(G.player.mode) ? 0 : 900);
   const ahead = () => { if (G.actors.prepare()) setTimeout(ahead, 400); };   // the bicycle and the helmet, before the first ride asks for them
   setTimeout(ahead, 1500);
   if (!G.ctl.paused()) {   // the title menu keeps the focus it was given

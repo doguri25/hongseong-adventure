@@ -72,7 +72,7 @@ globalThis.document ??= { createElement: () => ({ width: 0, height: 0, getContex
 function layer({ reduced = false, points = [[0, 0], [5000, 0], [10000, 0]] } = {}) {
   const atlas = { texture: new THREE.Texture(), size: [100, 100], cells: { 'local-guide': [0, 0, 50, 100], farmer: [50, 0, 50, 100] } };
   const list = points.map((point, i) => ({ id: `npc-${i}`, sprite: i % 2 ? 'farmer' : 'local-guide', point }));
-  return new NpcLayer(new THREE.Scene(), list, { atlas, npc: atlas }, { renderY: () => 3 }, { reduced });
+  return new NpcLayer(new THREE.Scene(), list, { people: atlas }, { renderY: () => 3 }, { reduced });
 }
 const cam = { yaw: 0, position: [0, 119, 100], target: [0, 0, 0] };
 // run frames with the player at (x, y)

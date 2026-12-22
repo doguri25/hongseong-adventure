@@ -3,7 +3,6 @@
 import * as THREE from 'three';
 import { createNpcs } from '#game/npcs.js';
 import { project, toRender } from '../frame.js';
-import { RESIDENT_ROLES } from './actor-assets.js';
 import { tiltFor, lookDown, lieOnGround, footShadeMaterial, discGeometry } from './actors.js';
 import { Figure, isBuilt } from './figure/figure.js';
 import { FOLK } from './figure/folk.js';
@@ -46,18 +45,11 @@ export class NpcLayer {
     this.pose = createPose(); this.ahead = 0; this.looks = [...new Set(npcs.map((n) => FOLK[n.sprite] || FOLK['local-guide']))];
     this.group = new THREE.Group(); this.group.name = 'npcs'; scene.add(this.group);
     const bubbleMat = new THREE.SpriteMaterial({ map: bubbleTexture(), transparent: true, depthWrite: false, fog: false });
-    const cache = new Map();   // one texture+material per sprite name (clones share the sheet image)
+    const cache = new Map();   // one texture+material per sprite name (clones share the sheet's picture on the GPU too)
     const materialFor = (name) => {
       if (cache.has(name)) return cache.get(name);
-      let src, cell;
-      if (name.startsWith('resident-')) {
-        const i = Math.max(0, RESIDENT_ROLES.indexOf(name.slice(9)));
-        src = assets.npc; const fr = src.cells[i];
-        cell = { rect: fr.rect, pivot: [fr.rect[0] + fr.rect[2] / 2, fr.rect[1] + fr.rect[3]], cellHeight: fr.rect[3] };
-      } else {
-        src = assets.atlas; const r = src.cells[name] || src.cells['local-guide'];
-        cell = { rect: r, pivot: [r[0] + r[2] / 2, r[1] + r[3]], cellHeight: r[3] };
-      }
+      const src = assets.people, r = src.cells[name] || src.cells['local-guide'];
+      const cell = { rect: r, pivot: [r[0] + r[2] / 2, r[1] + r[3]], cellHeight: r[3] };
       const tex = src.texture.clone(); tex.needsUpdate = true;
       const sprite = new THREE.Sprite();   // only used to compute scale/centre once
       showCell(sprite, tex, src.size, cell, NPC_HEIGHT);

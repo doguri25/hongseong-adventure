@@ -5,6 +5,17 @@ export function terrariumHeight(r, g, b) {
   return r * 256 + g + b / 256 - 32768;
 }
 
+// heights.webp (tools/3d/shrink.py): px = RGBA pixels, each the step from what its neighbours suggest, + 128 in red (the
+// low byte) and green (the high one, + 128); step: metres in one. -> Float32Array of metres, row 0 = north.
+export function decodeSteps(px, w, h, step = 0.2) {
+  const q = new Int32Array(w * h), out = new Float32Array(w * h);
+  for (let j = 0, i = 0, k = 0; j < h; j++) for (let x = 0; x < w; x++, i++, k += 4) {
+    const guess = j ? (x ? (q[i - 1] + q[i - w]) >> 1 : q[i - w]) : x ? q[i - 1] : 0;
+    q[i] = guess + px[k] - 128 + (px[k + 1] - 128) * 256; out[i] = q[i] * step;
+  }
+  return out;
+}
+
 function walk(flat, q) {
   const pts = [];
   let x = 0, y = 0;

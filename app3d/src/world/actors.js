@@ -8,6 +8,7 @@ import { toRender } from '../frame.js';
 import { speedMax } from '../sim/player.js';
 import { CHARACTERS, TRAILS, RINGS } from '#game/wardrobe.js';
 import { outfitColors } from './outfit.js';
+import { merged } from './merge.js';
 import { Figure } from './figure/figure.js';
 import { LOOKS } from './figure/looks.js';
 import { Bike, SEAT } from './figure/bike.js';
@@ -193,10 +194,13 @@ function fitModel(src, length, color) {
   return wrap;
 }
 
-// assets: world/actor-assets.js loadActorAssets (the two car models). equipped: state.equipped (trail, ring); waterY(x, y):
+// a vehicle's many parts as one or two draws; glow: a material that changes in flight, left on its own
+const whole = ({ group, glow }) => ({ group: shadowed(merged(group, glow && [glow])), glow });
+
+// equipped: state.equipped (trail, ring); waterY(x, y):
 // the water surface or null (sim/player.js waterSurface), so the ring floats on water under the boat.
 export class Actors {
-  constructor(scene, assets, { character = 'explorer', outfit = 'default', equipped = null, reduced = false, waterY = null } = {}) {
+  constructor(scene, { character = 'explorer', outfit = 'default', equipped = null, reduced = false, waterY = null } = {}) {
     this.reduced = reduced; this.sunShadow = true;   // main.js: whether the quality draws the sun's shadows
     this.waterY = waterY;
     this.group = new THREE.Group(); this.group.name = 'actors'; scene.add(this.group);
@@ -208,11 +212,11 @@ export class Actors {
     this.outfitId = outfit; this.cheering = false;
 
     this.vehicles = {
-      car: { group: fitModel(assets.car, CAR_LENGTH, 0xe0453a), shadow: 48 },
-      supercar: { group: fitModel(assets.supercar, SUPERCAR_LENGTH, 0x2a6fd0), shadow: 50 },
-      slowplane: { ...makeSlowPlane(), shadow: 140 },
-      plane: { ...makeJet(), shadow: 190 },
-      boat: { ...makeBoat(), shadow: 0 },
+      car: { group: fitModel(null, CAR_LENGTH, 0xe0453a), shadow: 48, pending: true },   // a plain car until setCar
+      supercar: { group: fitModel(null, SUPERCAR_LENGTH, 0x2a6fd0), shadow: 50, pending: true },
+      slowplane: { ...whole(makeSlowPlane()), shadow: 140 },
+      plane: { ...whole(makeJet()), shadow: 190 },
+      boat: { ...whole(makeBoat()), shadow: 0 },
     };
     for (const v of Object.values(this.vehicles)) { v.group.visible = false; v.group.rotation.order = 'YXZ'; this.group.add(v.group); }
 
@@ -225,6 +229,15 @@ export class Actors {
     this.ring.renderOrder = 2; this.ring.visible = false; this.group.add(this.ring);
     this.trail = { drops: [], meshes: [], geo: new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), glyphs: new Map(), key: '' };
     this.setCharacter(character); this.setEffects(equipped);
+  }
+
+  /** The model of a car (world/actor-assets.js loadCar) takes the plain one's place; null: that one stays. */
+  setCar(mode, model) {
+    const v = this.vehicles[mode];
+    if (model) {
+      v.group.clear(); v.group.add(...whole({ group: fitModel(model, mode === 'car' ? CAR_LENGTH : SUPERCAR_LENGTH) }).group.children);
+    }
+    v.pending = false;
   }
 
   /** The figure of a character (a CHARACTERS key), in the outfit being worn; made on first use. */

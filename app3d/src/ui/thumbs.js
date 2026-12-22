@@ -124,6 +124,7 @@ export function createThumbs(renderer, actors, { raf = (f) => requestAnimationFr
     const [key, job] = waiting.entries().next().value || [];
     if (!key) return;
     waiting.delete(key);
+    if (actors.vehicles[job.spec.mode]?.pending) { waiting.set(key, job); setTimeout(schedule, 150); return; }   // its model is still on its way
     let pic = null;
     try { pic = render(job.spec); } catch (e) { console.warn('thumbnail', key, e); }
     cache.set(key, pic);

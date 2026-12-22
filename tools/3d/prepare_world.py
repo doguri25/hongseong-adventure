@@ -2,7 +2,7 @@
 
 Inputs : app2d/map-county.json, spike/3d-naepo/data/{county,naepo}-buildings.geojson,
          Terrarium DEM tiles (downloaded once into build/dem-cache/).
-Outputs: app3d/public/data/{world.json,features.json,buildings.json,heights.png}  (committed).
+Outputs: app3d/public/data/{world.json,features.json,buildings.json} and tools/3d/heights.png  (committed; then run shrink.py).
 Run    : python3 tools/3d/prepare_world.py
 Needs  : Python 3, Pillow, numpy, curl (only when tiles are not cached).
 """
@@ -12,6 +12,7 @@ from PIL import Image
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 OUT = os.path.join(ROOT, 'app3d', 'public', 'data')
+HEIGHTS = os.path.join(ROOT, 'tools', '3d', 'heights.png')   # the full heights; shrink.py makes the game's small copy
 CACHE = os.environ.get('DEM_CACHE', os.path.join(ROOT, 'build', 'dem-cache'))
 SPIKE = os.path.join(ROOT, 'spike', '3d-naepo', 'data')
 ZOOM = 13
@@ -181,7 +182,7 @@ print('height range', round(hmin, 1), round(hmax, 1), 'grid', GW, GH)
 v = np.round((H + 32768) * 256).astype(np.uint32)
 rgb = np.stack([(v >> 16) & 255, (v >> 8) & 255, v & 255], axis=-1).astype(np.uint8)
 os.makedirs(OUT, exist_ok=True)
-Image.fromarray(rgb, 'RGB').save(os.path.join(OUT, 'heights.png'), optimize=True)
+Image.fromarray(rgb, 'RGB').save(HEIGHTS, optimize=True)
 
 # ---------- world.json
 labels = [{'name': l['name'], 'x': round(project((l['lon'], l['lat']))[0], 1), 'y': round(project((l['lon'], l['lat']))[1], 1),
@@ -204,7 +205,7 @@ world = {
 open(os.path.join(OUT, 'features.json'), 'w').write(feat_json)
 open(os.path.join(OUT, 'buildings.json'), 'w').write(bld_json)
 json.dump(world, open(os.path.join(OUT, 'world.json'), 'w'), ensure_ascii=False, separators=(',', ':'))
-for fn in ('world.json', 'features.json', 'buildings.json', 'heights.png'):
+for fn in ('world.json', 'features.json', 'buildings.json', HEIGHTS):
     print(f'{fn:15s} {os.path.getsize(os.path.join(OUT, fn)):>10,d} bytes')
 if os.path.getsize(os.path.join(OUT, 'features.json')) > 3.5e6:
     sys.exit('features.json exceeds 3.5 MB')

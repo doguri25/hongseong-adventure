@@ -4,7 +4,6 @@
 // class starts on one spot, so they are made to be cheap: fewer faces than the explorer, and only the nearest few have
 // the ink outline and a shadow of their own.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { toRender } from '../frame.js';
 import { FACTOR } from '../sim/player.js';
 import { Figure } from './figure/figure.js';
@@ -14,9 +13,10 @@ import { Bike, SEAT } from './figure/bike.js';
 import { createPose, mixPose, standing, runPose, idlePose, ridePose, HIP } from './figure/motion.js';
 import { footShadeMaterial, discGeometry, lieOnGround, tiltFor, lookDown, radialTexture } from './actors.js';
 import { outfitColors } from './outfit.js';
+import { merged } from './merge.js';
 import { characterOf, COLORS } from '../class/wire.js';
 
-const WHITE = new THREE.Color(1, 1, 1), TAU = Math.PI * 2, damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
+const TAU = Math.PI * 2, damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
 const NEAR = { walk: 1500, bike: 1500, car: 2600, supercar: 2600, boat: 3500, slowplane: 6000, plane: 7000 };   // m from the camera a friend is drawn
 const TALL = { walk: 25, bike: 28, car: 22, supercar: 20, boat: 24, slowplane: 24, plane: 34 };   // m: where the name goes
 export const FEW = { high: [24, 10, 8], medium: [16, 7, 4], low: [9, 4, 2] };   // the nearest figures and vehicles drawn, and how many in full, by geometry budget
@@ -31,30 +31,6 @@ export function lookOf(c) {
     looks.set(n, { ...base, id: `friend-${kind}-${color}`, palette: dyed ? { ...base.palette, ...outfitColors(hex, base.palette) } : base.palette, build: (gear) => coarser(COARSE, () => base.build(gear, dyed)) });
   }
   return looks.get(n);
-}
-
-/** The meshes of a vehicle as one mesh per picture it wears (plain colours become vertex colours): one or two draws, not twenty. */
-export function merged(group) {
-  const turn = group.rotation.clone(), at = group.position.clone(), out = new THREE.Group(), buckets = new Map(), shown = group.visible, c = new THREE.Color();
-  group.rotation.set(0, 0, 0); group.position.set(0, 0, 0); group.updateMatrixWorld(true);
-  const rootInverse = group.parent ? group.parent.matrixWorld.clone().invert() : new THREE.Matrix4();
-  group.traverse((o) => {
-    if (!o.isMesh || Array.isArray(o.material)) return;
-    const m = o.material, src = o.geometry, g = new THREE.BufferGeometry();
-    const plain = src.index ? src.toNonIndexed() : src, n = plain.attributes.position.count, a = new Float32Array(n * 3);
-    for (const k of m.map ? ['position', 'normal', 'uv'] : ['position', 'normal']) if (plain.attributes[k]) g.setAttribute(k, plain.attributes[k].clone());
-    if (!g.attributes.normal) g.computeVertexNormals();
-    g.applyMatrix4(rootInverse.clone().multiply(o.matrixWorld));
-    if (o.matrixWorld.determinant() < 0) for (const k in g.attributes) { const t = g.attributes[k], s = t.itemSize; for (let i = 0; i < n; i += 3) for (let j = 0; j < s; j++) { const x = t.array[(i + 1) * s + j]; t.array[(i + 1) * s + j] = t.array[(i + 2) * s + j]; t.array[(i + 2) * s + j] = x; } }
-    c.copy(m.color || WHITE); if (m.emissive) c.lerp(m.emissive, Math.min(0.6, m.emissiveIntensity || 0) * (m.emissive.getHex() ? 1 : 0));
-    const own = plain.attributes.color;
-    for (let i = 0; i < n; i++) { a[i * 3] = c.r * (own ? own.getX(i) : 1); a[i * 3 + 1] = c.g * (own ? own.getY(i) : 1); a[i * 3 + 2] = c.b * (own ? own.getZ(i) : 1); }
-    g.setAttribute('color', new THREE.BufferAttribute(a, 3));
-    const key = m.map?.uuid || ''; if (!buckets.has(key)) buckets.set(key, { map: m.map || null, list: [] }); buckets.get(key).list.push(g);
-  });
-  for (const { map, list } of buckets.values()) out.add(new THREE.Mesh(mergeGeometries(list), new THREE.MeshStandardMaterial({ map, vertexColors: true, roughness: 0.45, metalness: 0.1 })));
-  group.rotation.copy(turn); group.position.copy(at); group.visible = shown; group.updateMatrixWorld(true);
-  return out;
 }
 
 export class FriendLayer {
@@ -85,6 +61,7 @@ export class FriendLayer {
     if (b.ride) { b.ride.visible = false; (this.spare[b.rideMode] ||= []).push(b.ride); b.ride = null; }
     b.rideMode = mode;
     if (!mode) return;
+    if (this.models[mode].pending && !this.copies[mode]) { b.rideMode = null; return; }   // the model is still on its way
     const g = b.ride = this.spare[mode]?.pop() || (this.copies[mode] ||= merged(this.models[mode].group)).clone(true);
     g.rotation.order = 'YXZ'; if (!g.parent) this.group.add(g);
   }
@@ -124,7 +101,8 @@ export class FriendLayer {
       if (foot) this._pose(b, f, it, moved, dt, t, tilt, yaw);
       else {
         this._ride(b, this.models[f.mode] ? f.mode : 'car');
-        const g = b.ride; g.visible = true; for (const m of g.children) m.castShadow = b.full; g.position.set(it.X, it.Y, it.Z);
+        const g = b.ride; if (!g) { b.shade.visible = false; continue; }
+        g.visible = true; for (const m of g.children) m.castShadow = b.full; g.position.set(it.X, it.Y, it.Z);
         let pitch = 0;
         if (f.mode === 'car' || f.mode === 'supercar') pitch = this._slope(f, 16);
         g.rotation.set(pitch, -f.facing, 0);

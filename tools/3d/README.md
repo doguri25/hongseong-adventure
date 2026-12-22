@@ -12,7 +12,7 @@ Outputs (game frame: x east, y south, metres from origin `[126.4, 36.69]`):
 - `features.json`: `{q, items:[{k,t,p,h?}]}`; `p` is delta-encoded integer decimetres (first pair absolute); kinds `road|water|waterway|rail|landuse|other`. Buildings excluded.
 - `buildings.json`: game-map + county export + Naepo export buildings, deduplicated by OSM way id; the first source keeps the geometry and later sources fill in tags it lacks (`levels`, `height`, `name`, a specific `building` type over `yes`).
 - `homes.json`: see below.
-- `heights.png`: Terrarium-encoded RGB (`h = R*256 + G + B/256 - 32768`), row 0 = north edge, column 0 = west edge, 25 m cells, ocean keeps bathymetry.
+- `tools/3d/heights.png`: Terrarium-encoded RGB (`h = R*256 + G + B/256 - 32768`), row 0 = north edge, column 0 = west edge, 25 m cells, ocean keeps bathymetry. The game does not load it: `python3 tools/3d/shrink.py` makes `heights.webp` from it (0.2 m steps, lossless, a third of the size), and the villagers' sheet `app3d/src/assets/people.webp`.
 
 ## homes.json: what stands between the roads
 

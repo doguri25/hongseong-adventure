@@ -40,6 +40,30 @@ export function slimBuildings(buildings) { return buildings.map((b) => ({ ring: 
 // the yard round a building: [m, colour]; where they stand close the yards run together into a town's bare ground
 const YARD = { map: [5, '#d2ccbd'], house: [6.5, '#d8cfb6'], shop: [7, '#cfcac0'], barn: [7, '#c8bd9f'], factory: [12, '#cbc7c1'], greenhouse: [1.6, '#b3a37d'] };
 
+// What lies where: the features and buildings of each 512 m square, so painting a tile looks at its own few.
+const SQUARE = 512, PAD = 30;
+export function makeIndex(features, buildings) {
+  const grid = new Map(), put = (list, key) => list.forEach((f, n) => {
+    const b = f.bounds;
+    for (let j = Math.floor((b[1] - PAD) / SQUARE); j <= Math.floor((b[3] + PAD) / SQUARE); j++) for (let i = Math.floor((b[0] - PAD) / SQUARE); i <= Math.floor((b[2] + PAD) / SQUARE); i++) {
+      const k = `${i},${j}`; let c = grid.get(k); if (!c) grid.set(k, c = { features: [], buildings: [] });
+      c[key].push(n);
+    }
+  });
+  put(features, 'features'); put(buildings, 'buildings');
+  return { grid, features, buildings };
+}
+// {features, buildings} of a rectangle, in the map's own order (what is drawn over what)
+export function pickIndex(ix, x0, y0, x1, y1) {
+  const got = { features: new Set(), buildings: new Set() };
+  for (let j = Math.floor(y0 / SQUARE); j <= Math.floor(y1 / SQUARE); j++) for (let i = Math.floor(x0 / SQUARE); i <= Math.floor(x1 / SQUARE); i++) {
+    const c = ix.grid.get(`${i},${j}`); if (!c) continue;
+    for (const n of c.features) got.features.add(n); for (const n of c.buildings) got.buildings.add(n);
+  }
+  const list = (key) => [...got[key]].sort((a, b) => a - b).map((n) => ix[key][n]);
+  return { features: list('features'), buildings: list('buildings') };
+}
+
 // DEM masks, one pixel per height node. alpha = forest / paddy weight.
 export function makeMasks(grid, data, mk) {
   const { w, h, cell } = grid;
@@ -101,20 +125,22 @@ export function paintRegion(ctx, x0, y0, wx, wy, opts) {
   const { features: F, buildings = [], masks, patterns: P, fine, mk } = opts;
   const g = ctx, cw = g.canvas.width, ch = g.canvas.height, sx = cw / wx, sy = ch / wy;
   const x1 = x0 + wx, y1 = y0 + wy;
-  const near = (b, pad = 30) => b[2] >= x0 - pad && b[0] <= x1 + pad && b[3] >= y0 - pad && b[1] <= y1 + pad;
+  const near = (b, pad = PAD) => b[2] >= x0 - pad && b[0] <= x1 + pad && b[3] >= y0 - pad && b[1] <= y1 + pad;
   const world = () => g.setTransform(sx, 0, 0, sy, -x0 * sx, -y0 * sy);
   const pattern = (target, [tile, metres], angle = 0) => {
     const p = target.createPattern(tile, 'repeat');
     p.setTransform(new DOMMatrix().translateSelf(-x0 * sx, -y0 * sy).scaleSelf(sx, sy).rotateSelf(angle).scaleSelf(metres / tile.width));
     return p;
   };
-  const scratch = P._scratch && P._scratch.width === cw && P._scratch.height === ch ? P._scratch : (P._scratch = mk(cw, ch));
+  const spare = P._scratch || (P._scratch = new Map()), size = `${cw}x${ch}`;
+  const scratch = spare.get(size) || (spare.set(size, mk(cw, ch)), spare.get(size));
   const masked = (mask, pat, angle) => {
     const lg = scratch.getContext('2d');
     lg.setTransform(1, 0, 0, 1, 0, 0); lg.globalCompositeOperation = 'source-over'; lg.clearRect(0, 0, cw, ch);
     lg.fillStyle = pattern(lg, pat, angle); lg.fillRect(0, 0, cw, ch);
     lg.globalCompositeOperation = 'destination-in'; lg.imageSmoothingEnabled = true;
-    lg.drawImage(mask, x0 / masks.cell + 0.5, y0 / masks.cell + 0.5, wx / masks.cell, wy / masks.cell, 0, 0, cw, ch);
+    // the whole mask, cut by the canvas: a source rectangle would stop the smoothing at its edge, a seam between tiles
+    lg.setTransform(masks.cell * sx, 0, 0, masks.cell * sy, -(x0 + masks.cell / 2) * sx, -(y0 + masks.cell / 2) * sy); lg.drawImage(mask, 0, 0); lg.setTransform(1, 0, 0, 1, 0, 0);
     lg.globalCompositeOperation = 'source-over';
     return scratch;
   };
@@ -186,7 +212,7 @@ export function paintRegion(ctx, x0, y0, wx, wy, opts) {
     g.setLineDash([]); g.lineCap = 'round';
     const rnd = (k) => hash(k + x0 * 0.013 + y0 * 0.007);
     g.globalAlpha = 0.08;
-    for (let k = 0; k < 2200; k++) { g.fillStyle = k % 2 ? '#2d2f33' : '#9a9a96'; g.fillRect(x0 + rnd(k * 1.7) * wx, y0 + rnd(k * 2.3) * wy, 0.6 + rnd(k * 3.1) * 2.4, 0.3 + rnd(k * 4.9) * 0.8); }
+    for (let k = 0, specks = Math.round(2200 * wx * wy / 1.69e6); k < specks; k++) { g.fillStyle = k % 2 ? '#2d2f33' : '#9a9a96'; g.fillRect(x0 + rnd(k * 1.7) * wx, y0 + rnd(k * 2.3) * wy, 0.6 + rnd(k * 3.1) * 2.4, 0.3 + rnd(k * 4.9) * 0.8); }
     g.globalAlpha = 1;
   }
   // railways

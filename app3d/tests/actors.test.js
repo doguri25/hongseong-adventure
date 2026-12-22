@@ -14,7 +14,7 @@ const { SEAT } = await import('../src/world/figure/bike.js');
 const field = { renderY: () => 5 };
 const walker = () => ({ x: 1000, y: 1000, h: 5, mode: 'walk', vx: 78, vy: 0, heading: Math.PI / 2, facing: Math.PI / 2, speed: 78, speedSetting: 1, phase: 0, moving: true, bank: 0, climb: 0, turnRate: 0 });
 const TAU = Math.PI * 2, DEG = Math.PI / 180;
-const make = (opts, scene = new THREE.Scene()) => new Actors(scene, {}, opts);
+const make = (opts, scene = new THREE.Scene()) => new Actors(scene, opts);
 // walk east for `secs` at 30 fps, the camera looking north
 function walk(a, p, secs, t0 = 0) {
   let t = t0;

@@ -125,11 +125,11 @@ test('the page loads only boot.js, which imports the game dynamically and nothin
   assert.deepEqual(scripts, ['<script type="module" src="./src/boot.js">']);
   assert.ok(!html.includes('src/main.js'), 'index.html must not load main.js itself');
   const statics = [...boot.matchAll(/^\s*import\s[^(]*?from\s+['"]([^'"]+)['"]/gm)].map((m) => m[1]);
-  assert.deepEqual(statics, ['./game/view-choice.js']);
+  assert.deepEqual(statics, ['./data/early.js', './game/view-choice.js']);
   assert.match(boot, /import\(\s*['"]\.\/main\.js['"]\s*\)/);
   assert.match(boot, /location\.replace\(\s*LITE_URL\s*\)/);
   // view-choice.js is pure: no imports at all, so the entry chunk stays tiny
-  assert.doesNotMatch(src('src/game/view-choice.js'), /^\s*import\s/m);
+  assert.doesNotMatch(src('src/game/view-choice.js'), /^\s*import\s/m); assert.doesNotMatch(src('src/data/early.js'), /^\s*import\s/m);
 });
 
 test('the 설정 row 가벼운 2D로 열기 links to ./2d/ and the note beside it names ?view=3d for a teacher', () => {

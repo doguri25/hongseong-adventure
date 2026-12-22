@@ -29,7 +29,7 @@ export function decodePng(buf) {
 }
 
 export function loadField(dir, features) {
-  const { grid } = JSON.parse(readFileSync(new URL('world.json', dir), 'utf8')), png = decodePng(readFileSync(new URL('heights.png', dir))), data = new Float32Array(grid.w * grid.h);
+  const { grid } = JSON.parse(readFileSync(new URL('world.json', dir), 'utf8')), png = decodePng(readFileSync(new URL('heights.png', import.meta.url))), data = new Float32Array(grid.w * grid.h);
   for (let i = 0; i < data.length; i++) data[i] = terrariumHeight(png.data[i * png.ch], png.data[i * png.ch + 1], png.data[i * png.ch + 2]);
   const field = new HeightField(grid, data), sea = features.find((f) => f.tags.natural === 'water' && f.tags.water === 'sea'), lakes = features.filter((f) => f !== sea && blocksWater(f));
   carveWater(field, { sea }); shoreRamp(field, sea); carveWater(field, { sea: null, lakes });
