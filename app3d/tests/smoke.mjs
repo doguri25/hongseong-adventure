@@ -2012,6 +2012,25 @@ async function checkBootFacing(page, name, when) {
     `${name}: ${when}, before any input, the ${r.mode === 'bike' ? 'rider' : 'explorer'} stands facing the camera (${r.off}° off) (${JSON.stringify(r)})`);
 }
 
+// A step of the automatic quality resizes the canvas, which empties it: the same frame has to draw it again. Three steps are
+// brought on by slow frame times put into the sampler, and one by the 화질 setting behind the menu (drawn at 10 fps there);
+// after each animation frame the canvas is copied and its middle must not be blank.
+async function checkNoBlank(page, name) {
+  const r = await page.evaluate(async () => {
+    const W = window.__hs3d.world, c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true }), src = W.renderer.domElement; c.width = c.height = 8;
+    const frame = () => new Promise((done) => requestAnimationFrame(done));   // asked for after the game's own: runs after it
+    const blank = () => { g.clearRect(0, 0, 8, 8); g.drawImage(src, src.width * 0.45, src.height * 0.45, src.width * 0.1, src.height * 0.1, 0, 0, 8, 8); const d = g.getImageData(0, 0, 8, 8).data; let sum = 0; for (let i = 0; i < d.length; i += 4) sum += d[i] + d[i + 1] + d[i + 2]; return sum === 0; };
+    const out = { steps: 0, blank: 0, menu: 0, menuBlank: 0 }, set = (v) => document.querySelector(`[data-setting="quality"] [data-value="${v}"]`).click();
+    for (let i = 0; i < 4 && W.ctl.paused(); i++) window.__hs3d.closeDialogs();
+    for (let i = 0; i < 3; i++) { const q = W.qstate; await frame(); W.frameTimes = Array(40).fill(90); W.lastCheck = 0; for (let k = 0; k < 3; k++) { await frame(); if (blank()) out.blank++; } if (W.qstate !== q) out.steps++; }
+    document.getElementById('home-btn').click(); document.getElementById('tab-settings').click();
+    for (const v of ['low', 'high', 'auto']) { const size = src.width; await frame(); set(v); await frame(); if (blank()) out.menuBlank++; if (src.width !== size) out.menu++; }
+    document.getElementById('menu-go').click();
+    return out;
+  });
+  check(r.steps > 0 && r.blank === 0 && r.menu > 0 && r.menuBlank === 0, `${name}: no blank picture while the quality changes, on its own (${r.steps} steps) or from 설정 (${r.menu} new sizes) (${JSON.stringify(r)})`);
+}
+
 // Phases 3a and 3c, natural character motion (sim/player.js facing and speed ramp, world/actors.js and world/npcs.js posing
 // the figures of world/figure/), at the desktop (spec.motion 'all') and the phone ('stop'). SwiftShader draws a frame in far
 // more than 0.05 s, the longest step main.js frame() takes, so the game runs slower than the clock: every time here is game
@@ -2434,6 +2453,7 @@ async function run(browser, site, spec) {
   await checkWardrobeFx(page, name, spec, shot, sheets);
   await checkLiteCard(page, name, spec, shot);
   if (spec.motion) {
+    await checkNoBlank(page, name);
     await checkMotion(page, name, spec).catch(async (e) => {
       check(false, `${name}: the motion checks ran through (${String(e && e.stack || e).slice(0, 400)})`);
       await page.keyboard.up('KeyW').catch(() => {}); await page.keyboard.up('KeyD').catch(() => {});

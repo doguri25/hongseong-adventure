@@ -362,11 +362,12 @@ function frame(now) {
   const raw = G.last ? now - G.last : 16.7;
   G.last = now;
   const dt = clamp(raw / 1000, 0.001, 0.05), t = now / 1000;
-  tick(dt, t, paused ? clamp(raw / 1000, 0.001, 0.2) : dt);   // the game's step, and the figures': behind a dialog they settle by the clock
+  // before the drawing: a step of the automatic quality resizes the canvas, which empties it
   if (!paused) {
     G.frameTimes.push(raw);
     if (now - G.lastCheck > 2000) { autoQuality(); G.lastCheck = now; }
   }
+  tick(dt, t, paused ? clamp(raw / 1000, 0.001, 0.2) : dt);   // the game's step, and the figures': behind a dialog they settle by the clock
   if (!G.rendered) { G.rendered = true; ready(); }
 }
 
@@ -707,6 +708,7 @@ function resize() {
   if (!G) return;
   const w = innerWidth, h = innerHeight, dpr = pixelRatio(G.Q, G.qstate.scale, w, h, devicePixelRatio);
   G.renderer.setPixelRatio(dpr); G.renderer.setSize(w, h, false);
+  G.pausedAt = -Infinity;   // the canvas is empty now: drawn on the next frame, also behind a dialog
   G.camera.aspect = w / h; G.camera.updateProjectionMatrix();
   G.post.current?.setSize(w, h, dpr);
   // the credit is an always-open attribution block in the bottom-left corner on wide mouse screens; on touch screens
