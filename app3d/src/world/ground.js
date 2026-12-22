@@ -113,10 +113,10 @@ class Level {
 }
 
 export class Ground {
-  constructor(renderer, field, features, buildings, { low = false, sizes } = {}) {
+  constructor(renderer, field, features, buildings, { low = false, sizes, texts = null } = {}) {
     this.renderer = renderer; this.field = field; this.low = low;
     const S = sizes || (low ? { base: 2048, near: 1024 } : { base: 4096, near: 2048 });
-    this.features = features; this.buildings = buildings;
+    this.features = features; this.buildings = buildings; this.texts = texts;   // texts: the data files as they came, quicker to hand to the worker than what was made of them
     const aniso = Math.min(low ? 4 : 8, renderer.capabilities.getMaxAnisotropy());
     const L = this.levels = {
       base: new Level('base', S.base, Math.round(S.base * H / W / N) * N, aniso),
@@ -155,9 +155,10 @@ export class Ground {
     w.onerror = () => this._useFallback();
     const field = this.field;
     w.postMessage({
-      type: 'init', features: slimFeatures(this.features), buildings: slimBuildings(this.buildings),
-      grid: { w: field.w, h: field.h, cell: field.cell }, data: field.data.slice(),
+      type: 'init', ...(this.texts ? { texts: this.texts } : { features: slimFeatures(this.features), buildings: slimBuildings(this.buildings) }),
+      grid: { w: field.w, h: field.h, cell: field.cell }, data: field.data,
     });
+    this.texts = null;
   }
 
   // no worker, or its canvases do not work: the same tiles on the main thread, one a frame

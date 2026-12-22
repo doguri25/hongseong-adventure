@@ -6,7 +6,7 @@ import { fieldsIn, toWorld, fieldWeight } from './fields.js';
 export const CELL = 350, KINDS = ['pine', 'broad', 'tuft', 'bale', 'cabbage', 'cow'];
 const ROWS = { primary: 40, secondary: 36, tertiary: 34, residential: 46, unclassified: 44 };   // m between roadside trees
 const hash = (n) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
-const key = (i, j) => i + ',' + j;
+const key = (i, j) => (i + 5000) * 100000 + j + 5000;
 
 /** field: heightAt/slopeAt; density: the woods (sim/lampspots.js); clearance: m to any road, lane, stream or rail;
  *  collider: blocked(x, y, pad); isWater; edges: [{hw, pts, half?}]; homes: [{ring, kind}]; keep: points to leave open. */
@@ -29,13 +29,15 @@ export function createGreenery({ field, density, clearance, collider, isWater, e
   const farmed = (x, y) => fieldWeight(field.slopeAt(x, y), field.heightAt(x, y));
 
   /** {pine, broad, ...: [[x, y, size, turn, tone 0..1]]}; step: m between the trees of a wood */
-  function cell(i, j, step = 14) {
+  function cell(i, j, step = 14) { const g = pieces(i, j, step); for (;;) { const r = g.next(); if (r.done) return r.value; } }
+  /** The same, cut into pieces of well under a millisecond (world/slices.js). */
+  function* pieces(i, j, step = 14) {
     const x0 = i * CELL, y0 = j * CELL, k = key(i, j), out = Object.fromEntries(KINDS.map((n) => [n, []])), near = kept.get(k) || [];
     const put = (kind, x, y, size, tone) => out[kind].push([x, y, size, hash(x * 3.1 + y) * 6.283, tone ?? hash(x + y * 0.37)]);
     const inside = (x, y) => x >= x0 && x < x0 + CELL && y >= y0 && y < y0 + CELL;
     const open = (x, y, road, wall) => clearance(x, y) >= road && !collider.blocked(x, y, wall) && !isWater(x, y) && near.every((p) => Math.hypot(p[0] - x, p[1] - y) > 13);
     const N = Math.round(CELL / step), s = CELL / N;
-    for (let a = 0; a < N; a++) for (let b = 0; b < N; b++) {
+    for (let a = 0; a < N; a++, yield) for (let b = 0; b < N; b++) {
       const h = (i * N + a) * 0.731 + (j * N + b) * 1.377, x = x0 + (a + 0.12 + hash(h) * 0.76) * s, y = y0 + (b + 0.12 + hash(h + 5.3) * 0.76) * s, r = hash(h + 9.1);
       const v = density(x, y);
       if (v > 0.12) { if (r < v * 1.15 && open(x, y, 5, 5)) put(hash(h + 2.2) < 0.5 ? 'pine' : 'broad', x, y, 1.55 + hash(h + 7.7) * 0.85); continue; }
@@ -49,6 +51,7 @@ export function createGreenery({ field, density, clearance, collider, isWater, e
         if (inside(x, y) && open(x, y, 4.4, 3.5)) put(hash(g.n * 1.7) < 0.16 ? 'pine' : 'broad', x, y, 0.95 + hash(x + y) * 0.3, hash(g.n * 5.9));
       }
     }
+    yield;
     for (const { h, x, y } of byHome.get(k) || []) {
       const barn = h.kind === 'barn', seed = x * 0.7 + y; if (h.kind === 'greenhouse' || h.kind === 'factory') continue;
       if (barn && hash(seed) < 0.75) for (let n = 0; n < 5; n++) { const w = hash(seed + n) * 6.283, d = 20 + hash(seed + n * 2.1) * 16, cx = x + Math.cos(w) * d, cy = y + Math.sin(w) * d; if (open(cx, cy, 5, 4)) put('cow', cx, cy, 0.9 + hash(seed + n * 3) * 0.3); }
@@ -58,6 +61,7 @@ export function createGreenery({ field, density, clearance, collider, isWater, e
       }
     }
     for (const f of fieldsIn(x0, y0, x0 + CELL, y0 + CELL)) {
+      yield;
       const kind = f.patch.kind, seed = f.u0 * 0.13 + f.v0; if (kind !== 'orchard' && kind !== 'stubble' && kind !== 'cabbage') continue;
       const [mx, my] = toWorld((f.u0 + f.u1) / 2, (f.v0 + f.v1) / 2); if (farmed(mx, my) < 0.4) continue;
       const add = (u, v, wall, name, size, tone) => { const [x, y] = toWorld(u, v); if (farmed(x, y) > 0.4 && density(x, y) < 0.05 && open(x, y, 3.4, wall)) put(name, x, y, size, tone); };
@@ -67,5 +71,5 @@ export function createGreenery({ field, density, clearance, collider, isWater, e
     }
     return out;
   }
-  return { cell, farmed };
+  return { cell, pieces, farmed };
 }

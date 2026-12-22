@@ -7,9 +7,11 @@ import { CX, CY } from '../frame.js';
 import { CELL, KINDS } from '../sim/greenery.js';
 import { colorize, injectWind, PINE_TONES } from './props.js';
 import { injectHole } from './buildings.js';
+import { advance } from './slices.js';
 
+const tones = (o) => Object.fromEntries(Object.entries(o).map(([k, l]) => [k, l.map((c) => new THREE.Color(c))]));
 const FLY = [60, 170];   // m above the ground: from full reach to none
-const TONES = { pine: PINE_TONES, broad: ['#5f9a44', '#74a84a', '#5a8f42', '#86ab49', '#d3a93a', '#d9803c'], tuft: ['#8db257', '#a3bd63', '#cbbd6a', '#7ea34e'], bale: ['#f1f3ee', '#e6ebe6'], cabbage: ['#8fbf62', '#a3cc74', '#7fb158'], cow: ['#b5703a', '#a8632f', '#c07d46'] };
+const TONES = tones({ pine: PINE_TONES, broad: ['#5f9a44', '#74a84a', '#5a8f42', '#86ab49', '#d3a93a', '#d9803c'], tuft: ['#8db257', '#a3bd63', '#cbbd6a', '#7ea34e'], bale: ['#f1f3ee', '#e6ebe6'], cabbage: ['#8fbf62', '#a3cc74', '#7fb158'], cow: ['#b5703a', '#a8632f', '#c07d46'] });
 const INJECT_NEAR = (sh, uniforms) => {
   Object.assign(sh.uniforms, uniforms);
   sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform vec3 uNear;')
@@ -50,7 +52,8 @@ export class Greenery {
   }
 
   // cam, focus: render-space points (the camera and what it looks at); fly: m above the ground
-  update(cam, focus, fly = 0, budget = null) {
+  // until: performance.now() at which this frame's building stops
+  update(cam, focus, fly = 0, budget = null, until = Infinity) {
     if (budget && budget !== this._ref) { this._ref = budget; this.setBudget(budget); }
     const R = this.budget.near * Math.max(0, Math.min(1, (FLY[1] - fly) / (FLY[1] - FLY[0]))), dx = focus.x - cam.x, dz = focus.z - cam.z, l = Math.hypot(dx, dz) || 1;
     const X = focus.x + dx / l * R * 0.3, Z = focus.z + dz / l * R * 0.3, gx = X + CX, gy = Z + CY, reach = CELL * 0.71;   // a little ahead: that is where the camera looks
@@ -60,27 +63,29 @@ export class Greenery {
     if (R < 1) return;
     let best = null, bd = R;
     for (let i = Math.floor((gx - R) / CELL); i <= Math.floor((gx + R) / CELL); i++) for (let j = Math.floor((gy - R) / CELL); j <= Math.floor((gy + R) / CELL); j++) { const d = far(i, j); if (d < bd && !this.cells.has(i + ',' + j)) { bd = d; best = [i, j]; } }
-    if (best) this._build(...best);   // the nearest one missing; one a frame
+    if (!this.job && best) this.job = { k: best[0] + ',' + best[1], gen: this._build(...best) };   // the nearest one missing; one at a time
+    if (this.job && performance.now() < until && advance(this.job.gen, until).done) this.job = null;
   }
 
-  _build(i, j) {
-    const got = this.sim.cell(i, j, this.budget.step), meshes = []; meshes.i = i; meshes.j = j;
-    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), c = new THREE.Color(), up = new THREE.Vector3(0, 1, 0);
+  * _build(i, j) {
+    const got = yield* this.sim.pieces(i, j, this.budget.step), meshes = []; meshes.i = i; meshes.j = j;
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
     for (const kind of KINDS) {
       const list = got[kind]; if (!list.length) continue;
       const tree = kind === 'pine' || kind === 'broad', im = new THREE.InstancedMesh(this.shapes[kind], tree || kind === 'tuft' ? this.mats.sway : this.mats.still, list.length), tones = TONES[kind];
-      list.forEach(([x, y, size, turn, tone], n) => {
+      for (let n = 0; n < list.length; n++) {
+        const [x, y, size, turn, tone] = list[n]; if (n % 60 === 59) yield;
         s.set(size, size * (0.92 + (tone * 7 % 1) * 0.2), size); q.setFromAxisAngle(up, turn); p.set(x - CX, this.field.renderY(x, y) - 0.25 * size, y - CY);
-        im.setMatrixAt(n, m4.compose(p, q, s)); im.setColorAt(n, c.set(tones[Math.floor(tone * tones.length) % tones.length]));
-      });
-      im.userData.tree = tree; im.castShadow = tree && this.budget.nearShadow; im.receiveShadow = true; if (tree) im.customDepthMaterial = this.depth;
+        im.setMatrixAt(n, m4.compose(p, q, s)); im.setColorAt(n, tones[Math.floor(tone * tones.length) % tones.length]);
+      }
+      im.userData.tree = tree; im.matrixAutoUpdate = false; im.castShadow = tree && this.budget.nearShadow; im.receiveShadow = true; if (tree) im.customDepthMaterial = this.depth;
       this.scene.add(im); meshes.push(im);
     }
     this.cells.set(i + ',' + j, meshes);
   }
 
   _drop(k, c) { for (const m of c) { this.scene.remove(m); m.dispose(); } this.cells.delete(k); }
-  clear() { for (const [k, c] of this.cells) this._drop(k, c); }
+  clear() { this.job = null; for (const [k, c] of this.cells) this._drop(k, c); }
   get count() { let n = 0; for (const c of this.cells.values()) for (const m of c) n += m.count; return n; }
   dispose() { this.clear(); for (const g of Object.values(this.shapes)) g.dispose(); for (const m of [this.mats.sway, this.mats.still, this.depth]) m.dispose(); }
 }

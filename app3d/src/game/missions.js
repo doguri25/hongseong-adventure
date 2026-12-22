@@ -20,7 +20,7 @@ export function refreshMissions(state, { places, player, navigator, now = Date.n
       .map((p) => ({ p, d: distance(at, p.point) }))
       .sort((a, b) => a.d - b.d)
       .slice(0, 60)
-      .filter(({ p, d }) => d > 220 && navigator.route(at, p.point, 350))
+      .filter(({ p, d }) => d > 220 && (navigator.reaches || navigator.route).call(navigator, at, p.point, 350))
       .map((v) => v.p);
   }
   return ensureQuests(state, candidates, unproject(at), now, random, force);

@@ -7,6 +7,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CX, CY } from '../frame.js';
 import { roadClearance } from '../sim/roads.js';
 import { injectHole } from './buildings.js';
+import { advance } from './slices.js';
 import { lampSpots, createForestDensity, createUrbanTest, createWaterTest } from '../sim/lampspots.js';
 
 const CHUNK = 2000, S = 1.25, LAMP_REFILL = 120;
@@ -15,7 +16,7 @@ export const DEFAULT_BUDGET = { treeCap: 2400, treeLoad: 4000, treeDrop: 5000, l
 const LIGHT = { day: [0, 0], dusk: [1.6, 0.12], night: [4.0, 0.4] };
 const hash = (n) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
 const rng = (seed) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-const cellKey = (i, j) => i + ',' + j;
+const cellKey = (i, j) => i * 100000 + j;
 
 export function colorize(g, hex) {
   if (g.index) g = g.toNonIndexed();
@@ -81,13 +82,14 @@ export function injectWind(shader, uniforms) {
 
 export const PINE_TONES = ['#2f5a2a', '#3b6a31', '#2a4f27', '#45753a'];
 const BROAD_TONES = ['#4f8a3a', '#5f9a44', '#6b9e46', '#88a94a', '#c3a443', '#c46e3a'];
+const PINES = PINE_TONES.map((c) => new THREE.Color(c)), BROADS = BROAD_TONES.map((c) => new THREE.Color(c));
 
 export class Props {
   // hole (optional): Buildings#hole, so that a tree never hides the explorer either
-  constructor(scene, field, features, collider, graph, budget = DEFAULT_BUDGET, { hole = null, townRings = collider.rings } = {}) {
+  constructor(scene, field, features, collider, graph, budget = DEFAULT_BUDGET, { hole = null, townRings = collider.rings, roads = null } = {}) {
     this.scene = scene; this.field = field; this.chunks = new Map();
     this.budget = { ...DEFAULT_BUDGET, ...budget };
-    const clearance = roadClearance(features).clearance;
+    const clearance = (roads || roadClearance(features)).clearance;
     this.isWater = createWaterTest(features, field);
     this.density = createForestDensity(field, features, { clearance, collider, isWater: this.isWater });
     this.treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: true });
@@ -179,6 +181,7 @@ export class Props {
     const b = { ...this.budget, ...budget }, changed = JSON.stringify(b) !== JSON.stringify(this.budget);
     this.budget = b;
     if (!changed) return;
+    this.job = null;   // begun for the budget before
     this.lamps.body.castShadow = b.lampShadow;
     this.lamps.radius = -1;
     for (const c of this.chunks.values()) {
@@ -192,7 +195,8 @@ export class Props {
 
   // cam: render-space camera position, [X, Y, Z] or {x, z}; budget: QUALITY[*].props (optional, keeps the current);
   // focus: render-space point the lamps gather around (the camera target; defaults to cam)
-  update(cam, budget, focus) {
+  // until: performance.now() at which this frame's planting stops
+  update(cam, budget, focus, until = Infinity) {
     if (budget && typeof budget === 'object' && budget !== this._budgetRef) { this._budgetRef = budget; this.setBudget(budget); }
     const B = this.budget;
     const gx = (cam.x ?? cam[0]) + CX, gy = (cam.z ?? cam[2]) + CY;
@@ -200,42 +204,47 @@ export class Props {
     if (L.radius !== B.lampRadius || !L.at || Math.hypot(fx - L.at[0], fy - L.at[1]) > LAMP_REFILL) this._refillLamps(fx, fy);
 
     const i0 = Math.floor((gx - B.treeLoad) / CHUNK), i1 = Math.floor((gx + B.treeLoad) / CHUNK), j0 = Math.floor((gy - B.treeLoad) / CHUNK), j1 = Math.floor((gy + B.treeLoad) / CHUNK);
-    let built = false;   // one new chunk per call keeps frames short
-    for (let i = i0; i <= i1 && !built; i++) for (let j = j0; j <= j1 && !built; j++) {
-      const key = cellKey(i, j);
-      if (this.chunks.has(key) || Math.hypot((i + 0.5) * CHUNK - gx, (j + 0.5) * CHUNK - gy) > B.treeLoad) continue;
-      this.chunks.set(key, this._buildChunk(i, j)); built = true;
+    const away = (i, j) => Math.hypot((i + 0.5) * CHUNK - gx, (j + 0.5) * CHUNK - gy);
+    for (const [key, c] of this.chunks) if (away(c.i, c.j) > B.treeDrop) { this._disposeChunk(c); this.chunks.delete(key); }
+    if (this.job && away(this.job.i, this.job.j) > B.treeDrop) this.job = null;
+    if (!this.job) {   // the nearest chunk missing, else one grown for a smaller budget; one at a time
+      let best = null, bd = B.treeLoad;
+      for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) { const d = away(i, j); if (d <= bd && !this.chunks.has(cellKey(i, j))) { bd = d; best = { i, j }; } }
+      if (!best) for (const c of this.chunks.values()) if (c.stale) { best = c; break; }
+      if (best) this.job = { i: best.i, j: best.j, gen: this._buildChunk(best.i, best.j) };
     }
-    for (const [key, c] of this.chunks) {
-      if (Math.hypot((c.i + 0.5) * CHUNK - gx, (c.j + 0.5) * CHUNK - gy) > B.treeDrop) { this._disposeChunk(c); this.chunks.delete(key); }
-      else if (c.stale && !built) { this._disposeChunk(c); this.chunks.set(key, this._buildChunk(c.i, c.j)); built = true; }
-    }
+    if (!this.job || performance.now() >= until) return;
+    const r = advance(this.job.gen, until); if (!r.done) return;
+    const key = cellKey(this.job.i, this.job.j), old = this.chunks.get(key); if (old) this._disposeChunk(old);
+    this.chunks.set(key, r.value); this.job = null;
   }
 
-  _buildChunk(i, j) {
+  * _buildChunk(i, j) {
     const cap = this.budget.treeCap, rand = rng((i * 73856093) ^ (j * 19349663) ^ 0x9e3779b9);
     const pts = [], x0 = i * CHUNK, y0 = j * CHUNK;
     for (let n = 0; n < cap * 2.5 && pts.length < cap; n++) {
+      if (n % 150 === 149) yield;
       const x = x0 + rand() * CHUNK, y = y0 + rand() * CHUNK, r = rand(), v = this.density(x, y);
       if (v < 0.05 || rand() > v || this.field.heightAt(x, y) < 0.5) continue;
       pts.push([x, y, r, v]);
     }
     const isPine = (p) => (p[3] > 0.5 ? p[2] < 0.62 : p[2] < 0.15);
     const meshes = [];
-    for (const [geo, list, tones, pineSet] of [[this.pine, pts.filter(isPine), PINE_TONES, true], [this.broad, pts.filter((p) => !isPine(p)), BROAD_TONES, false]]) {
+    for (const [geo, list, tones, pineSet] of [[this.pine, pts.filter(isPine), PINES, true], [this.broad, pts.filter((p) => !isPine(p)), BROADS, false]]) {
       if (!list.length) continue;
       const im = new THREE.InstancedMesh(geo, this.treeMat, list.length);
       im.customDepthMaterial = this.treeDepthMat;
-      const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), c = new THREE.Color(), up = new THREE.Vector3(0, 1, 0);
-      list.forEach((t, k) => {
+      const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+      for (let k = 0; k < list.length; k++) {
+        const t = list[k]; if (k % 150 === 149) yield;
         const sc = 1.3 + hash(t[0] * 0.7 + t[1]) * 0.9;   // 15 to 25 m: woods, seen past the explorer's 24 m
         s.set(sc, sc * (0.9 + t[2] * 0.3), sc); q.setFromAxisAngle(up, t[2] * 6.28);
         p.set(t[0] - CX, this.field.renderY(t[0], t[1]) - 0.3, t[1] - CY); m4.compose(p, q, s); im.setMatrixAt(k, m4);
         const n = tones.length - (pineSet || t[3] > 0.6 ? 0 : 2);
-        im.setColorAt(k, c.set(tones[Math.floor(hash(t[0] + t[1] * 0.3) * n)]));
-      });
+        im.setColorAt(k, tones[Math.floor(hash(t[0] + t[1] * 0.3) * n)]);
+      }
       im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true;
-      im.castShadow = true; im.receiveShadow = true; im.userData.full = list.length;
+      im.castShadow = true; im.receiveShadow = true; im.matrixAutoUpdate = false; im.userData.full = list.length;
       this.scene.add(im); meshes.push(im);
     }
     return { i, j, meshes, count: pts.length, cap, stale: false };

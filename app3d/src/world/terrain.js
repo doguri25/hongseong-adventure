@@ -11,6 +11,33 @@ const H = (BOUNDS[3] - BOUNDS[1]) * M_LAT;
 
 export function lodFor(dist, lodDist = LOD_DIST) { return dist < lodDist[0] ? 0 : dist < lodDist[1] ? 1 : 2; }
 
+// The triangles of an nx x ny chunk with its skirts, one buffer for every chunk of that size, and the border's vertices
+// in order (the skirts' own vertices follow the grid's, in the same order).
+const indexes = new Map();
+function indexFor(nx, ny) {
+  const key = nx * 1000 + ny; if (indexes.has(key)) return indexes.get(key);
+  const gw = nx + 1, gh = ny + 1, top = gw * gh;
+  const idx = [];
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const a = j * gw + i, b = a + 1, c = a + gw, d = c + 1;
+    idx.push(a, c, b, b, c, d);
+  }
+  // skirts: walk the border clockwise seen from above; interior is on the same side throughout
+  const ring = [];
+  for (let i = 0; i < gw - 1; i++) ring.push(i);                          // north, west->east
+  for (let j = 0; j < gh - 1; j++) ring.push(j * gw + nx);                // east, north->south
+  for (let i = gw - 1; i > 0; i--) ring.push(ny * gw + i);               // south, east->west
+  for (let j = gh - 1; j > 0; j--) ring.push(j * gw);                     // west, south->north
+  const m = ring.length;
+  for (let r = 0; r < m; r++) {
+    const p = ring[r], q = ring[(r + 1) % m], pb = top + r, qb = top + (r + 1) % m;
+    idx.push(p, q, pb, q, qb, pb);
+  }
+  const total = top + 2 * (gw + gh), made = { ring, attribute: total > 65535 ? new THREE.Uint32BufferAttribute(idx, 1) : new THREE.Uint16BufferAttribute(idx, 1) };
+  indexes.set(key, made);
+  return made;
+}
+
 // Geometry for one chunk at one LOD. Positions are relative to the chunk's north-west corner
 // (render space orientation), normals come from the height field so seams match across LODs.
 export function buildChunkGeometry(field, x0, y0, sx, sy, spacing) {
@@ -28,37 +55,24 @@ export function buildChunkGeometry(field, x0, y0, sx, sy, spacing) {
     nor[k * 3] = -gx / l; nor[k * 3 + 1] = 1 / l; nor[k * 3 + 2] = -gy / l;
     uv[k * 2] = x / W; uv[k * 2 + 1] = 1 - y / H;
   }
-  const idx = [];
-  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-    const a = j * gw + i, b = a + 1, c = a + gw, d = c + 1;
-    idx.push(a, c, b, b, c, d);
-  }
-  // skirts: walk the border clockwise seen from above; interior is on the same side throughout
-  const ring = [];
-  for (let i = 0; i < gw - 1; i++) ring.push(i);                          // north, west->east
-  for (let j = 0; j < gh - 1; j++) ring.push(j * gw + nx);                // east, north->south
-  for (let i = gw - 1; i > 0; i--) ring.push(ny * gw + i);               // south, east->west
-  for (let j = gh - 1; j > 0; j--) ring.push(j * gw);                     // west, south->north
-  const m = ring.length;
-  for (let r = 0; r < m; r++) {
-    const s = ring[r], k = top + r;
+  const index = indexFor(nx, ny), m = index.ring.length;
+  for (let r = 0; r < m; r++) {   // the skirts
+    const s = index.ring[r], k = top + r;
     pos[k * 3] = pos[s * 3]; pos[k * 3 + 1] = pos[s * 3 + 1] - SKIRT; pos[k * 3 + 2] = pos[s * 3 + 2];
     nor[k * 3] = nor[s * 3]; nor[k * 3 + 1] = nor[s * 3 + 1]; nor[k * 3 + 2] = nor[s * 3 + 2];
     uv[k * 2] = uv[s * 2]; uv[k * 2 + 1] = uv[s * 2 + 1];
-  }
-  for (let r = 0; r < m; r++) {
-    const p = ring[r], q = ring[(r + 1) % m], pb = top + r, qb = top + (r + 1) % m;
-    idx.push(p, q, pb, q, qb, pb);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
   g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-  g.setIndex(total > 65535 ? new THREE.Uint32BufferAttribute(idx, 1) : new THREE.Uint16BufferAttribute(idx, 1));
+  g.setIndex(index.attribute);
   g.computeBoundingSphere();
   g.computeBoundingBox();
   return g;
 }
+
+const release = (g) => { g.setIndex(null); g.dispose(); };   // the index is every chunk's: its buffer stays
 
 export class Terrain {
   constructor(scene, field, material, lodDist = LOD_DIST) {
@@ -76,8 +90,9 @@ export class Terrain {
   // LOD switch distances [25->50 m, 50->100 m]; chunks rebuild on the next updates (nearest first)
   setLod(lodDist) { if (lodDist && (lodDist[0] !== this.lodDist[0] || lodDist[1] !== this.lodDist[1])) this.lodDist = [lodDist[0], lodDist[1]]; }
 
-  // cameraRenderPos: {x, z} (a THREE.Vector3 works). `budget` caps geometry builds per call.
-  update(cameraRenderPos, budget = 8) {
+  // cameraRenderPos: {x, z} (a THREE.Vector3 works). `budget` caps geometry builds per call; so does `until`
+  // (performance.now()), after the first.
+  update(cameraRenderPos, budget = 8, until = Infinity) {
     const px = cameraRenderPos.x, pz = cameraRenderPos.z;
     const todo = [];
     for (const ch of this.chunks) {
@@ -90,12 +105,12 @@ export class Terrain {
       if (lod !== ch.lod) todo.push({ ch, lod, d });
     }
     todo.sort((a, b) => a.d - b.d);
-    for (const { ch, lod } of todo.slice(0, budget)) this._build(ch, lod);
+    for (const { ch, lod } of todo.slice(0, budget)) { this._build(ch, lod); if (until !== Infinity && performance.now() >= until) break; }
   }
 
   _build(ch, lod) {
     const geo = buildChunkGeometry(this.field, ch.x0, ch.y0, ch.sx, ch.sy, LOD_SPACING[lod]);
-    if (ch.mesh) { ch.mesh.geometry.dispose(); ch.mesh.geometry = geo; }
+    if (ch.mesh) { release(ch.mesh.geometry); ch.mesh.geometry = geo; }
     else {
       const m = new THREE.Mesh(geo, this.material);
       const [X, Z] = toRender(ch.x0, ch.y0);
@@ -110,7 +125,7 @@ export class Terrain {
 
   _drop(ch) {
     this.scene.remove(ch.mesh);
-    ch.mesh.geometry.dispose();
+    release(ch.mesh.geometry);
     ch.mesh = null; ch.lod = -1;
   }
 

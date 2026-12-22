@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { advance } from '../src/world/slices.js';
 import { HeightField } from '../src/world/heightfield.js';
 import { createCollider } from '../src/sim/collider.js';
 import { buildRoadGraph } from '../src/sim/roadgraph.js';
@@ -70,26 +71,26 @@ test('quality budgets: lamp radius and lamp shadows follow QUALITY, trees thin i
   const at = render(3000, 6500);
   for (let i = 0; i < 40; i++) props.update(at, undefined, at);
   assert.equal(props.lamps.body.castShadow, true);
-  const wood = props.chunks.get('1,3');
+  const wood = props.chunks.get(100003);
   assert.ok(wood && wood.count > 800, `wood chunk trees ${wood && wood.count}`);
   const highLamps = props.lamps.shown;
   props.update(at, QUALITY.low.props, at);
   assert.equal(props.lamps.body.castShadow, false);
   assert.ok(props.lamps.shown < highLamps, `low radius shows fewer lamps: ${props.lamps.shown} < ${highLamps}`);
-  assert.equal(props.chunks.get('1,3'), wood, 'thinned in place, not rebuilt');
+  assert.equal(props.chunks.get(100003), wood, 'thinned in place, not rebuilt');
   assert.ok(wood.count <= QUALITY.low.props.treeCap + 2 && wood.count >= QUALITY.low.props.treeCap - 2, `thinned to ${wood.count}`);
   assert.equal(wood.meshes.reduce((s, m) => s + m.count, 0), wood.count);
   props.update(at, QUALITY.high.props, at);   // back up to the cap it was built at: restored in place
-  assert.equal(props.chunks.get('1,3'), wood);
+  assert.equal(props.chunks.get(100003), wood);
   assert.ok(wood.count > 800, `restored ${wood.count}`);
   // a chunk built at the low cap is rebuilt (one per update) when the cap rises above it
   const lowWorld = make(QUALITY.low.props).props;
   for (let i = 0; i < 40; i++) lowWorld.update(at, undefined, at);
-  const thin = lowWorld.chunks.get('1,3');
+  const thin = lowWorld.chunks.get(100003);
   assert.ok(thin.count <= QUALITY.low.props.treeCap);
   lowWorld.update(at, QUALITY.high.props, at);
   for (let i = 0; i < 40; i++) lowWorld.update(at, undefined, at);
-  const again = lowWorld.chunks.get('1,3');
+  const again = lowWorld.chunks.get(100003);
   assert.ok(again !== thin && again.count > 800 && !again.stale, `rebuilt at the high cap: ${again.count}`);
 });
 
@@ -156,7 +157,7 @@ test("the tree material's onBeforeCompile injects the wind into begin_vertex", (
   assert.equal(sh.uniforms.uTreeH.value, Math.max(props.pine.boundingBox.max.y, props.broad.boundingBox.max.y));
   assert.ok(sh.uniforms.uTreeH.value > 11 && sh.uniforms.uTreeH.value < 11.5);
   // the shadows sway with the trees
-  const c = props._buildChunk(1, 3);
+  const c = advance(props._buildChunk(1, 3)).value;
   assert.ok(c.meshes.length > 0);
   for (const m of c.meshes) { assert.equal(m.material, props.treeMat); assert.equal(m.customDepthMaterial, props.treeDepthMat); }
   props.dispose();

@@ -62,7 +62,7 @@ import { classLink } from './class/options.js';
 import { playPlaces } from './class/plan.js';
 import { STORAGE_KEY } from '#game/core.js';
 import { districtAt, distance, canVisit } from '#game/geography.js';
-import { RoadNavigator } from '#game/navigation.js';
+import { createNavigator } from './sim/walkgraph.js';
 import { WaterGuard, blocksWater } from '#game/water.js';
 import { GameAudio, Narrator } from '#game/audio.js';
 
@@ -137,6 +137,7 @@ const STEPS = 15;
 let between = null;   // runs between the steps: takes in the ground tiles the worker has painted meanwhile
 async function step(text) { hud.loading(text, stepIndex++ / STEPS); await nextFrame(); between?.(); }
 
+const texts = new Map();   // the data files as text, for the ground's worker
 async function fetchAll(list) {
   let done = 0;
   hud.loading(`지도 자료를 받는 중 (0/${list.length})`, 0);
@@ -145,7 +146,7 @@ async function fetchAll(list) {
     try {
       const res = await answer(url);
       if (!res.ok) throw new Error(`${url}: ${res.status}`);
-      v = kind === 'json' ? await res.json() : await res.blob();
+      if (kind === 'json') { const text = await res.text(); v = JSON.parse(text); texts.set(url, text); } else v = await res.blob();
     } catch (e) { if (!optional) throw e; console.warn('left out', url, e); }
     done++; hud.loading(`지도 자료를 받는 중 (${done}/${list.length})`, (done / list.length) * 2 / STEPS);
     return v;
@@ -167,6 +168,17 @@ async function decodeHeights(blob, grid) {
   return decodeSteps(px, w, h);
 }
 
+// start(): the GPU begins on the shaders of everything in the scene so far, and the loading goes on meanwhile; done():
+// resolves when they are ready (or after WAIT ms: then the first picture waits for the rest, as it would have without).
+function shaderWarmer(renderer, scene, camera) {
+  const WAIT = 6000, target = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType });   // a target like the post chain's: the shaders differ from the canvas's own
+  const into = (f) => { const was = renderer.getRenderTarget(); renderer.setRenderTarget(target); try { return f(); } finally { renderer.setRenderTarget(was); } };
+  return {
+    start() { into(() => renderer.compile(scene, camera)); },
+    async done() { await Promise.race([into(() => renderer.compileAsync(scene, camera)), new Promise((r) => setTimeout(r, WAIT))]).catch(() => {}); target.dispose(); },
+  };
+}
+
 // ---------- boot
 async function boot() {
   const canvas = $('c');
@@ -181,6 +193,7 @@ async function boot() {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.shadowMap.autoUpdate = false;   // tick() says when
   renderer.info.autoReset = false;   // the post chain renders several passes; count a whole frame
 
   const fontsReady = loadLabelFonts();
@@ -217,15 +230,21 @@ async function boot() {
   lighting.sun.castShadow = qstate.shadow > 0;
 
   await step('지형과 땅 그림을 준비하는 중');
-  const ground = new Ground(renderer, field, features, [...buildingList, ...homes], { low, sizes: Q.ground });
+  const ground = new Ground(renderer, field, features, [...buildingList, ...homes], { low, sizes: Q.ground, texts: ['features', 'buildings', 'homes'].map((n) => texts.get(`./data/${n}.json`) || null) });
+  texts.clear();
   const terrain = new Terrain(scene, field, ground.material, QUALITY[qstate.props].terrainLod);
   const water = createWater(scene, lakeLevels);
+  // the light the first picture has, so that the shaders are made for it: the GPU's compilers work beside the rest of the loading
+  lighting.setTime(sky.applyTime(TIMES[extra.time] ? extra.time : 'day'));
+  const shaders = shaderWarmer(renderer, scene, camera);
 
   await step('건물을 세우는 중');
+  const roads = roadClearance(features);
   const everywhere = mappedPlaces(PLACES), mapped = CLASS ? playPlaces(everywhere, CLASS.regs) : everywhere;
   const placePoints = everywhere.map((p) => { const [x, y] = project([p.lon, p.lat]); return { x, y }; });
-  const buildings = new Buildings(scene, field, buildingList, features, placePoints, { low, homes });
+  const buildings = new Buildings(scene, field, buildingList, features, placePoints, { low, homes, roads });
   const collider = buildings.collider;
+  shaders.start();
 
   await step('장소 표시를 다는 중');
   await fontsReady;
@@ -235,14 +254,14 @@ async function boot() {
   await step('차도를 잇는 중');
   const graph = buildRoadGraph(features);
   await step('걷는 길을 잇는 중');
-  const navigator = new RoadNavigator(features);
+  const navigator = createNavigator(features);
   await step('물길을 살피는 중');
   const waterGuard = new WaterGuard(features);
   const services = { field, navigator, water: waterGuard, waterY: waterSurface(waterGuard, lakeLevels), graph, collider, bounds: MOVE_BOUNDS };
 
   await step('나무와 가로등을 심는 중');
   const villagers = buildNpcs(places, navigator).filter((n) => !CLASS || CLASS.regs.includes(n.district));
-  const props = new Props(scene, field, features, collider, graph, QUALITY[qstate.props].props, { hole: buildings.hole, townRings: buildings.townRings });
+  const props = new Props(scene, field, features, collider, graph, QUALITY[qstate.props].props, { hole: buildings.hole, townRings: buildings.townRings, roads });
   const greenery = new Greenery(scene, field, createGreenery({
     field, density: props.density, clearance: roadClearance(features, { all: true }).clearance, collider, isWater: props.isWater, edges: graph.edges, widths: ROAD_WIDTH,
     homes: [...homes, ...buildingList.filter((b) => b.ring.length >= 4)], keep: [...placePoints.map((p) => [p.x, p.y]), ...villagers.map((n) => n.point)],
@@ -257,6 +276,7 @@ async function boot() {
   const npcLayer = new NpcLayer(scene, villagers, assets, field, { reduced });
   actors.sunShadow = npcLayer.sunShadow = qstate.shadow > 0;
 
+  shaders.start();
   await step('이어서 할 곳을 찾는 중');
   const [sx, sy] = startPosition(state, { water: waterGuard, collider, bounds: world.bounds, start: world.start });
   ground.warm([sx, sy], 'walk');   // painted in the worker while the rest is built, on screen with the first picture
@@ -355,7 +375,7 @@ async function boot() {
   resize();
   post.current = createPost(renderer, scene, camera, qstate);
   resize();
-  applyTime(G.timeKey);
+  applyTime(G.timeKey, true);
   addEventListener('resize', resize);
   watchContextLoss(canvas, {
     onLost: () => { G.running = false; hud.lost(true); save(); },
@@ -368,6 +388,9 @@ async function boot() {
 
   await step('첫 화면을 그리는 중');
   hud.loading('첫 화면을 그리는 중', 1);
+  tick(1 / 60, performance.now() / 1000, 1 / 60, false);   // the land round the explorer is made, and so are its shaders, before anything is drawn
+  await shaders.done();
+  ground.flush();
   G.booted = true;
   G.hintPending = true;   // the controls hint waits until the title closes into play
   if (klass) klass.begin(); else ctl.open('menu', { title: true, fresh });   // the title: paused, the world renders behind it
@@ -422,9 +445,9 @@ function arrived(place) {
   try { G.ctl.onArrive(place, true); } finally { G.arriving = false; }
 }
 
-function tick(dt, t, still = dt) {
+function tick(dt, t, still = dt, draw = true) {
   const { player, field, camera } = G;
-  if (!G.ctl.paused() && !G.klass?.frozen) simulate(dt);
+  if (draw && !G.ctl.paused() && !G.klass?.frozen) simulate(dt);
 
   // camera
   const cr = stepCamera(G.cam, player, dt, G.view, field);
@@ -452,13 +475,15 @@ function tick(dt, t, still = dt) {
   G.effects.update(G.voyage ? null : player, dt, t);   // no dust or trails while the ferry sails
   const [gx, gy] = fromRender(G.cam.tx, G.cam.tz);
   G.ground.update([gx, gy], player.mode, G.flyH);
-  G.terrain.update(camera.position);
+  // what is built as the explorer moves gets a few ms of each frame (more behind a dialog, where nothing moves)
+  const until = performance.now() + (!draw ? 60 : G.ctl.paused() ? 12 : 3);
+  G.terrain.update(camera.position, 8, until);
   G.buildings.update(camera.position);
   const [X, Z] = toRender(player.x, player.y);
   holePoint.set(X, player.h + (player.mode === 'walk' || player.mode === 'bike' ? 12 : 7), Z);
   G.buildings.setHole(camera.position, holePoint, HOLE[player.mode] || 62);
-  G.props.update(camera.position, QUALITY[G.qstate.props].props, focusPoint.set(cr.target[0], cr.target[1], cr.target[2]));
-  G.greenery.update(camera.position, focusPoint, G.voyage ? 1e4 : G.flyH, QUALITY[G.qstate.props].props);
+  G.props.update(camera.position, QUALITY[G.qstate.props].props, focusPoint.set(cr.target[0], cr.target[1], cr.target[2]), until);
+  G.greenery.update(camera.position, focusPoint, G.voyage ? 1e4 : G.flyH, QUALITY[G.qstate.props].props, until);
   G.props.setWind(t, reducedMotion());
   G.lighting.follow([X, player.h, Z], G.flyH, G.cam.dist, G.qstate.shadow);
   G.sky.update(camera.position, t);
@@ -466,6 +491,9 @@ function tick(dt, t, still = dt) {
   updateTapRing(dt);
   G.klass?.frame(still, t, camera, cr);
 
+  if (!draw) return;
+  // the shadows are drawn anew every other frame, but for a car: it would outrun its own
+  G.renderer.shadowMap.needsUpdate = G.qstate.key === 'high' || player.speed > 60 || !(G.frames = (G.frames || 0) + 1 & 1);
   G.renderer.info.reset();
   G.post.current.render(dt, t);
 
@@ -654,9 +682,10 @@ function toggleCamera(quiet = false) {
 }
 function setCamera(mode) { if (live() && (mode === 'tilt' || mode === 'follow') && G.cam.mode !== mode) toggleCamera(true); }
 
-function applyTime(key) {
+// lit: the sky and the lights are already so (while loading)
+function applyTime(key, lit = false) {
   if (!G) return null;
-  const k = TIMES[key] ? key : 'day', T = G.sky.applyTime(k);
+  const k = TIMES[key] ? key : 'day', T = lit ? TIMES[k] : G.sky.applyTime(k);
   G.lighting.setTime(T);
   G.post.current?.setTime(T);
   G.buildings.setNight(T.windows);
@@ -794,10 +823,9 @@ function tap(cx, cy) {
   const rect = G.renderer.domElement.getBoundingClientRect();
   ndc.set(((cx - rect.left) / rect.width) * 2 - 1, -((cy - rect.top) / rect.height) * 2 + 1);
   ray.setFromCamera(ndc, G.camera);
-  const items = G.placeLayer.items, pins = items.map((it) => it.pin);
-  const pinHit = ray.intersectObjects(pins, false)[0];
+  const pinHit = G.placeLayer.pick(ndc, G.camera);
   // a pin: 찾아가기 as on the 2D map (P30): in reach it opens as a visit (held), else the guided trip there
-  if (pinHit) { const it = items[pins.indexOf(pinHit.object)]; if (it) { G.ctl.goTo(it.place.id); return; } }
+  if (pinHit) { G.ctl.goTo(pinHit.place.id); return; }
   const meshes = G.terrain.chunks.filter((c) => c.mesh).map((c) => c.mesh);
   const hit = ray.intersectObjects(meshes, false)[0];
   if (!hit) return;

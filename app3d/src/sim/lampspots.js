@@ -1,5 +1,5 @@
 // Street lamp placement and the forest / urban / water masks behind tree scattering (pure, game frame: x east, y south, metres).
-import { SpatialIndex } from '#game/geography.js';
+import { Grid } from './grid.js';
 import { inRing, bboxOf } from './collider.js';
 import { roadClearance } from './roads.js';
 
@@ -17,16 +17,16 @@ export function createUrbanTest(rings) {
   const cells = new Set();
   for (const r of rings) {
     const b = bboxOf(r), i = Math.floor((b[0] + b[2]) / 200), j = Math.floor((b[1] + b[3]) / 200);
-    for (let a = -2; a <= 2; a++) for (let c = -2; c <= 2; c++) cells.add((i + a) + ':' + (j + c));
+    for (let a = -2; a <= 2; a++) for (let c = -2; c <= 2; c++) cells.add((i + a) * 100000 + j + c);
   }
-  return (x, y) => cells.has(Math.floor(x / 100) + ':' + Math.floor(y / 100));
+  return (x, y) => cells.has(Math.floor(x / 100) * 100000 + Math.floor(y / 100));
 }
 
 // water polygons (sea has holes) plus the carved sea / lake bed in the height field
 export function createWaterTest(features, field) {
   const waters = features.filter((f) => (f.kind === 'water' || waterTags(f.tags || {})) && f.points.length >= 3);
-  const index = new SpatialIndex(waters, 512);
-  return (x, y) => (field && field.heightAt(x, y) < 0.2) || index.query([x, y, x, y]).some((f) => inFeature(f, x, y));
+  const index = new Grid(waters, 512);
+  return (x, y) => !!(field && field.heightAt(x, y) < 0.2) || !!index.find(x, y, (f) => inFeature(f, x, y));
 }
 
 // Tree density 0..1: steep high ground, wood / scrub / park polygons, zero on roads, buildings, water and built-up landuse.
@@ -40,13 +40,13 @@ export function createForestDensity(field, features, { clearance, collider, isWa
     if (v !== null) veg.push({ f, v });
     if (URBAN_USE.includes(t.landuse) || t.leisure === 'pitch') zero.push(f);
   }
-  const vegIndex = new SpatialIndex(veg.map((o) => ({ bounds: o.f.bounds, o })), 512);
-  const zeroIndex = new SpatialIndex(zero, 512);
+  const vegIndex = new Grid(veg.map((o) => ({ bounds: o.f.bounds, o })), 512);
+  const zeroIndex = new Grid(zero, 512);
   return function forestDensity(x, y) {
     if (clearance && clearance(x, y) < 4) return 0;
     if (collider && collider.blocked(x, y, 0)) return 0;
     if (isWater && isWater(x, y)) return 0;
-    if (zeroIndex.query([x, y, x, y]).some((f) => inFeature(f, x, y))) return 0;
+    if (zeroIndex.find(x, y, (f) => inFeature(f, x, y))) return 0;
     let v = null;
     for (const h of vegIndex.query([x, y, x, y])) if (inFeature(h.o.f, x, y) && (v === null || h.o.v > v)) v = h.o.v;
     if (v !== null) return v;
@@ -58,7 +58,7 @@ export function createForestDensity(field, features, { clearance, collider, isWa
 // clearance (optional) defaults to the graph's own edges
 export function lampSpots(graph, collider, isWater, isUrban, isForest, clearance) {
   if (!clearance) clearance = roadClearance(graph.edges.map((e) => ({ kind: 'road', tags: { highway: e.hw }, points: e.pts }))).clearance;
-  const junctions = [], grid = new Map(), gk = (x, y) => Math.floor(x / 50) + ':' + Math.floor(y / 50);
+  const junctions = [], grid = new Map(), gk = (x, y) => Math.floor(x / 50) * 100000 + Math.floor(y / 50);
   for (const n of graph.nodes.values()) {
     if (n.links.length < 3) continue;
     junctions.push(n);

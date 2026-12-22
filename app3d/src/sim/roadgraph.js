@@ -7,7 +7,7 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 export function buildRoadGraph(features) {
   const ways = features.filter(f => f.kind === 'road' && ROAD_WIDTH[f.tags.highway] && !SKIP.has(f.tags.highway) && f.points.length > 1);
-  const key = p => Math.round(p[0] * 2) + ',' + Math.round(p[1] * 2);
+  const key = p => Math.round(p[0] * 2) * 1000000 + Math.round(p[1] * 2);
   const uses = new Map();
   for (const f of ways) f.points.forEach((p, i) => { const k = key(p); uses.set(k, (uses.get(k) || 0) + (i === 0 || i === f.points.length - 1 ? 2 : 1)); });
   const edges = [], nodes = new Map();

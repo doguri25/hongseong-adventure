@@ -231,10 +231,9 @@ export function injectHole(sh, hole) {
 
 export class Buildings {
   // homes: homes.json decoded (data/decode.js decodeHomes): more real footprints, then hamlets and farm buildings as decoration
-  constructor(scene, field, buildings, features, places = [], { low = false, homes = [] } = {}) {
+  constructor(scene, field, buildings, features, places = [], { low = false, homes = [], roads = roadClearance(features) } = {}) {
     const real = buildings.filter((b) => b.ring && b.ring.length >= 4);
     const realRings = [...real, ...homes].map((b) => b.ring);
-    const roads = roadClearance(features);
     this.filler = fillerBuildings(features, realRings, places, roads);
     this.rings = [...realRings, ...this.filler.map((b) => b.ring)];
     this.collider = createCollider(this.rings);
@@ -271,7 +270,7 @@ export class Buildings {
       const g = c.out.geometry(); c.out = null;
       g.computeBoundingSphere();
       const mesh = new THREE.Mesh(g, m);
-      mesh.castShadow = mesh.receiveShadow = true;
+      mesh.castShadow = mesh.receiveShadow = true; mesh.matrixAutoUpdate = false;
       const [X, Z] = toRender(c.cx, c.cy);
       this.chunks.push({ mesh, X, Z });
       this.group.add(mesh);

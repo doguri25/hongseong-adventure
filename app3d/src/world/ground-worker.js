@@ -1,7 +1,8 @@
 // Paints ground tiles off the main thread. Protocol:
-//   in : {type:'init', features, buildings, grid, data}  -> out {type:'unsupported'} when it cannot
+//   in : {type:'init', texts: [features.json, buildings.json, homes.json or null] or features and buildings, grid, data}  -> out {type:'unsupported'} when it cannot
 //        {type:'drop'}: forget the tiles still waiting
 //        {type:'paint', run, level, i, j, x0, y0, wx, wy, w, h, fine} -> out {...the same, type:'painted', bitmap}
+import { decodeFeatures, decodeBuildings, decodeHomes } from '../data/decode.js';
 import { paintRegion, makeMasks, makePatterns, makeIndex, pickIndex } from './paint.js';
 
 let env = null;
@@ -11,7 +12,9 @@ const refuse = (e) => { env = null; self.postMessage({ type: 'unsupported', reas
 
 function init(m) {
   if (typeof OffscreenCanvas === 'undefined' || typeof DOMMatrix === 'undefined' || !mk(1, 1).getContext('2d')) throw new Error('unsupported');
-  env = { index: makeIndex(m.features, m.buildings), masks: makeMasks(m.grid, m.data, mk), patterns: makePatterns(mk), mk };
+  const [f, b, h] = (m.texts || []).map((t) => t && JSON.parse(t));
+  const features = f ? decodeFeatures(f) : m.features, buildings = b ? [...decodeBuildings(b), ...(h ? decodeHomes(h) : [])] : m.buildings;
+  env = { index: makeIndex(features, buildings), masks: makeMasks(m.grid, m.data, mk), patterns: makePatterns(mk), mk };
 }
 
 function paint(m) {
