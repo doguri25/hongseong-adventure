@@ -55,6 +55,7 @@ test('a question: one press answers it, the right option is marked', () => {
 
 test('the build makes the teacher\'s page beside the game, and the game never waits for class code', () => {
   assert.deepEqual(Object.keys(config.input), ['main', 'teacher']); assert.ok(config.input.teacher.endsWith('/app3d/teacher.html'));
+  assert.equal(config.build.modulePreload.polyfill, false, 'the game\'s page keeps to one small script');
   const main = repo('app3d/src/main.js');
   assert.ok(!/^import .*class\/play\.js|^import .*class-(panels|hud)/m.test(main), 'class/play.js only behind a class link'); assert.ok(main.includes("CLASS && Promise.all([import('./class/play.js')"));
   const page = repo('app3d/teacher.html'); for (const id of ['r', 'g', 'min', 'x', 'make', 'qr', 'link', 'copy', 'big', 'pause', 'ranks', 'area', 'gather', 'conn', 'st', 'rank']) assert.ok(page.includes(`id="${id}"`), id);

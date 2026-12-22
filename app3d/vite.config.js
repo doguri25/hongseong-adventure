@@ -13,6 +13,8 @@ export default defineConfig({
   base: './',
   publicDir: here('./public'),
   input: { main: here('./index.html'), teacher: here('./teacher.html') },   // the game and the teacher's page (학급 접속)
-  build: { outDir: here('../dist'), emptyOutDir: true },
+  // no modulepreload polyfill: with two pages it would be a second script on both, and a browser without modulepreload
+  // still loads everything, its preloads as rel=preload
+  build: { outDir: here('../dist'), emptyOutDir: true, modulePreload: { polyfill: false } },
   server: { fs: { allow: [repoRoot] } },
 });
