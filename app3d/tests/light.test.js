@@ -42,11 +42,13 @@ test('name plates: the nearer one keeps its room, the target always, and those a
 test('the lantern: dark by day, on after sunset, never on the low preset, and a car lights the road ahead', () => {
   const L = createLighting(new THREE.Scene());
   L.setTime(TIMES.day); assert.equal(L.lamp.visible, false);
-  L.setTime(TIMES.night); assert.equal(L.lamp.visible, true);
+  L.setTime(TIMES.night); assert.ok(!L.lamp.visible && L.lampWaits(), 'not before its shaders are there'); L.lampReady(true); assert.ok(L.lamp.visible && !L.lampWaits());
+  L.setTime(TIMES.day); assert.equal(L.lamp.visible, false); L.setTime(TIMES.night); assert.equal(L.lamp.visible, true);
   L.follow([100, 10, 200], 0, 100, 1024, { heading: 0, car: true });
   assert.ok(L.lamp.position.z < 160 && L.lamp.intensity > 0);   // north is -Z
   L.follow([100, 500, 200], 490, 100, 1024, { heading: 0, car: false }); assert.equal(L.lamp.intensity, 0);
   L.lampOn(false); assert.equal(L.lamp.visible, false); L.setTime(TIMES.dusk); assert.equal(L.lamp.visible, false);
+  const M = createLighting(new THREE.Scene()); M.setTime(TIMES.night); assert.equal(M.lamp.visible, true, 'a start after sunset has it from the first picture');
 });
 
 test('the ground worker hands over plain pixels: an ImageBitmap would wait for the graphics card at every tile', () => {

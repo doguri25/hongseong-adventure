@@ -29,7 +29,7 @@ void main() {
       float star = step(k == 0 ? 0.955 : 0.93, s) * smoothstep(k == 0 ? 0.20 : 0.26, 0.0, length(sf - off));
       col += mix(vec3(0.75, 0.86, 1.0), vec3(1.0, 0.88, 0.7), hash(id + 5.0)) * star * up * (k == 0 ? 1.25 : 0.55) * (0.6 + 0.4 * sin(uTime * (1.6 + s) + s * 40.0));
     }
-    float way = exp(-pow(dot(d, normalize(vec3(0.62, 0.42, -0.66))) * 3.4, 2.0));
+    float across = dot(d, normalize(vec3(0.62, 0.42, -0.66))) * 3.4, way = exp(-across * across);
     col += vec3(0.30, 0.36, 0.56) * way * up * (0.15 + 0.6 * texture2D(uAirNoise, d.xz / (d.y + 0.4) * 0.3).g) * 0.55;
   }
 

@@ -218,13 +218,14 @@ export class Ground {
   }
 
   // every tile round the focus at once, for the loading screen: the worker paints while the rest of the world is built
-  warm(at, mode, fly = 0) { this._request(at[0], at[1], mode, fly, Infinity); }
+  // (without a worker a few at a time: here on the page they would hold everything up)
+  warm(at, mode, fly = 0) { this.warmed = [at[0], at[1], mode, fly]; this._request(...this.warmed, this.worker ? Infinity : 4); }
 
   // all that have come, whatever they cost (the loading screen again)
-  flush() { while (this.arrived.length) this._upload(this.arrived.shift()); this._mips(true); }
+  flush() { if (!this.worker && this.warmed) this._request(...this.warmed, 4); while (this.arrived.length) this._upload(this.arrived.shift()); this._mips(true); }
 
   // the picture is lost with the context: paint it again
-  restore() { this._drop(); for (const L of Object.values(this.levels)) L.clear(); }
+  restore() { this._drop(); for (const L of Object.values(this.levels)) { L.clear(); L.strength = 0; } this.uniforms.uStrength.value.set(0, 0, 0, 0); }
 
   // forget the tiles on their way (after a jump they are all of the old place)
   _drop() { this.run++; this.worker?.postMessage({ type: 'drop' }); this.arrived.length = 0; for (const L of Object.values(this.levels)) L.asked.clear(); }

@@ -305,6 +305,13 @@ test('a plane slows to a stop after the stick is let go, and 위로 / 아래로 
     assert.ok(p.alt - ground <= FLIGHT[mode].high + 1, `${mode} highest: ${(p.alt - ground).toFixed(0)}`);
   }
 });
+test('a thumb resting a hair off the middle neither steers a plane nor breaks it', () => {
+  for (const camMode of ['tilt', 'follow']) {
+    const s = openWorld(), p = airborne('slowplane', s), h = p.heading;
+    run(p, { x: 0.00175, y: -0.00058, camYaw: 0, camMode, target: null }, s, 60);
+    assert.ok(Math.abs(p.heading - h) < 1e-6 && Number.isFinite(p.x), camMode);
+  }
+});
 test('위로 and 아래로 answer at once, also right after one another', () => {
   for (const mode of ['slowplane', 'plane']) {
     const s = openWorld(), p = airborne(mode, s), none = { x: 0, y: 0, camYaw: 0, camMode: 'tilt', target: null };

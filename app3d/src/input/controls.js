@@ -104,7 +104,7 @@ export function createControls(target, { onTap, onAction, onStick } = {}, env = 
     if (typing(e) || e.ctrlKey || e.metaKey || e.altKey) return;
     const c = e.code;
     if (KEYMAP[c]) { keys.add(KEYMAP[c]); e.preventDefault?.(); }
-    else if (LIFT[c] && !/^(BUTTON|A|SUMMARY)$/.test(e.target?.tagName || '')) { keys.add(LIFT[c]); if (c === 'Space') e.preventDefault?.(); }
+    else if (LIFT[c] && (c !== 'Space' || !/^(BUTTON|A|SUMMARY)$/.test(e.target?.tagName || ''))) { keys.add(LIFT[c]); if (c === 'Space') e.preventDefault?.(); }   // Space on a button presses it
     else if (c === 'Equal' || c === 'NumpadAdd') zoomBy(0.8);
     else if (c === 'Minus' || c === 'NumpadSubtract') zoomBy(1.25);
     else if (c === 'KeyR' || c === 'PageUp') tiltBy(6);

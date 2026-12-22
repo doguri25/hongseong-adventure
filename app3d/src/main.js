@@ -175,10 +175,18 @@ async function decodeHeights(blob, grid) {
 // resolves when they are ready (or after WAIT ms: then the first picture waits for the rest, as it would have without).
 function shaderWarmer(renderer, scene, camera) {
   const WAIT = 6000, target = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType });   // a target like the post chain's: the shaders differ from the canvas's own
-  const into = (f) => { const was = renderer.getRenderTarget(); renderer.setRenderTarget(target); try { return f(); } finally { renderer.setRenderTarget(was); } };
+  const into = (f, t = target) => { const was = renderer.getRenderTarget(); renderer.setRenderTarget(t); try { return f(); } finally { renderer.setRenderTarget(was); } };
   return {
     start() { into(() => renderer.compile(scene, camera)); },
     async done() { await Promise.race([into(() => renderer.compileAsync(scene, camera)), new Promise((r) => setTimeout(r, WAIT))]).catch(() => {}); target.dispose(); },
+    // while playing: show(true) is how the scene is going to be. Its shaders are begun, and it stays so once they are ready
+    async change(show) {
+      const had = new Set(renderer.info.programs), t = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType }), until = performance.now() + WAIT;
+      show(true); try { into(() => renderer.compile(scene, camera), t); } finally { show(false); t.dispose(); }
+      const fresh = renderer.info.programs.filter((p) => !had.has(p));
+      while (fresh.some((p) => !p.isReady()) && performance.now() < until) await new Promise((r) => setTimeout(r, 50));
+      show(true);
+    },
   };
 }
 
@@ -308,7 +316,7 @@ async function boot() {
   const post = { current: null };
   G = {
     audio, narrator, sound, travel: createTravel(), note: null,
-    renderer, scene, camera, sky, lighting, ground, terrain, water, buildings, collider, props, greenery, placeLayer, places, npcLayer, actors, effects, minimap,
+    renderer, scene, camera, shaders, sky, lighting, ground, terrain, water, buildings, collider, props, greenery, placeLayer, places, npcLayer, actors, effects, minimap,
     field, features, graph, navigator, waterGuard, services, world, state, extra, player, cam, held, docks, byId, post,
     Q, qstate, autoKey, view: null, missionPoint: null, turn: null, voyage: null, timeKey: extra.time, running: false,
     frameTimes: [], lastCheck: 0, slow: slowWatch(), pausedAt: 0, momentUntil: 0, announcedAt: -1, fps: 0, passed: null, saveAt: 0, hudAt: 0, waterNoteAt: -1e9, passSoundAt: -1e9, flyH: 0, speedFx: 0, tapRing: null, rendered: false,
@@ -464,7 +472,7 @@ function tick(dt, t, still = dt, draw = true) {
   camera.near = clamp(G.cam.dist * 0.03, 0.8, 30);
   camera.updateProjectionMatrix();
   const groundY = field.renderY(player.x, player.y);
-  G.flyH = Math.max(0, player.h - groundY);
+  G.flyH = Math.max(0, player.h - groundY); G.high = G.flyH > (G.high ? 850 : 950);   // too high for the houses' small parts (two heights: a plane at its ceiling floats between)
   const fog = G.scene.fog;
   // spike fog, capped inside the terrain's 14 km streaming radius so dropped chunks never show the sea plane through
   fog.far = Math.min(6000 + G.cam.dist * 7 + G.flyH * 14, FOG_MAX); fog.near = Math.min(1300 + G.cam.dist * 2 + G.flyH * 4, fog.far * 0.6);
@@ -490,7 +498,7 @@ function tick(dt, t, still = dt, draw = true) {
   G.buildings.setHole(camera.position, holePoint, HOLE[player.mode] || 62);
   G.props.update(camera.position, QUALITY[G.qstate.props].props, focusPoint.set(cr.target[0], cr.target[1], cr.target[2]), until);
   G.greenery.update(camera.position, focusPoint, G.voyage ? 1e4 : G.flyH, QUALITY[G.qstate.props].props, until);
-  G.buildings.update(camera.position, focusPoint, G.flyH > 900, Math.max(until, performance.now() + 1.5));
+  G.buildings.update(camera.position, focusPoint, G.high, Math.max(until, performance.now() + 1.5));
   G.props.setWind(t, reducedMotion());
   G.lighting.follow([X, player.h, Z], G.flyH, G.cam.dist, G.qstate.shadow, { heading: player.heading, car: isCar(player.mode) });
   G.sky.update(camera.position, t);
@@ -669,7 +677,7 @@ function stepVoyage(dt) {
 }
 
 // ---------- NPCs
-function nearNpc() { const n = G.npcLayer.nearest(G.player); return n ? n.npc : null; }
+function nearNpc() { if (isFlying(G.player.mode)) return null; const n = G.npcLayer.nearest(G.player); return n ? n.npc : null; }
 function talk() {
   if (!live() || G.ctl.paused()) return;
   const npc = nearNpc(); if (!npc) return;
@@ -698,7 +706,14 @@ function applyTime(key, lit = false) {
   G.buildings.setNight(T.windows);
   G.props.setNight(T.lamps, T.night > 0.5 ? 0.4 : T.dusk > 0.5 ? 0.12 : 0);
   G.timeKey = k; G.extra.time = k;
+  lightLamp();
   return T;
+}
+// the lantern or the headlights, after sunset: on as soon as their shaders are there
+let lampComing = false;
+function lightLamp() {
+  if (lampComing || !G.lighting.lampWaits()) return;
+  lampComing = true; G.shaders.change(G.lighting.lampReady).catch(() => {}).finally(() => { lampComing = false; });
 }
 function setTime(key) {
   if (!live() || !TIME_ORDER.includes(key)) return null;
@@ -719,7 +734,7 @@ function qualityLabel() { return G.qstate.mode === 'auto' ? '자동' : QUALITY[G
 function applyQuality(next) {
   const prev = G.qstate;
   if (next === prev) return;
-  G.qstate = next; G.Q = QUALITY[next.key]; G.lighting.lampOn(next.key !== 'low');
+  G.qstate = next; G.Q = QUALITY[next.key]; G.lighting.lampOn(next.key !== 'low'); lightLamp();
   document.documentElement.classList.toggle('q-low', next.key === 'low');
   const rebuild = next.msaa !== prev.msaa;
   if (rebuild) {   // the render target's multisampling is fixed at creation: a new post chain, the old one freed

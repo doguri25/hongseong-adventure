@@ -188,6 +188,7 @@ test('a plane\'s height: Space up, Shift down, the screen buttons held; Space on
   fire(env, 'keydown', { code: 'ShiftLeft', target: { tagName: 'CANVAS' } }); assert.equal(c.read().lift, -1);
   fire(env, 'keyup', { code: 'ShiftLeft' });
   fire(env, 'keydown', { code: 'Space', target: { tagName: 'BUTTON' } }); assert.equal(c.read().lift, 0);
+  fire(env, 'keydown', { code: 'ShiftLeft', target: { tagName: 'BUTTON' } }); assert.equal(c.read().lift, -1); fire(env, 'keyup', { code: 'ShiftLeft' });
   c.lift(1); assert.equal(c.read().lift, 1);
   fire(env, 'keydown', { code: 'Space', target: { tagName: 'CANVAS' } }); assert.equal(c.read().lift, 1, 'no faster with both');
   c.reset(); assert.equal(c.read().lift, 0);

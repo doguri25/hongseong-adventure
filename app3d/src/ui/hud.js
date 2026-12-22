@@ -64,13 +64,18 @@ export function createHud(doc, handlers = {}, { storage } = {}) {
   $('ferry-btn').onclick = call('onFerry');
   $('visit-btn').onclick = call('onVisit');
   // a plane's 위로 / 아래로: held down like a key (a press of Enter or Space on them lasts while the key is down)
+  const lifts = new Set(), lift = (b, v, on) => { b.classList.toggle('on', on); if (on) lifts.add(v); else lifts.delete(v); handlers.onLift?.([...lifts].reduce((a, c) => a + c, 0)); };
   for (const [id, v] of [['fly-up', 1], ['fly-down', -1]]) {
-    const b = $(id), go = (on) => () => { b.classList.toggle('on', !!on); handlers.onLift?.(on ? v : 0); };
-    b.addEventListener('pointerdown', (e) => { try { b.setPointerCapture(e.pointerId); } catch { /* not captured */ } go(true)(); });
-    for (const e of ['pointerup', 'pointercancel', 'lostpointercapture', 'blur', 'keyup']) b.addEventListener(e, go(false));
-    b.addEventListener('keydown', (e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); go(true)(); } });
+    const b = $(id), press = (e) => e.key === ' ' || e.key === 'Enter';
+    b.addEventListener('pointerdown', (e) => { try { b.setPointerCapture(e.pointerId); } catch { /* not captured */ } lift(b, v, true); });
+    for (const e of ['pointerup', 'pointercancel', 'lostpointercapture', 'blur']) b.addEventListener(e, () => lift(b, v, false));
+    b.addEventListener('keydown', (e) => { if (press(e)) { e.preventDefault(); lift(b, v, true); } });
+    b.addEventListener('keyup', (e) => { if (press(e)) lift(b, v, false); });
     b.addEventListener('contextmenu', (e) => e.preventDefault());
   }
+  // a button pressed with the mouse or a finger gives the keyboard back to the map: Space goes up again, it does not press
+  // the button once more (a key press leaves it where it is; one that opened a dialog has moved on already)
+  doc.addEventListener('click', (e) => { if (e.detail > 0 && doc.activeElement?.closest?.('.hud-tl, #mission, #minimap, .cam-pad, .hud-br')) $('c').focus({ preventScroll: true }); });
   $('mission-go').onclick = () => { handlers.onGuide?.(mission?.target?.id); if (layoutKey !== 'desktop') setExpanded(false); };
   $('reload').onclick = call('onReload');
 

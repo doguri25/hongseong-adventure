@@ -850,6 +850,7 @@ async function checkFlight(page, name, spec, shot) {
   // left and right: seen from behind, the heading follows the push
   const turns = [];
   for (const [side, key, dx] of [['left', 'KeyA', -70], ['right', 'KeyD', 70]]) {
+    await page.evaluate(() => { const W = window.__hs3d.world; W.player.heading = W.cam.yaw; W.player.turnRate = 0; });   // up the screen: on the tilted map the stick is a direction
     const a = await at();
     if (spec.touch) await page.evaluate(async (dx) => {
       const c = document.getElementById('c'), x = innerWidth * 0.2, y = innerHeight * 0.75, ev = (type, X, Y) => c.dispatchEvent(new PointerEvent(type, { pointerId: 61, pointerType: 'touch', isPrimary: true, clientX: X, clientY: Y, bubbles: true, cancelable: true }));
@@ -859,6 +860,14 @@ async function checkFlight(page, name, spec, shot) {
     const b = await at(); turns.push({ side, by: +(wrap(b.head - a.head) * 180 / Math.PI).toFixed(0) });
   }
   check(turns[0].by < -8 && turns[1].by > 8, `${name}: the plane turns the way the ${spec.touch ? 'stick' : 'key'} is pushed (${turns.map((t) => `${t.side} ${t.by} deg`).join(', ')})`);
+  // picked with the mouse, the height keys are the map's again, not the button's
+  if (!spec.touch) {
+    await page.click('#vehicle-btn'); await page.click('#travel [data-mode="slowplane"]');
+    const f = await page.evaluate(() => ({ focus: document.activeElement?.id, open: !document.getElementById('travel').hidden }));
+    await page.keyboard.press('Space');
+    const g = await page.evaluate(() => !document.getElementById('travel').hidden);
+    check(f.focus === 'c' && !f.open && !g, `${name}: after a vehicle is picked with the mouse the keys are the map's, and Space does not open the picker again (${JSON.stringify(f)}, ${g})`);
+  }
   // up and down
   const lift = [];
   for (const [id, key] of [['fly-up', 'Space'], ['fly-down', 'ShiftLeft']]) {
@@ -1404,7 +1413,7 @@ async function checkTalk(page, name, spec, shot) {
         keys: [...body.querySelectorAll('.keys dt')].map((d) => d.textContent), seg: [...body.querySelectorAll('[data-hsetting]')].map((g) => g.dataset.hsetting) };
     }, view);
     let ok = r.view === view && r.selected === 'true' && r.label === label && r.top === 0;
-    if (view === 'how') ok = ok && r.heads[0] === '어떻게 탐방하나요?' && r.text.includes('① 장소 원 안에 들어가면 안내가 열려요.') && ['E', 'C', 'T', 'Q', 'R · F', '1–6', 'W A S D · 방향키'].every((k) => r.keys.includes(k)) && /두 손가락/.test(r.text) && /휠/.test(r.text);
+    if (view === 'how') ok = ok && r.heads[0] === '어떻게 탐방하나요?' && r.text.includes('① 장소 앞을 지나가면 ‘탐방’ 버튼이 밝아지고 이름이 나와요.') && ['E', 'Space · Shift', 'C', 'T', 'Q', 'R · F', '1–6', 'W A S D · 방향키'].every((k) => r.keys.includes(k)) && /두 손가락/.test(r.text) && /휠/.test(r.text);
     if (view === 'settings') ok = ok && r.heads[0] === '설정' && JSON.stringify(r.seg) === '["sound","music"]';
     if (view === 'teacher') ok = ok && r.heads.join() === '반 전체가 함께 하기,선생님을 위한 안내' && await page.locator('#help-class').getAttribute('href') === './teacher.html' && r.text.includes('아이스크림 초등 사회 3학년 1학기 1단원') && r.text.includes('223개 장소');
     if (view === 'sources') ok = ok && ['실제 지도와 표현 방식', '이번에 추가한 장소', '사진과 자료 출처'].every((h) => r.heads.includes(h)) && r.text.includes('장식');

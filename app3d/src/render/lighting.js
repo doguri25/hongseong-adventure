@@ -10,10 +10,15 @@ export function createLighting(scene) {
   scene.add(hemi, sun, sun.target, lamp);
   const dir = new THREE.Vector3(0, 1, 0);
 
-  let glow = 0, lit = true;
-  const lampOn = (on) => { lit = on; lamp.visible = lit && glow > 0; };
+  // ready: the shaders with one more light are made (every lit shader has to be made again for it); at the start they are
+  // made with the light the first picture has, later main.js makes them beside the game and then calls lampReady
+  let glow = 0, lit = true, ready = null;
+  const show = () => { lamp.visible = lit && glow > 0 && !!ready; };
+  const lampOn = (on) => { lit = on; show(); };
+  const lampReady = (on) => { ready = on; show(); };
+  const lampWaits = () => lit && glow > 0 && !ready;
   function setTime(T) {
-    glow = T.lantern; lamp.visible = lit && glow > 0;
+    glow = T.lantern; if (ready === null) ready = lit && glow > 0; show();
     sunDirection(T, dir);
     sun.color.set(T.sunCol); sun.intensity = T.sun;
     hemi.color.set(T.hemiSky); hemi.groundColor.set(T.hemiGround); hemi.intensity = T.hemi;
@@ -42,5 +47,5 @@ export function createLighting(scene) {
       sun.shadow.mapSize.set(shadowSize, shadowSize); sun.shadow.map?.dispose(); sun.shadow.map = null;
     }
   }
-  return { sun, hemi, lamp, lampOn, setTime, follow };
+  return { sun, hemi, lamp, lampOn, lampReady, lampWaits, setTime, follow };
 }

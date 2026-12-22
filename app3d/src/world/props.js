@@ -246,8 +246,9 @@ export class Props {
       }
       im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true;
       im.castShadow = true; im.receiveShadow = true; im.matrixAutoUpdate = false; im.userData.full = list.length;
-      this.scene.add(im); meshes.push(im);
+      meshes.push(im);
     }
+    if (meshes.length) this.scene.add(...meshes);   // all at once: a job given up half way leaves nothing behind
     return { i, j, meshes, count: pts.length, cap, stale: false };
   }
 

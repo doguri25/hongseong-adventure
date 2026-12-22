@@ -80,8 +80,9 @@ export class Greenery {
         im.setMatrixAt(n, m4.compose(p, q, s)); im.setColorAt(n, tones[Math.floor(tone * tones.length) % tones.length]);
       }
       im.userData.tree = tree; im.matrixAutoUpdate = false; im.castShadow = tree && this.budget.nearShadow; im.receiveShadow = true; if (tree) im.customDepthMaterial = this.depth;
-      this.scene.add(im); meshes.push(im);
+      meshes.push(im);
     }
+    if (meshes.length) this.scene.add(...meshes);   // all at once: a job given up half way leaves nothing behind
     this.cells.set(i + ',' + j, meshes);
   }
 

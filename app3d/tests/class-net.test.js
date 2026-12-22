@@ -34,20 +34,21 @@ test('setAt puts, merges and takes out', () => {
 });
 
 for (const [how, ES] of [['the stream', Source], ['polling, where a school network refuses the stream', class { constructor() { throw new Error('no'); } }]]) {
-  test(`two explorers and a teacher hear each other by ${how}`, async () => {
+  test(`two explorers and a teacher hear each other by ${how}`, async (t) => {
     const code = 'HS' + how.length, a = openRoom(code, env(ES)), b = openRoom(code, env(ES));
+    t.after(() => { a.close(); b.close(); });   // also when it fails: an open room would keep the test run waiting for ever
     await until(() => a.loaded && b.loaded);
     await a.put('p/one', { x: 1, z: 2, n: '누리' }); await until(() => b.data.p?.one?.n === '누리');
-    await b.patch('p/one', { x: 7 }); await until(() => a.data.p.one.x === 7 && a.data.p.one.n === '누리');
+    await b.patch('p/one', { x: 7 }); await until(() => a.data.p?.one?.x === 7 && a.data.p.one.n === '누리');
     assert.equal((await a.put('flags/3', { n: '가', c: 1 })).ok, true); assert.equal((await b.put('flags/3', { n: '나', c: 1 })).ok, false, 'first come');
     await b.put('t0', SERVER_TIME); assert.ok(Math.abs((await a.get('t0')) - Date.now()) < 2000);
     await a.del('p/one'); await until(() => !b.data.p?.one);
-    a.close(); b.close();
   });
 }
 
-test('friends move smoothly from report to report, vanish when they leave or fall silent', async () => {
+test('friends move smoothly from report to report, vanish when they leave or fall silent', async (test) => {
   const room = openRoom('HSMOVE', env()), other = openRoom('HSMOVE', env()); let t = 0;
+  test.after(() => { room.close(); other.close(); });
   await until(() => room.loaded && other.loaded);
   const A = createPresence({ room, me: 'aaaaaaaaaa', now: () => t }), B = createPresence({ room: other, me: 'bbbbbbbbbb', now: () => t, wall: () => Date.now() - 5000 });
   const at = (x, mode = 'walk') => encodeAt({ x, y: 500, h: 12, facing: 1.6, heading: 1.6, mode }), who = { n: '하늘', c: 12, t: -1, e: 0, sc: 40, d: 1, fin: 0 };
@@ -55,13 +56,12 @@ test('friends move smoothly from report to report, vanish when they leave or fal
   await until(() => room.data.p?.bbbbbbbbbb); A.heard(room.data.p);
   const f = A.friends.get('bbbbbbbbbb'); assert.deepEqual([f.n, f.c, f.x], ['하늘', 12, 100]);
   t = 400; assert.equal(B.report(at(140, 'bike'), who), true); assert.equal(B.report(at(150, 'bike'), who), false, 'not so soon');
-  await until(() => room.data.p.bbbbbbbbbb.x === 14); A.heard(room.data.p);
+  await until(() => room.data.p?.bbbbbbbbbb?.x === 14); A.heard(room.data.p);
   t = 600; A.step(); assert.ok(f.x > 105 && f.x < 139, String(f.x)); assert.equal(f.mode, 'bike'); assert.equal(f.moving, true);
   t = 1400; A.step(); assert.ok(Math.abs(f.x - 140) < 1e-9); assert.equal(f.sc, 40);
   t = 1400 + GONE + 1; A.heard(room.data.p); assert.equal(A.friends.size, 0); A.heard(room.data.p); assert.equal(A.friends.size, 0, 'a dead record stays out');
-  t += 400; await new Promise((r) => setTimeout(r, 20)); B.report(at(200), who); await until(() => room.data.p.bbbbbbbbbb.x === 20); A.heard(room.data.p); assert.equal(A.friends.size, 1, 'and back');
+  t += 400; await new Promise((r) => setTimeout(r, 20)); B.report(at(200), who); await until(() => room.data.p?.bbbbbbbbbb?.x === 20); A.heard(room.data.p); assert.equal(A.friends.size, 1, 'and back');
   await B.leave(); await until(() => !room.data.p?.bbbbbbbbbb); A.heard(room.data.p || {}); assert.equal(A.friends.size, 0);
-  room.close(); other.close();
 });
 
 test('results are saved once, listed best first, and those still playing are ranked with them', async () => {

@@ -145,7 +145,7 @@ export function stepPlayer(p, input, s, dt) {
   } else {
     // flying (or descending to land)
     const V = FLIGHT[p.mode] || FLIGHT.plane;
-    let ndx = dx, ndy = dy, nmag = mag;
+    let ndx = dx, ndy = dy, nmag = manual ? mag : 0;   // a thumb resting a hair off the middle is no push
     if (!manual && target) {
       const tx = target[0] - p.x, ty = target[1] - p.y, d = Math.hypot(tx, ty), stop = p.speed * 0.4 + 20;
       if (d >= stop) { ndx = tx / d; ndy = ty / d; nmag = clamp(d / 30, 0.35, 1); } else { nmag = 0; }
