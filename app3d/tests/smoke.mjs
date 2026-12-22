@@ -2090,8 +2090,8 @@ async function checkNoBlank(page, name) {
 // (window.__motion) taken in a requestAnimationFrame callback asked for after the game's own, so each entry is the frame as
 // drawn (`sync`: its timestamp is world.last). All on a long straight road taken from the walking graph, 250 m or more from
 // every place, so no arrival pauses a walk.
-//   - diagonal walk (desktop): roads mode, the camera turned so the road runs 22.5° off straight ahead: over 3 s after the
-//     first 0.3 s the body heads where the player does and turns at most 15° from one frame to the next
+//   - walk across a road (desktop): 길로만 on, the camera turned so the road runs 22.5° off straight ahead: over 3 s after
+//     the first 0.3 s the explorer goes straight up the screen, not along the road, and the body heads that way
 //   - stop (desktop with the keyboard, phone with the touch stick): let go mid-stride at 느리게 (0.75): from the frame
 //     player.moving turns false the running pose fades out within 0.4 s, the feet staying at the step they were in (the
 //     phase stands still), and from the release on the thigh never swings faster than it did running
@@ -2285,23 +2285,23 @@ async function checkMotion(page, name, spec) {
   };
 
   if (desktop) {
-    // ---- the diagonal walk: the road 22.5° right of straight ahead
+    // ---- the walk straight up the screen, the road 22.5° right of it: the explorer goes its own way, not the road's
     await page.evaluate(() => { const R = window.__motionRoad; window.__motion.place(R.start, R.dir - Math.PI / 8); });
     await startLog(); await frames(3);
     await page.keyboard.down('KeyW');
     await gameTime(3.3);
     await page.keyboard.up('KeyW');
     await frames(3);
-    const walk = await stopLog(), dir = await page.evaluate(() => window.__motionRoad.dir);
+    const walk = await stopLog(), dir = await page.evaluate(() => window.__motionRoad.dir - Math.PI / 8);
     const i0 = walk.findIndex((e) => e.input > 0), win = i0 < 0 ? [] : walk.filter((e) => e.input > 0 && e.gt - walk[i0].gt >= 0.3 - 1e-9 && e.gt - walk[i0].gt <= 3.3 + 1e-9);
     const a = walk[Math.max(0, i0)], b = win[win.length - 1] || a, dx = b.x - a.x, dy = b.y - a.y;
     const d = {
-      offHeading: deg(Math.max(0, ...win.map((e) => Math.abs(wrap(e.head - e.facing))))), offRoad: deg(Math.max(0, ...win.map((e) => Math.abs(wrap(e.head - dir))))), turn: deg(Math.max(0, ...steps(win, (e, q) => wrap(e.head - q.head)))), frames: win.length, secs: win.length ? +(b.gt - win[0].gt).toFixed(2) : 0,
+      offHeading: deg(Math.max(0, ...win.map((e) => Math.abs(wrap(e.head - e.facing))))), offWay: deg(Math.max(0, ...win.map((e) => Math.abs(wrap(e.head - dir))))), turn: deg(Math.max(0, ...steps(win, (e, q) => wrap(e.head - q.head)))), frames: win.length, secs: win.length ? +(b.gt - win[0].gt).toFixed(2) : 0,
       strides: +(turned(win) / (2 * Math.PI)).toFixed(1), foot: most(walk, (e) => e.foot), ground: most(walk, (e) => e.ground), along: Math.round(dx * Math.sin(dir) - dy * Math.cos(dir)), aside: Math.round(Math.abs(dx * Math.cos(dir) + dy * Math.sin(dir))), speed: +b.speed.toFixed(1), unsynced: unsynced(walk),
     };
     result.diagonal = d;
-    check(d.offHeading < 0.2 && d.offRoad < 15 && d.turn <= 15 && d.strides > 2 && d.foot < 0.6 && d.ground === 0 && d.secs >= 2.9 && d.along > 150 && d.aside < 30 && d.unsynced === 0,
-      `${name}: walking a road that runs across the screen for ${d.secs} s of game time after the first 0.3 s, the body heads along it (within ${d.offRoad}°), turns ${d.turn}° a frame at most (<= 15) and its lower boot keeps on the ground (within ${d.foot} m), ${d.strides} strides (${JSON.stringify(d)})`);
+    check(d.offHeading < 0.2 && d.offWay < 1 && d.turn <= 15 && d.strides > 2 && d.foot < 0.6 && d.ground === 0 && d.secs >= 2.9 && d.along > 150 && d.aside < 3 && d.unsynced === 0,
+      `${name}: walking straight up the screen over a road that runs across it for ${d.secs} s of game time after the first 0.3 s, the body heads that way (within ${d.offWay}°), turns ${d.turn}° a frame at most (<= 15) and its lower boot keeps on the ground (within ${d.foot} m), ${d.strides} strides (${JSON.stringify(d)})`);
     // motion on, the control for 움직임 줄이기 below: the steps bounce and the body leans into the first turn
     result.normal = { bounce: most(win, (e) => e.lift), lean: most(walk, (e) => e.roll) };
 
