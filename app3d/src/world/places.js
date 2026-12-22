@@ -24,7 +24,7 @@ function labelSprite(text, color) {
   g.fillStyle = 'rgba(251,246,230,.95)'; g.strokeStyle = color; g.lineWidth = 5; g.beginPath(); g.roundRect(3, 3, w - 6, 78, 22); g.fill(); g.stroke();
   g.fillStyle = '#233629'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, w / 2, 45);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
-  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, transparent: true, fog: false }));
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, color: 0xe4e4e4, depthTest: false, transparent: true, fog: false, opacity: 0 }));
   s.userData.aspect = w / 84; s.renderOrder = 10;
   return s;
 }
@@ -123,7 +123,8 @@ export class PlaceLayer {
   /** A place's own render spot and pin colour ({place, X, Z, groundY, color, ...}) by its id; undefined if unmapped. */
   item(id) { return this.byId.get(id); }
 
-  update(cam, player, t) {
+  // camera: with it, name plates that would cover each other give way to the nearer one (first: the id that always shows)
+  update(cam, player, t, camera = null, first = null) {
     this.pins.material.uniforms.uTime.value = t; this.pins.material.uniforms.uBob.value = this.reduced ? 0 : 1;
     let made = 0;   // two name plates a frame: each is a drawing and an upload
     const range = LABEL_RANGE[player.mode] || LABEL_RANGE.default, target = cam.target, camPos = cam.position;
@@ -132,13 +133,31 @@ export class PlaceLayer {
       if (show && !it.label && made++ < 2) {   // built on first use so the font is ready and 223 canvases are not made up front
         it.label = labelSprite(it.place.short || it.place.name, it.color); it.label.position.set(it.X, it.groundY + 34, it.Z); this.group.add(it.label);
       }
-      if (it.label) {
-        it.label.visible = show;
-        if (show) {
-          const k = Math.hypot(camPos[0] - it.X, camPos[1] - it.label.position.y, camPos[2] - it.Z) * 0.045;
-          it.label.scale.set(k * 0.9 * it.label.userData.aspect, k * 0.9, 1);
-        }
+      it.near = show; it.cd = cd;
+      if (it.label && show) {
+        const k = Math.hypot(camPos[0] - it.X, camPos[1] - it.label.position.y, camPos[2] - it.Z) * 0.045;
+        it.label.scale.set(k * 0.9 * it.label.userData.aspect, k * 0.9, 1);
       }
+    }
+    if (camera && (this.sorted = (this.sorted ?? 0) + 1) % 5 === 1) this._sortLabels(camera, first);
+    const dt = Math.min(0.1, Math.max(0, t - (this.t ?? t))); this.t = t;
+    for (const it of this.items) if (it.label) {
+      const m = it.label.material, want = it.near && !it.covered ? 1 : 0;
+      m.opacity = camera && !this.reduced ? Math.max(0, Math.min(1, m.opacity + Math.sign(want - m.opacity) * dt * 5)) : want;
+      it.label.visible = m.opacity > 0.01;
+    }
+  }
+
+  // which plates have room on the screen: the nearest first, those already showing a little ahead so that none flickers
+  _sortLabels(camera, first) {
+    const v = this._v ||= new THREE.Vector3(), kept = [], high = 0.045 * 0.9 / Math.tan(camera.fov * Math.PI / 360), list = this.items.filter((it) => it.label && it.near);
+    for (const it of list) it.rank = it.place.id === first ? -1 : it.cd * (it.label.material.opacity > 0.5 ? 0.8 : 1);
+    list.sort((a, b) => a.rank - b.rank);
+    for (const it of list) {
+      v.copy(it.label.position).project(camera); if (v.z > 1) { it.covered = false; continue; }
+      const w = high * it.label.userData.aspect / camera.aspect * 0.96, box = [v.x - w / 2, v.y - high / 2, v.x + w / 2, v.y + high / 2];
+      it.covered = kept.some((k) => box[0] < k[2] && box[2] > k[0] && box[1] < k[3] && box[3] > k[1]);
+      if (!it.covered) kept.push(box);
     }
   }
 }

@@ -13,7 +13,7 @@ import { Mesher } from './mesher.js';
 import { raise, outline } from './landmarks.js';
 import { advance } from './slices.js';
 
-const CHUNK = 2000, FAR = 12000, CELL = 500;
+const CHUNK = 2000, FAR = 12000, CELL = 500, NEAR = 3000;
 export const DETAIL = { high: 1100, medium: 850, low: 480 };   // m round the explorer that get the near-by parts
 
 // slab apartments facing south in large residential land, houses in small, commercial blocks
@@ -139,12 +139,10 @@ export class Buildings {
   // cam, focus: render space; high: the explorer flies too high to see the near-by parts; until: performance.now() to stop building at
   update(cam, focus = cam, high = false, until = Infinity) {
     for (const c of this.chunks) if (c.mesh) c.mesh.visible = Math.hypot(c.X - cam.x, c.Z - cam.z) < FAR;
-    this._details(focus, high, until);
+    let next = -1, bd = Infinity; if (!this.job) this.waiting.forEach((c, i) => { const d = Math.hypot(c.X - focus.x, c.Z - focus.z); if (d < bd) { bd = d; next = i; } });
+    if (!this.job || !this.job.near) this._details(focus, high, bd < NEAR ? 0 : until);   // walls before their trimmings
     if (performance.now() >= until) return;
-    if (!this.job && this.waiting.length) {
-      let best = 0, bd = Infinity; this.waiting.forEach((c, i) => { const d = Math.hypot(c.X - focus.x, c.Z - focus.z); if (d < bd) { bd = d; best = i; } });
-      const c = this.waiting.splice(best, 1)[0]; this.job = { c, gen: this._build(c.items, draw) };
-    }
+    if (next >= 0) { const c = this.waiting.splice(next, 1)[0]; this.job = { c, near: bd < NEAR, gen: this._build(c.items, draw) }; }
     if (this.job) { const r = advance(this.job.gen, until); if (r.done) { this._show(this.job.c, r.value); this.job = null; } }
   }
 

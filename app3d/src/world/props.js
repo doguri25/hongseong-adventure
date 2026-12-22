@@ -3,6 +3,7 @@
 // radius of the camera focus are instanced, refilled from the nearby buckets as the focus moves. Positions come from
 // the pure sim modules in game frame; meshes live in render space (toRender / field.renderY).
 import * as THREE from 'three';
+import { clouded, airUniforms } from '../render/air.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CX, CY } from '../frame.js';
 import { roadClearance } from '../sim/roads.js';
@@ -92,7 +93,7 @@ export class Props {
     const clearance = (roads || roadClearance(features)).clearance;
     this.isWater = createWaterTest(features, field);
     this.density = createForestDensity(field, features, { clearance, collider, isWater: this.isWater });
-    this.treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: true });
+    this.treeMat = clouded(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: true }));
     // caps that can never be seen are left off (trunk ends sit in the ground and inside the crown, the cone's base faces
     // the ground): pine 17 triangles (was 34), broadleaf 30 (was 100): seen from afar, and so twice as many for the same cost
     const trunk = (r0, r1, h) => colorize(new THREE.CylinderGeometry(r0, r1, h, 5, 1, true).translate(0, h / 2, 0), '#7a5a3c');
@@ -101,7 +102,7 @@ export class Props {
     // one wind height for both trees (they share the material): the taller bounding-box top, computed once
     this.pine.computeBoundingBox(); this.broad.computeBoundingBox();
     this.wind = { uWindTime: { value: 0 }, uWindAmp: { value: 0 }, uTreeH: { value: Math.max(this.pine.boundingBox.max.y, this.broad.boundingBox.max.y) } };
-    this.treeMat.onBeforeCompile = (sh) => { injectWind(sh, this.wind); if (hole) injectHole(sh, hole); };
+    this.treeMat.onBeforeCompile = (sh) => { airUniforms(sh); injectWind(sh, this.wind); if (hole) injectHole(sh, hole); };
     this.treeDepthMat = new THREE.MeshDepthMaterial();   // the shadows sway with the trees (no self-shadow flicker)
     this.treeDepthMat.onBeforeCompile = (sh) => injectWind(sh, this.wind);
     this.lamps = this._buildLamps(graph, collider, townRings || []);

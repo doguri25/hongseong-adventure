@@ -2,6 +2,7 @@
 // that draws it. A picture's colour is multiplied by the building's own; its alpha says what a dot is: 0 takes the
 // building's colour, 0.5 keeps its own (frames, doors), 1 is glass, which mirrors the sky by day and lights up at night.
 import * as THREE from 'three';
+import { clouded, airUniforms } from '../render/air.js';
 
 // WINDOWED pictures hold 4 bays x 4 floors, WHOLE ones 4 bays x the whole height of a wall, the rest a patch of METRES m
 export const LAYER = {
@@ -203,7 +204,7 @@ const COLOR = `
 
 /** The buildings' material; lit: {value} how bright the windows burn, inject(sh): more to change in its shader. */
 export function facadeMaterial(texture, lit, inject) {
-  const m = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0 });
+  const m = clouded(new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0 }));
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uFacade = { value: texture }; sh.uniforms.uLit = lit;
     sh.vertexShader = VS + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -212,7 +213,7 @@ export function facadeMaterial(texture, lit, inject) {
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(1.0 - vRise.y / 255.0, 0.1, fGlass);')
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = 0.55 * fGlass;')
       .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += fGlow;');
-    inject?.(sh);
+    airUniforms(sh); inject?.(sh);
   };
   return m;
 }

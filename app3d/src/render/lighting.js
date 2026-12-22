@@ -1,21 +1,31 @@
 import * as THREE from 'three';
-import { sunDirection } from './sky.js';
+import { sunDirection } from './times.js';
 
 export function createLighting(scene) {
   const hemi = new THREE.HemisphereLight(0xffffff, 0x666666, 1);
   const sun = new THREE.DirectionalLight(0xffffff, 3);
   sun.castShadow = true; sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.8;
-  scene.add(hemi, sun, sun.target);
+  // the explorer's lantern and the vehicles' headlights: one light, only after sunset (a light costs every lit pixel)
+  const lamp = new THREE.PointLight(0xffc27a, 0, 420, 1.6); lamp.visible = false;
+  scene.add(hemi, sun, sun.target, lamp);
   const dir = new THREE.Vector3(0, 1, 0);
 
+  let glow = 0, lit = true;
+  const lampOn = (on) => { lit = on; lamp.visible = lit && glow > 0; };
   function setTime(T) {
+    glow = T.lantern; lamp.visible = lit && glow > 0;
     sunDirection(T, dir);
     sun.color.set(T.sunCol); sun.intensity = T.sun;
     hemi.color.set(T.hemiSky); hemi.groundColor.set(T.hemiGround); hemi.intensity = T.hemi;
   }
   const right = new THREE.Vector3(), up = new THREE.Vector3(), at = new THREE.Vector3();
   // The shadow box follows the player (and where a flying vehicle's shadow lands).
-  function follow([X, Y, Z], heightAboveGround, camDist, shadowSize) {
+  function follow([X, Y, Z], heightAboveGround, camDist, shadowSize, ride = null) {
+    if (lamp.visible) {   // ride: {heading, car}; a car's light falls on the road ahead
+      const car = ride?.car, ahead = car ? 74 : 5, a = ride?.heading || 0;
+      lamp.position.set(X + Math.sin(a) * ahead, Y + (car ? 34 : 27), Z - Math.cos(a) * ahead);
+      lamp.intensity = glow * (car ? 520 : 330) * Math.max(0, 1 - heightAboveGround / 400);
+    }
     const groundY = Y - heightAboveGround;
     const off = Math.max(0, heightAboveGround) / Math.max(0.2, dir.y);
     const sx = X - dir.x * off * 0.5, sz = Z - dir.z * off * 0.5;
@@ -32,5 +42,5 @@ export function createLighting(scene) {
       sun.shadow.mapSize.set(shadowSize, shadowSize); sun.shadow.map?.dispose(); sun.shadow.map = null;
     }
   }
-  return { sun, hemi, setTime, follow };
+  return { sun, hemi, lamp, lampOn, setTime, follow };
 }

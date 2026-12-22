@@ -29,7 +29,8 @@ import { NpcLayer, buildNpcs } from './world/npcs.js';
 import { Actors } from './world/actors.js';
 import { EffectsLayer } from './world/effects.js';
 import { loadActorAssets, loadCar } from './world/actor-assets.js';
-import { createSky, TIMES } from './render/sky.js';
+import { createSky } from './render/sky.js';
+import { TIMES } from './render/times.js';
 import { createLighting } from './render/lighting.js';
 import { createPost } from './render/post.js';
 import { QUALITY, nextQuality, qualityState, autoStartKey, pixelRatio, watchContextLoss, rememberQuality } from './render/quality.js';
@@ -191,7 +192,7 @@ async function boot() {
     throw e;
   }
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMapping = THREE.NeutralToneMapping;   // keeps the colours of the land and the pictures; only what is brighter than white is bent
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false;   // tick() says when
@@ -227,14 +228,17 @@ async function boot() {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(52, innerWidth / innerHeight, 1, 42000);
   const sky = createSky(scene, renderer);
-  const lighting = createLighting(scene);
+  const lighting = createLighting(scene); lighting.lampOn(!low);
   lighting.sun.castShadow = qstate.shadow > 0;
 
   await step('지형과 땅 그림을 준비하는 중');
   const ground = new Ground(renderer, field, features, [...buildingList, ...homes], { low, sizes: Q.ground, texts: ['features', 'buildings', 'homes'].map((n) => texts.get(`./data/${n}.json`) || null) });
   texts.clear();
+  // painted in the worker while the rest is built, on screen with the first picture: begun where the game was left off
+  ground.warm(startPosition(state, { bounds: world.bounds, start: world.start }), 'walk');
+  between = () => ground.flush();
   const terrain = new Terrain(scene, field, ground.material, QUALITY[qstate.props].terrainLod);
-  const water = createWater(scene, lakeLevels);
+  const water = createWater(scene, lakeLevels, field);
   // the light the first picture has, so that the shaders are made for it: the GPU's compilers work beside the rest of the loading
   lighting.setTime(sky.applyTime(TIMES[extra.time] ? extra.time : 'day'));
   const shaders = shaderWarmer(renderer, scene, camera);
@@ -280,8 +284,7 @@ async function boot() {
   shaders.start();
   await step('이어서 할 곳을 찾는 중');
   const [sx, sy] = startPosition(state, { water: waterGuard, collider, bounds: world.bounds, start: world.start });
-  ground.warm([sx, sy], 'walk');   // painted in the worker while the rest is built, on screen with the first picture
-  between = () => ground.flush();
+  ground.warm([sx, sy], 'walk');   // the start may lie beside the water or a wall the place was left at
   buildings.settle(sx, sy, qstate.props === 'low' ? 1200 : 2000);   // the town round the explorer; the rest follows between frames
   const player = createPlayer({ x: sx, y: sy, mode: 'walk', movementMode: state.movementMode, speedSetting: state.speed });
   player.h = field.renderY(sx, sy);
@@ -473,7 +476,7 @@ function tick(dt, t, still = dt, draw = true) {
   // actors and world layers
   G.actors.update(player, cr, still, t, field);
   G.npcLayer.update(player, t, cr, still);
-  G.placeLayer.update(cr, player, t);
+  G.placeLayer.update(cr, player, t, camera, G.travel.target?.id);
   G.effects.update(G.voyage ? null : player, dt, t);   // no dust or trails while the ferry sails
   const [gx, gy] = fromRender(G.cam.tx, G.cam.tz);
   G.ground.update([gx, gy], player.mode, G.flyH);
@@ -487,7 +490,7 @@ function tick(dt, t, still = dt, draw = true) {
   G.greenery.update(camera.position, focusPoint, G.voyage ? 1e4 : G.flyH, QUALITY[G.qstate.props].props, until);
   G.buildings.update(camera.position, focusPoint, G.flyH > 900, Math.max(until, performance.now() + 1.5));
   G.props.setWind(t, reducedMotion());
-  G.lighting.follow([X, player.h, Z], G.flyH, G.cam.dist, G.qstate.shadow);
+  G.lighting.follow([X, player.h, Z], G.flyH, G.cam.dist, G.qstate.shadow, { heading: player.heading, car: isCar(player.mode) });
   G.sky.update(camera.position, t);
   G.water.update(t);
   updateTapRing(dt);
@@ -497,7 +500,7 @@ function tick(dt, t, still = dt, draw = true) {
   // the shadows are drawn anew every other frame, but for a car: it would outrun its own
   G.renderer.shadowMap.needsUpdate = G.qstate.key === 'high' || player.speed > 60 || !(G.frames = (G.frames || 0) + 1 & 1);
   G.renderer.info.reset();
-  G.post.current.render(dt, t);
+  G.post.current.aimSun(G.sky.sunDir); G.post.current.render(dt, t);
 
   if (t - G.hudAt > 0.25) { G.hudAt = t; refreshHud(); }
   if (G.player.moving || G.voyage) { if (t - G.saveAt > 2) { G.saveAt = t; save(); } }
@@ -714,7 +717,7 @@ function qualityLabel() { return G.qstate.mode === 'auto' ? '자동' : QUALITY[G
 function applyQuality(next) {
   const prev = G.qstate;
   if (next === prev) return;
-  G.qstate = next; G.Q = QUALITY[next.key];
+  G.qstate = next; G.Q = QUALITY[next.key]; G.lighting.lampOn(next.key !== 'low');
   document.documentElement.classList.toggle('q-low', next.key === 'low');
   const rebuild = next.msaa !== prev.msaa;
   if (rebuild) {   // the render target's multisampling is fixed at creation: a new post chain, the old one freed
@@ -935,7 +938,7 @@ function teleport(x, y) {
   const [px, py] = startPosition({ locations: { county: unproject([x, y]) } }, { water: G.waterGuard, collider: G.collider, bounds: G.world.bounds, start: G.world.start });
   Object.assign(G.player, { mode: 'walk', pending: null, x: px, y: py, h: G.field.renderY(px, py), vx: 0, vy: 0, speed: 0, alt: 0, bank: 0, climb: 0, turnRate: 0, hint: null, route: null, routeKey: null, car: null });
   G.extra.travel = 'walk';
-  clearTarget(); G.cam.tx = null; G.held.clear();
+  clearTarget(); G.cam.tx = null; G.held.clear(); G.buildings.settle(px, py, 900); G.ground.warm([px, py], 'walk');
   arrivals(G.places, [px, py], [px, py], G.held, 'walk', G.collider);
   hud.setMode('walk'); save();
   return [px, py];

@@ -2,6 +2,7 @@
 // grown in and out at the edge by the shader so that nothing pops, and gone at flying height, where the painted ground
 // and the sparse far trees of world/props.js do. Meshes are in render space.
 import * as THREE from 'three';
+import { clouded, airUniforms } from '../render/air.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CX, CY } from '../frame.js';
 import { CELL, KINDS } from '../sim/greenery.js';
@@ -40,7 +41,7 @@ export class Greenery {
   constructor(scene, field, sim, { wind, hole, budget }) {
     Object.assign(this, { scene, field, sim, budget: { near: 0, step: 14, nearShadow: false, ...budget }, cells: new Map(), near: { uNear: { value: new THREE.Vector3(0, 0, 1) } } });
     this.shapes = greeneryShapes();
-    const mat = (name, sway) => { const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: true }); m.onBeforeCompile = (sh) => { if (sway) injectWind(sh, wind); INJECT_NEAR(sh, this.near); injectHole(sh, hole); }; m.customProgramCacheKey = () => 'near-' + name; return m; };
+    const mat = (name, sway) => { const m = clouded(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: true })); m.onBeforeCompile = (sh) => { airUniforms(sh); if (sway) injectWind(sh, wind); INJECT_NEAR(sh, this.near); injectHole(sh, hole); }; m.customProgramCacheKey = () => 'near-' + name; return m; };
     this.mats = { sway: mat('sway', true), still: mat('still', false) };
     this.depth = new THREE.MeshDepthMaterial(); this.depth.onBeforeCompile = (sh) => { injectWind(sh, wind); INJECT_NEAR(sh, this.near); }; this.depth.customProgramCacheKey = () => 'near-depth';
   }

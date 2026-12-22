@@ -3,6 +3,7 @@
 // tile that comes into the window takes the slot of the one that left on the far side, so moving only ever paints and
 // uploads the few new tiles (in a worker, ground-worker.js), never a whole picture.
 import * as THREE from 'three';
+import { clouded, airUniforms } from '../render/air.js';
 import { BOUNDS, M_LON, M_LAT } from '../frame.js';
 import { paintRegion, makeMasks, makePatterns, makeIndex, pickIndex, slimFeatures, slimBuildings, noiseCanvas, MEADOW_COLOR } from './paint.js';
 
@@ -129,18 +130,18 @@ export class Ground {
       uMidRect: { value: L.mid.rect }, uRoadRect: { value: L.road.rect }, uNearRect: { value: L.near.rect },
       uCounty: { value: new THREE.Vector2(W, H) }, uStrength: { value: new THREE.Vector4(0, 0, 0, 0) },
     };
-    this.material = new THREE.MeshStandardMaterial({ color: new THREE.Color(MEADOW_COLOR), roughness: 0.96, metalness: 0 });
+    this.material = clouded(new THREE.MeshStandardMaterial({ color: new THREE.Color(MEADOW_COLOR), roughness: 0.96, metalness: 0 }));
     // the vertex UVs only reach the fragment stage through a map; give the material a tiny placeholder so vMapUv exists
     this.material.map = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
     this.material.map.needsUpdate = true;
     this.material.onBeforeCompile = (s) => {
-      Object.assign(s.uniforms, uniforms);
+      Object.assign(s.uniforms, uniforms); airUniforms(s);
       s.fragmentShader = FRAG_HEAD + s.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>' + FRAG_BODY);
     };
 
     this.t = typeof performance !== 'undefined' ? performance.now() : 0;
     this.arrived = []; this.worker = null; this.fallback = null; this.drawn = 0; this.run = 0;
-    this.src = new THREE.Texture(); this.at = new THREE.Vector2();
+    this.src = new THREE.Texture(); this.data = new THREE.DataTexture(null, 1, 1); this.at = new THREE.Vector2();
     this._startWorker();
   }
 
@@ -179,7 +180,7 @@ export class Ground {
     const key = `${m.w}x${m.h}`; let c = F.canvases.get(key);
     if (!c) F.canvases.set(key, c = F.mk(m.w, m.h));
     paintRegion(c.getContext('2d'), m.x0, m.y0, m.wx, m.wy, { ...pickIndex(F.index, m.x0, m.y0, m.x0 + m.wx, m.y0 + m.wy), masks: F.masks, patterns: F.patterns, fine: m.fine, mk: F.mk });
-    this._upload({ ...m, bitmap: c });
+    this._upload({ ...m, canvas: c });
   }
 
   _ask(L, i, j) {
@@ -190,14 +191,14 @@ export class Ground {
 
   _upload(m) {
     const L = this.levels[m.level];
-    if (m.run !== this.run || !L.asked.delete(`${m.i},${m.j}`) || !L.wants(m.i, m.j)) { m.bitmap.close?.(); return 0; }   // the window has moved on
+    if (m.run !== this.run || !L.asked.delete(`${m.i},${m.j}`) || !L.wants(m.i, m.j)) return 0;   // the window has moved on
     const s = L.slot(m.i, m.j);
     L.held[s] = [m.i, m.j]; L.shown[s] = false; L.dirty.push(s); L.version++;
-    this.src.image = m.bitmap;
+    const src = m.pixels ? this.data : this.src;   // from the worker, or a canvas painted here
+    src.image = m.pixels ? { data: m.pixels, width: m.w, height: m.h } : m.canvas;
     this.at.set(mod(m.i, N) * L.pw, mod(m.j, N) * L.ph);
-    this.renderer.copyTextureToTexture(this.src, L.tex, null, this.at);
+    this.renderer.copyTextureToTexture(src, L.tex, null, this.at);
     this.drawn++;
-    m.bitmap.close?.();
     return m.w * m.h;
   }
 
@@ -226,7 +227,7 @@ export class Ground {
   restore() { this._drop(); for (const L of Object.values(this.levels)) L.clear(); }
 
   // forget the tiles on their way (after a jump they are all of the old place)
-  _drop() { this.run++; this.worker?.postMessage({ type: 'drop' }); for (const m of this.arrived.splice(0)) m.bitmap.close?.(); for (const L of Object.values(this.levels)) L.asked.clear(); }
+  _drop() { this.run++; this.worker?.postMessage({ type: 'drop' }); this.arrived.length = 0; for (const L of Object.values(this.levels)) L.asked.clear(); }
 
   _request(x, y, mode, fly, most) {
     const L = this.levels; let busy = 0, stale = 0;
@@ -245,10 +246,11 @@ export class Ground {
     const now = typeof performance !== 'undefined' ? performance.now() : this.t + 16;
     const dt = Math.min(0.1, Math.max(0, (now - this.t) / 1000)); this.t = now;
     const [x, y] = camTarget, L = this.levels;
+    const slow = Math.max(1, Math.min(3, dt * 30));   // a device that draws few frames gets more done in each, or the ground would lag behind
     let px = 0;
-    while (this.arrived.length && px < FLIGHT_PX) px += this._upload(this.arrived.shift());
+    while (this.arrived.length && px < FLIGHT_PX * slow) px += this._upload(this.arrived.shift());
     this._mips();
-    this._request(x, y, mode, flyHeight, this.worker ? IN_FLIGHT : 1);
+    this._request(x, y, mode, flyHeight, this.worker ? Math.round(IN_FLIGHT * slow) : 1);
     const u = this.uniforms.uStrength.value, k = 1 - Math.exp(-4 * dt);
     if (!L.base.shown.includes(false)) { L.base.painted = true; u.x += (1 - u.x) * k; if (u.x > 0.995) u.x = 1; }
     for (const [name, c] of [['mid', 'y'], ['road', 'z'], ['near', 'w']]) {
