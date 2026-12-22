@@ -18,7 +18,7 @@ uniform sampler2D uWaves; uniform mat4 uWorld; uniform vec3 uUp; uniform float u
 void main() {
   float d = textureLod(tDepth, vUv, 0.0).r; if (d >= 1.0) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
   float water = 1.0 - textureLod(tColor, vUv, 0.0).a; vec3 p = placeAt(vUv); float z = -p.z;
-  float turn = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  ivec2 nook = ivec2(gl_FragCoord.xy) % 3; float turn = (float(((nook.x + nook.y * 3) * 4) % 9) + 0.5) / 9.0;   // nine ways to look, one for each dot of a 3 x 3 square: LAY takes their mean
   if (water > 0.3) {
     if (z > 1500.0) { gl_FragColor = vec4(0.0); return; }   // far off the hills alone are mirrored (render/watery.js)
     // follow the mirrored way until it goes behind something in the picture
@@ -41,7 +41,7 @@ void main() {
     gl_FragColor = vec4(min(seen.rgb, vec3(2.0)), -hit); return;
   }
   float reach = 17.0, wide = reach * uProj[1][1] * 0.5 / z, fade = 1.0 - smoothstep(420.0, 1000.0, z);
-  if (fade <= 0.0) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
+  if (fade <= 0.0) { gl_FragColor = vec4(z, 0.0, 0.0, 1.0); return; }
   // the way the surface faces, from the nearer neighbour on either side
   vec3 l = placeAt(vUv - vec2(uTexel.x, 0.0)), rr = placeAt(vUv + vec2(uTexel.x, 0.0)), b = placeAt(vUv - vec2(0.0, uTexel.y)), u = placeAt(vUv + vec2(0.0, uTexel.y));
   vec3 dx = abs(l.z - p.z) < abs(rr.z - p.z) ? p - l : rr - p, dy = abs(b.z - p.z) < abs(u.z - p.z) ? p - b : u - p, n = normalize(cross(dx, dy));
@@ -51,7 +51,7 @@ void main() {
     vec3 v = placeAt(vUv + o) - p; float len = length(v) + 0.01;
     shade += max(0.0, dot(v, n) / len - 0.10) * smoothstep(reach * 1.7, reach * 0.4, len);
   }
-  gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0 - fade * clamp(shade / 11.0 * 6.0, 0.0, 0.8));
+  gl_FragColor = vec4(z, 0.0, 0.0, 1.0 - fade * clamp(shade / 11.0 * 6.0, 0.0, 0.8));
 }`;
 const LAY = COMMON + `
 uniform sampler2D tHalf; uniform vec3 uUp;
@@ -59,11 +59,10 @@ void main() {
   vec4 c = texture2D(tColor, vUv); float d = textureLod(tDepth, vUv, 0.0).r, z = farOf(d), water = 1.0 - c.a; gl_FragColor = vec4(c.rgb, 1.0);
   if (d >= 1.0) return;
   bool wet = water > 0.3; vec4 sum = vec4(0.0); float all = 0.0; vec2 h = uTexel;   // uTexel: of the half-size picture
-  vec2 side = sign(fract(vUv / h) - 0.5);   // the dot itself and the three nearest: as one does between four
-  for (int j = 0; j <= 1; j++) for (int i = 0; i <= 1; i++) {
-    vec2 at = (floor(vUv / h) + 0.5 + vec2(float(i), float(j)) * side) * h; vec4 s = textureLod(tHalf, at, 0.0); if ((s.a <= 0.0) != wet) continue;
-    float w = exp(-abs(farOf(textureLod(tDepth, at, 0.0).r) - z) / (1.0 + z * 0.02)) * (i + j == 0 ? 1.8 : 1.0);
-    sum += wet ? vec4(s.rgb * -s.a, -s.a) * w : s * w; all += w;
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    vec4 s = textureLod(tHalf, (floor(vUv / h) + 0.5 + vec2(float(i), float(j))) * h, 0.0); if ((s.a <= 0.0) != wet) continue;
+    float w = wet ? 1.0 : exp(-abs(s.r - z) / (1.0 + z * 0.02));   // red: how far off, where there is no water
+    sum += wet ? vec4(s.rgb * -s.a, -s.a) : s * w; all += w;
   }
   if (all <= 0.0) return;
   if (wet) {

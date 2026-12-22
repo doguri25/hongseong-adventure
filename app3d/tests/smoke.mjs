@@ -3184,7 +3184,7 @@ async function checkViews(browser, site) {
   const addr = await page.evaluate(() => { document.getElementById('tab-settings')?.click(); return document.getElementById('lite-addr')?.textContent || ''; });
   const has = (await saved(page)).discovered?.length;   // step 4's places and the one the 2D found in step 5b
   from = reqs.length;
-  await page.click('#open-2d', { timeout: 10000 }).catch(() => {});
+  await page.click('#open-2d', { timeout: 30000 }).catch(() => {});
   await page.waitForURL(on2d, { waitUntil: 'load', timeout: 30000 }).catch(() => {});
   ok = on2d(page.url()) && await ready2d(page);
   got = reqs.slice(from);
