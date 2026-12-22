@@ -179,12 +179,12 @@ export class Ground {
     }
     const key = `${m.w}x${m.h}`; let c = F.canvases.get(key);
     if (!c) F.canvases.set(key, c = F.mk(m.w, m.h));
-    paintRegion(c.getContext('2d'), m.x0, m.y0, m.wx, m.wy, { ...pickIndex(F.index, m.x0, m.y0, m.x0 + m.wx, m.y0 + m.wy), masks: F.masks, patterns: F.patterns, fine: m.fine, mk: F.mk });
+    paintRegion(c.getContext('2d'), m.x0, m.y0, m.wx, m.wy, { ...pickIndex(F.index, m.x0, m.y0, m.x0 + m.wx, m.y0 + m.wy), masks: F.masks, patterns: F.patterns, fine: m.fine, lines: m.lines, mk: F.mk });
     this._upload({ ...m, canvas: c });
   }
 
   _ask(L, i, j) {
-    const m = { type: 'paint', run: this.run, level: L.name, i, j, x0: i * L.tx, y0: j * L.ty, wx: L.tx, wy: L.ty, w: L.pw, h: L.ph, fine: L.name === 'near' };
+    const m = { type: 'paint', run: this.run, level: L.name, i, j, x0: i * L.tx, y0: j * L.ty, wx: L.tx, wy: L.ty, w: L.pw, h: L.ph, fine: L.name === 'near', lines: L.name === 'road' };
     L.asked.set(`${i},${j}`, true);
     if (this.worker) this.worker.postMessage(m); else this._paintHere(m);
   }

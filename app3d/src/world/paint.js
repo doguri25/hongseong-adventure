@@ -2,7 +2,7 @@
 // every canvas comes from the `mk(w, h)` factory the caller supplies. Coordinates are game-frame metres
 // (x east, y south); canvas row 0 is the smallest y (north). Ported from spike/3d-naepo/src/main.js.
 
-import { ROAD_WIDTH as W } from '../sim/roads.js';
+import { ROAD_WIDTH as W, CROSSWALK, roadMarks } from '../sim/roads.js';
 import { TILE, ANGLE, LEVEE, PATCHES, fieldWeight } from '../sim/fields.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -51,6 +51,7 @@ export function makeIndex(features, buildings) {
     }
   });
   put(features, 'features'); put(buildings, 'buildings');
+  roadMarks(features.filter((f) => f.kind === 'road'));   // each road's own `marks`
   return { grid, features, buildings };
 }
 // {features, buildings} of a rectangle, in the map's own order (what is drawn over what)
@@ -120,9 +121,9 @@ export function makePatterns(mk) {
 }
 
 // ctx: 2D context of a canvas covering [x0, x0+wx] x [y0, y0+wy] (game-frame metres).
-// opts: {features, buildings, masks, patterns, fine, mk}
+// opts: {features, buildings, masks, patterns, fine (every detail), lines (the road marks without the rest), mk}
 export function paintRegion(ctx, x0, y0, wx, wy, opts) {
-  const { features: F, buildings = [], masks, patterns: P, fine, mk } = opts;
+  const { features: F, buildings = [], masks, patterns: P, fine, lines, mk } = opts;
   const g = ctx, cw = g.canvas.width, ch = g.canvas.height, sx = cw / wx, sy = ch / wy;
   const x1 = x0 + wx, y1 = y0 + wy;
   const near = (b, pad = PAD) => b[2] >= x0 - pad && b[0] <= x1 + pad && b[3] >= y0 - pad && b[1] <= y1 + pad;
@@ -202,14 +203,25 @@ export function paintRegion(ctx, x0, y0, wx, wy, opts) {
   for (const f of roads) { const [w, , cased] = ROAD[f.tags.highway]; if (!cased) continue; path(f.points, f.tags.area === 'yes'); g.strokeStyle = '#cfc8b4'; g.lineWidth = w + 3.4; g.stroke(); }
   if (fine) for (const f of roads) { const [w, , cased] = ROAD[f.tags.highway]; if (!cased) continue; path(f.points); g.strokeStyle = '#a9a394'; g.lineWidth = w + 0.5; g.stroke(); }
   for (const f of roads) { const [w, col] = ROAD[f.tags.highway]; path(f.points, f.tags.area === 'yes'); g.strokeStyle = col; g.lineWidth = w; g.stroke(); }
-  if (fine) {
+  if (fine || lines) {   // the marks on the asphalt (sim/roads.js roadMarks)
     g.lineCap = 'butt';
     for (const f of roads) {
-      const h = f.tags.highway, major = ['primary', 'secondary', 'trunk', 'motorway'].includes(h), minor = ['tertiary', 'residential', 'unclassified'].includes(h);
-      if (!major && !minor) continue;
-      path(f.points); g.setLineDash(major ? [] : [5, 8]); g.strokeStyle = major ? '#e7c445' : '#ecebe4'; g.lineWidth = major ? 0.55 : 0.4; g.stroke();
+      const m = f.marks; if (!m) continue;
+      const h = f.tags.highway, major = ['primary', 'secondary', 'trunk', 'motorway'].includes(h), [w, col] = ROAD[h];
+      if (fine && (major || h === 'tertiary')) for (const l of m.lines) for (const [k, c] of [[w - 2.2, '#dfe0da'], [w - 3.2, col]]) { path(l); g.strokeStyle = c; g.lineWidth = k; g.stroke(); }
+      g.setLineDash(major ? [] : [5, 8]); g.strokeStyle = major ? '#eac84a' : '#f0efe8'; g.lineWidth = major ? 0.8 : fine ? 0.6 : 0.9;
+      for (const l of m.lines) { path(l); g.stroke(); }
+      g.setLineDash([]); g.fillStyle = '#eceae2';
+      for (const [x, y, ux, uy] of m.cross) {
+        if (x < x0 - w || x > x0 + wx + w || y < y0 - w || y > y0 + wy + w) continue;
+        const L = CROSSWALK / 2; g.beginPath();
+        for (let e = -w / 2 + 1.6; e < w / 2 - 1.8; e += 2.4) { [[-L, e], [L, e], [L, e + 1.25], [-L, e + 1.25]].forEach(([a, c], i) => { const q = [x + ux * a - uy * c, y + uy * a + ux * c]; if (i) g.lineTo(...q); else g.moveTo(...q); }); g.closePath(); }
+        g.fill();
+      }
     }
-    g.setLineDash([]); g.lineCap = 'round';
+    g.lineCap = 'round';
+  }
+  if (fine) {
     const rnd = (k) => hash(k + x0 * 0.013 + y0 * 0.007);
     g.globalAlpha = 0.08;
     for (let k = 0, specks = Math.round(2200 * wx * wy / 1.69e6); k < specks; k++) { g.fillStyle = k % 2 ? '#2d2f33' : '#9a9a96'; g.fillRect(x0 + rnd(k * 1.7) * wx, y0 + rnd(k * 2.3) * wy, 0.6 + rnd(k * 3.1) * 2.4, 0.3 + rnd(k * 4.9) * 0.8); }

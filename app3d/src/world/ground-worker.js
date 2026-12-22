@@ -1,7 +1,7 @@
 // Paints ground tiles off the main thread. Protocol:
 //   in : {type:'init', texts: [features.json, buildings.json, homes.json or null] or features and buildings, grid, data}  -> out {type:'unsupported'} when it cannot
 //        {type:'drop'}: forget the tiles still waiting
-//        {type:'paint', run, level, i, j, x0, y0, wx, wy, w, h, fine} -> out {...the same, type:'painted', pixels}
+//        {type:'paint', run, level, i, j, x0, y0, wx, wy, w, h, fine, lines} -> out {...the same, type:'painted', pixels}
 import { decodeFeatures, decodeBuildings, decodeHomes } from '../data/decode.js';
 import { paintRegion, makeMasks, makePatterns, makeIndex, pickIndex } from './paint.js';
 
@@ -22,7 +22,7 @@ function init(m) {
 function paint(m) {
   const key = `${m.w}x${m.h}`; let c = canvases.get(key);
   if (!c) canvases.set(key, c = mk(m.w, m.h));
-  paintRegion(c.getContext('2d'), m.x0, m.y0, m.wx, m.wy, { ...pickIndex(env.index, m.x0, m.y0, m.x0 + m.wx, m.y0 + m.wy), masks: env.masks, patterns: env.patterns, mk, fine: m.fine });
+  paintRegion(c.getContext('2d'), m.x0, m.y0, m.wx, m.wy, { ...pickIndex(env.index, m.x0, m.y0, m.x0 + m.wx, m.y0 + m.wy), masks: env.masks, patterns: env.patterns, mk, fine: m.fine, lines: m.lines });
   // as plain numbers: making an ImageBitmap waits for the graphics card to finish the game's frame, for every tile
   const pixels = c.getContext('2d').getImageData(0, 0, m.w, m.h).data;
   self.postMessage({ ...m, type: 'painted', pixels }, [pixels.buffer]);
