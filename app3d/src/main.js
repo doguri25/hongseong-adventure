@@ -91,9 +91,8 @@ const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const FLASH = { ok: '#35e08a', danger: '#ff5468' };
 const MINIMAP_IMAGE = new URL('#game/assets/map-view-county-v13.webp', import.meta.url).href;   // covers [0,W] x [0,H]
 const NO_VISIT = '장소 가까이에서 탐방할 수 있어요';
-const HINT = '왼쪽을 누른 채 끌면 움직여요. 오른쪽을 끌면 화면을 돌리고 기울이고, 두 손가락으로 확대해요.';
+const HINT = '왼쪽을 누른 채 끌면 움직여요. 장소 앞에서 ‘탐방’을 누르면 이야기가 열려요. 조작 방법은 설정에 있어요.';
 const SPEEDS = [0.75, 1, 1.4];
-const FINE_POINTER = matchMedia('(pointer: fine)');
 
 const CLASS = classLink(location.search);   // {room, regs, …} behind a class link, else null
 const classCode = CLASS && Promise.all([import('./class/play.js'), import('./ui/class.css')]);
@@ -115,6 +114,7 @@ const hud = createHud(document, {
   onZoom: (k) => { if (live()) G.view.zoom = clamp(G.view.zoom * k, 0.2, 4); },
   onTilt: (d) => { if (live()) G.view.pitchAdj = clamp(G.view.pitchAdj + d, -70, 70); },
   onTurn: (side) => { if (live() && isCar(G.player.mode)) { clearTarget(); G.turn = side; } },   // as the stick: no stale target
+  onLift: (v) => G?.controls?.lift(v),   // 위로 / 아래로 in a plane
   onTalk: () => talk(), onFerry: () => ferry(), onVisit: () => visit(),
   onMap: () => { if (live() && !G.ctl.paused()) G.ctl.open('map'); },   // the minimap: 홍성군 전체 지도
   onHome: () => { if (live() && !G.ctl.paused()) G.ctl.open(CLASS ? (G.klass.E.st.over ? 'end' : 'klass') : 'menu'); },
@@ -124,7 +124,6 @@ const hud = createHud(document, {
   onReload: () => { if (G) G.extra.quality = 'low'; rememberQuality(device, 'low'); location.reload(); },   // the pagehide save must not undo it
 }, { storage: device });
 hud.layout(innerWidth, innerHeight);   // the mission card's fold for this screen shape (hongseong-hud-v1), before boot
-hud.placeCredit(innerWidth > 720 && FINE_POINTER.matches);
 
 let G = null;   // the running game, set once the world is built
 // player actions (keys, taps, HUD buttons) wait until boot has finished: before that the post chain does not exist
@@ -284,7 +283,7 @@ async function boot() {
     renderer, scene, camera, sky, lighting, ground, terrain, water, buildings, collider, props, greenery, placeLayer, places, npcLayer, actors, effects, minimap,
     field, features, graph, navigator, waterGuard, services, world, state, extra, player, cam, held, docks, byId, post,
     Q, qstate, autoKey, view: null, missionPoint: null, turn: null, voyage: null, timeKey: extra.time, running: false,
-    frameTimes: [], lastCheck: 0, slow: slowWatch(), pausedAt: 0, momentUntil: 0, announcedAt: -1, wide: null, fps: 0, saveAt: 0, hudAt: 0, waterNoteAt: -1e9, flyH: 0, speedFx: 0, tapRing: null, rendered: false,
+    frameTimes: [], lastCheck: 0, slow: slowWatch(), pausedAt: 0, momentUntil: 0, announcedAt: -1, fps: 0, passed: null, saveAt: 0, hudAt: 0, waterNoteAt: -1e9, passSoundAt: -1e9, flyH: 0, speedFx: 0, tapRing: null, rendered: false,
   };
   Object.defineProperties(G, {   // the trip (game/travel.js) as the debug hook and the smoke see it
     target: { get: () => G.travel.target, set: (v) => { if (v) startTrip(G.travel, v); else clearTarget(); } },
@@ -401,7 +400,18 @@ function frame(now) {
   if (!G.rendered) { G.rendered = true; ready(); }
 }
 
-// An arrival: the place sparkles and the explorer cheers. The place's dialog opens at once (play stops, the notice and the
+// A place passed on the way never stops the explorer: it sparkles, and 탐방 names it and opens it when pressed, for a
+// moment longer than it is in reach (a car is past it at once).
+const PASSED = { car: 5000, supercar: 6000 }, PASS_SOUND = 4000;
+function passed(place) {
+  const now = performance.now();
+  G.passed = { place, until: now + (PASSED[G.player.mode] || 2500) };
+  G.effects.sparkle(place);
+  if (now - G.passSoundAt > PASS_SOUND && !G.state.discovered.includes(place.id)) { G.passSoundAt = now; G.sound.play('arrival'); }
+  refreshHud();
+}
+
+// An arrival (the end of a trip the child asked for): the place sparkles and the explorer cheers. The place's dialog opens at once (play stops, the notice and the
 // sound start) but is seen MOMENT ms later, as it covers both; until it is there the world is drawn at the full rate.
 const MOMENT = 900;
 function arrived(place) {
@@ -473,18 +483,19 @@ function simulate(dt) {
 
   if (G.voyage) stepVoyage(dt);
   else {
-    const input = { x: r.x, y: r.y, camYaw: G.cam.yaw, camMode: G.cam.mode, turn: G.turn, target: travel.target, maxAccess: accessLimit(travel) };
+    const input = { x: r.x, y: r.y, camYaw: G.cam.yaw, camMode: G.cam.mode, turn: G.turn, lift: r.lift, target: travel.target, maxAccess: accessLimit(travel) };
     G.turn = null;
     const res = stepPlayer(player, input, services, dt);
     if (player.moving && (player.mode === 'walk' || player.mode === 'bike')) G.sound.footstep(performance.now());   // 2D cadence
     for (const e of res.events) onEvent(e);
     if (res.toast) hud.toast(res.toast);
-    // arrivals (never while flying), then the trip's rule (game/travel.js): a guided trip opens only its own place (on
-    // the way or at the route end), the trip to the pier the ferry there; the controller queues all but the first
+    // the places entered (never while flying), then the trip's rule (game/travel.js): a guided trip opens its own place (on
+    // the way or at the route end), the trip to the pier the ferry there; every other place is only passed
     const entered = arrivals(G.places, from, [player.x, player.y], G.held, player.mode, G.collider);
     const step = tripStep(travel, { entered, ended: tripEnded(travel, player, res.events), at: [player.x, player.y], access: player.routeAccess, flying: isFlying(player.mode), reach: reachable, nearPier: nearPier() });
     if (step.ended) clearTarget();
     if (step.note) hud.toast(step.note, 4200); else if (step.ferry) G.ctl.open('ferry');
+    if (step.pass.length) passed(step.pass[0]);
     for (const p of step.open) { if (step.hold) holdHere(p); arrived(p); }
   }
   if (player.mode !== modeBefore || player.pending !== pendingBefore) { hud.setMode(player.mode, player.pending); save(); }
@@ -618,7 +629,7 @@ function stepVoyage(dt) {
   arrivals(G.places, [p.x, p.y], [p.x, p.y], G.held, p.mode, G.collider);   // in reach on landing: held, as the 2D game does
   save();
   const place = G.byId.get(v.returning ? 'namdang' : 'tourmap-jukdo');
-  if (place) arrived(place);
+  if (place) { if (v.returning) passed(place); else arrived(place); }   // back at the pier the child has seen it: no stop
 }
 
 // ---------- NPCs
@@ -756,10 +767,6 @@ function resize() {
   G.pausedAt = -Infinity;   // the canvas is empty now: drawn on the next frame, also behind a dialog
   G.camera.aspect = w / h; G.camera.updateProjectionMatrix();
   G.post.current?.setSize(w, h, dpr);
-  // the credit is an always-open attribution block in the bottom-left corner on wide mouse screens; on touch screens
-  // (phones and tablets) it is a collapsed toggle docked under the chips, out of the stick zone
-  const wide = w > 720 && FINE_POINTER.matches;
-  if (wide !== G.wide) { G.wide = wide; hud.placeCredit(wide); }
   hud.layout(w, h);
   G.minimap?.resize();
 }
@@ -773,7 +780,6 @@ function autoQuality() {
   if (!times.length) return;
   const med = times.slice().sort((a, b) => a - b)[Math.floor(times.length / 2)];
   G.fps = Math.round(1000 / med);
-  hud.setFps(G.fps);
   if (document.hidden) return;
   if (G.slow.sample(times, med, G.qstate) && !CLASS && !G.ctl.paused() && G.panels.lite.due()) G.ctl.open('lite');
   if (times.length < 2) return;   // a very slow device still steps down every few seconds
@@ -827,12 +833,18 @@ function updateTapRing(dt) {
   r.material.opacity = 0.9 * (1 - k / 1.2); r.scale.setScalar(1 + k * 0.8);
 }
 
-// 탐방 (button or E): open the nearest place within visiting reach as a physical visit (the 2D 탐방하기 rule)
-function visitable() { return G.voyage ? null : nearestVisitable(G.places, G.player, G.collider, reachable); }
+// 탐방 (button or E): stop and open the nearest place within visiting reach as a physical visit (the 2D 탐방하기 rule), or
+// the one just driven past; in a plane the button gets down first
+function visitable() {
+  if (G.voyage || isFlying(G.player.mode)) return null;
+  const near = nearestVisitable(G.places, G.player, G.collider, reachable), late = G.passed;
+  return near || (late && performance.now() < late.until ? late.place : null);
+}
 function visit() {
   if (!live() || G.ctl.paused()) return;
+  if (isFlying(G.player.mode)) { if (!G.player.pending) chooseMode('walk'); return; }
   const place = visitable();
-  if (place) { holdHere(place); G.ctl.open('place', { place, physical: true }); }
+  if (place) { G.passed = null; holdHere(place); G.ctl.open('place', { place, physical: true }); }
   else hud.toast(NO_VISIT, 2000);
 }
 
@@ -863,7 +875,7 @@ function refreshHud() {
   hud.setWhere(whereLabel());
   hud.setTurnHint(isCar(p.mode) ? p.hint : null);
   const npc = G.voyage ? null : nearNpc();
-  hud.setActions({ npc, ferry: ferryOption(), car: isCar(p.mode) && !!p.car && !p.pending, visit: visitable() });
+  hud.setActions({ npc, ferry: ferryOption(), car: isCar(p.mode) && !!p.car && !p.pending, fly: isFlying(p.mode) && !p.pending && !G.voyage, visit: visitable() });
   refreshMission();
 }
 

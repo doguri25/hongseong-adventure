@@ -2,6 +2,7 @@
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const STICK_MAX = 52, DEAD = 0.12, TAP_MOVE = 8, TAP_MS = 400;
 const KEYMAP = { ArrowUp: 'u', KeyW: 'u', ArrowDown: 'd', KeyS: 'd', ArrowLeft: 'l', KeyA: 'l', ArrowRight: 'r', KeyD: 'r' };
+const LIFT = { Space: 'up', ShiftLeft: 'down', ShiftRight: 'down' };   // a plane's height
 const ACTIONS = { KeyE: 'interact', KeyC: 'camera', KeyT: 'time', KeyQ: 'quality',
   Digit1: 'mode:walk', Digit2: 'mode:bike', Digit3: 'mode:car', Digit4: 'mode:supercar', Digit5: 'mode:slowplane', Digit6: 'mode:plane' };
 
@@ -9,6 +10,7 @@ export function createControls(target, { onTap, onAction, onStick } = {}, env = 
   const now = () => (env.performance ? env.performance.now() : globalThis.performance ? performance.now() : Date.now());
   const view = { userYaw: 0, pitchAdj: 0, zoom: 1 };
   const keys = new Set();
+  let held = 0;   // 위로 / 아래로 pressed on the screen: 1, -1 or 0
   const pointers = new Map();
   // sx, sy, t, moved: where and when the stick touch began, so a short still touch there still counts as a tap.
   // multi (on the stick and on each pointer): another finger shared the screen with it while it was still (a pinch or
@@ -22,7 +24,7 @@ export function createControls(target, { onTap, onAction, onStick } = {}, env = 
   const emitStick = (visible, dx = 0, dy = 0) => onStick?.({ visible, cx: stick.ox, cy: stick.oy, dx, dy });
 
   function reset() {
-    keys.clear(); pointers.clear(); pinchDist = 0;
+    keys.clear(); held = 0; pointers.clear(); pinchDist = 0;
     const was = stick.id !== null;
     stick.id = null; stick.x = stick.y = 0;
     if (was) emitStick(false);
@@ -102,13 +104,14 @@ export function createControls(target, { onTap, onAction, onStick } = {}, env = 
     if (typing(e) || e.ctrlKey || e.metaKey || e.altKey) return;
     const c = e.code;
     if (KEYMAP[c]) { keys.add(KEYMAP[c]); e.preventDefault?.(); }
+    else if (LIFT[c] && !/^(BUTTON|A|SUMMARY)$/.test(e.target?.tagName || '')) { keys.add(LIFT[c]); if (c === 'Space') e.preventDefault?.(); }
     else if (c === 'Equal' || c === 'NumpadAdd') zoomBy(0.8);
     else if (c === 'Minus' || c === 'NumpadSubtract') zoomBy(1.25);
     else if (c === 'KeyR' || c === 'PageUp') tiltBy(6);
     else if (c === 'KeyF' || c === 'PageDown') tiltBy(-6);
     else if (ACTIONS[c] && !e.repeat) onAction?.(ACTIONS[c]);
   }
-  function keyup(e) { if (KEYMAP[e.code]) keys.delete(KEYMAP[e.code]); }
+  function keyup(e) { const k = KEYMAP[e.code] || LIFT[e.code]; if (k) keys.delete(k); }
   const hidden = () => (env.document ? env.document.hidden : true);
 
   const on = (t, type, fn, opt) => t.addEventListener(type, fn, opt);
@@ -129,8 +132,8 @@ export function createControls(target, { onTap, onAction, onStick } = {}, env = 
       }
     } catch {}
     const m = Math.hypot(x, y); if (m > 1) { x /= m; y /= m; }
-    return { x, y, turn: null, view };
+    return { x, y, turn: null, lift: clamp(held + (keys.has('up') ? 1 : 0) - (keys.has('down') ? 1 : 0), -1, 1), view };
   }
 
-  return { read, reset };
+  return { read, reset, lift: (v) => { held = v; } };
 }

@@ -18,8 +18,8 @@ test('the controls list names the 3D controls: stick, drag to turn and tilt, pin
   for (const w of ['조이스틱', '끌', '두 손가락', '휠', '땅', '미니맵']) assert.ok(text.includes(w), w);
 });
 
-test('the keys list matches the 3D keyboard (input/controls.js): WASD, E, C, T, Q, R / F, + / −, 1–6, Esc', () => {
-  assert.deepEqual(KEYS.map(([k]) => k), ['W A S D · 방향키', 'E', 'C', 'T', 'Q', 'R · F', '+ · −', '1–6', 'Esc']);
+test('the keys list matches the 3D keyboard (input/controls.js): WASD, E, Space / Shift, C, T, Q, R / F, + / −, 1–6, Esc', () => {
+  assert.deepEqual(KEYS.map(([k]) => k), ['W A S D · 방향키', 'E', 'Space · Shift', 'C', 'T', 'Q', 'R · F', '+ · −', '1–6', 'Esc']);
   const six = KEYS.find(([k]) => k === '1–6')[1];
   assert.equal(six, '걷기 · 자전거 · 자동차 · 슈퍼카 · 느린 비행기 · 비행기');
 });

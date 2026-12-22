@@ -84,13 +84,15 @@ export function createClassPanels(doc, ctx) {
       return out.filter(Boolean);
     }
     const how = () => [...[...'mhtz'].filter((m) => link.has(m)).map((m) => P(HOW[m])), P('이야기를 끝까지 읽으면 퀴즈가 나와요. 퀴즈는 장소마다 한 번만 풀 수 있어요.'), el('ul', { className: 'cls-dots' }, link.extras.filter((k) => EXTRA_HOW[k] && !(('oc'.includes(k)) && !link.on('n'))).map((k) => el('li', {}, EXTRA_HOW[k]))),
-      P('화면 왼쪽을 누른 채 끌면 움직이고, 오른쪽을 끌면 둘러봐요. 땅이나 표지를 누르면 그곳으로 가요. 오른쪽 아래 「탈것」에서 자전거, 자동차, 비행기로 바꿀 수 있어요.')];
+      P('장소 앞을 지나가면 「탐방」 단추가 밝아져요. 누르면 멈춰서 이야기가 열리고, 누르지 않으면 그냥 지나가요.'),
+      P('화면 왼쪽을 누른 채 끌면 움직이고, 오른쪽을 끌면 둘러봐요. 땅이나 표지를 누르면 그곳으로 가요. 비행기는 스틱을 민 쪽으로 돌고, 「내리기」를 누르면 땅에 내려요. 오른쪽 아래 「탈것」에서 자전거, 자동차, 비행기로 바꿀 수 있어요.')];
     function settings() {
       const v = ctx.settings();
       const seg = (k, label, options) => el('div', { className: 'opt-row' }, el('span', { className: 'opt-name', id: 'copt-' + k }, label), el('div', { className: 'seg', role: 'group', 'aria-labelledby': 'copt-' + k, dataset: { cset: k } }, options.map(([value, text]) => el('button', {
         type: 'button', dataset: { value }, 'aria-pressed': String(v[k] === value), onclick: () => { ctx.setting(k, value); refresh(true); d.body.querySelector(`[data-cset="${k}"] [data-value="${value}"]`)?.focus({ preventScroll: true }); } }, text))));
       return [el('div', { className: 'help-sec' }, seg('sound', '효과음', [['on', '켜기'], ['off', '끄기']]), seg('music', '배경음', [['off', '끄기'], ['on', '켜기']]), seg('camera', '카메라', [['tilt', '비스듬히'], ['follow', '뒤따라']]),
-        seg('time', '시간', [['day', '낮'], ['dusk', '노을'], ['night', '밤']]), seg('quality', '화질', [['auto', '자동'], ['high', '높음'], ['medium', '중간'], ['low', '낮음']]), seg('motion', '움직임 효과', [['on', '켜기'], ['off', '줄이기']]))];
+        seg('time', '시간', [['day', '낮'], ['dusk', '노을'], ['night', '밤']]), seg('quality', '화질', [['auto', '자동'], ['high', '높음'], ['medium', '중간'], ['low', '낮음']]), seg('motion', '움직임 효과', [['on', '켜기'], ['off', '줄이기']])),
+        head('지도 자료'), P(doc.getElementById('credit-list')?.textContent || '')];
     }
     function refresh(force = false) {
       if (!d.isOpen) return;

@@ -11,9 +11,11 @@ const TAU = Math.PI * 2;
 
 export const FACTOR = { walk: 1, bike: 2, car: 4, supercar: 8, slowplane: 4, plane: 16, boat: 0 };
 // land: braking rate while a landing descends with the stick released (the jet stops within ~160 m, the slow plane ~50 m)
-const FLIGHT = {
-  slowplane: { accel: 0.75, brake: 0.95, turn: 0.95, altitude: 270, land: 6 },
-  plane: { accel: 0.55, brake: 0.75, turn: 0.65, altitude: 600, land: 8 },
+// accel, brake, land: damp rates; glide: slowing with the stick released; turn: rad/s; altitude: the cruising height above
+// the ground, which 위로 / 아래로 change by `lift` m/s between low and high
+export const FLIGHT = {
+  slowplane: { accel: 1.1, brake: 1.6, glide: 1.1, turn: 1.9, altitude: 270, low: 110, high: 900, lift: 220, land: 6 },
+  plane: { accel: 0.8, brake: 1.5, glide: 1, turn: 1.7, altitude: 600, low: 240, high: 1700, lift: 420, land: 8 },
 };
 const isFlying = m => m === 'slowplane' || m === 'plane';
 const isCar = m => m === 'car' || m === 'supercar';
@@ -39,7 +41,7 @@ export const TOAST = {
 
 export function createPlayer({ x, y, mode = 'walk', movementMode = 'roads', speedSetting = 1 } = {}) {
   return {
-    x, y, h: 0, heading: 0, facing: 0, speed: 0, vx: 0, vy: 0, mode, pending: null, alt: 0, bank: 0, climb: 0, turnRate: 0,
+    x, y, h: 0, heading: 0, facing: 0, speed: 0, vx: 0, vy: 0, mode, pending: null, alt: 0, cruise: null, bank: 0, climb: 0, turnRate: 0,
     phase: 0, moving: false, car: null, hint: null, movementMode, speedSetting,
     route: null, routeKey: null, routeAccess: null, tookOff: false, shore: null, within: false,
   };
@@ -82,7 +84,7 @@ export function setMode(p, mode, s) {
       p.alt = groundH(p, s); p.speed = Math.max(p.speed, 78 * p.speedSetting * FACTOR[mode] * 0.25); p.turnRate = 0;
       p.tookOff = true; p.car = null; p.route = null; p.routeKey = null; p.routeAccess = null;
     }
-    p.mode = mode;
+    p.mode = mode; p.cruise = null;
     return { ok: true };
   }
   if (wasFlying) {   // landing: descend first, switch on touch-down (WaterGuard decides water, here and at touch-down)
@@ -148,23 +150,30 @@ export function stepPlayer(p, input, s, dt) {
       const tx = target[0] - p.x, ty = target[1] - p.y, d = Math.hypot(tx, ty), stop = p.speed * 0.4 + 20;
       if (d >= stop) { ndx = tx / d; ndy = ty / d; nmag = clamp(d / 30, 0.35, 1); } else { nmag = 0; }
     }
-    let steer = 0, throttle = 0;
+    // The plane always turns toward the stick (on the tilted map the stick is a direction, also straight back) and slows
+    // while it does, so it comes about in little room; behind the plane the stick is a wheel: left and right turn, up is
+    // the throttle, down brakes, and a turn alone keeps it flying.
+    let steer = 0, throttle = 0, most = vmax, about = 0;
     const landing = !!p.pending && !manual;   // a landing with the stick released brakes hard and comes straight down
     if (landing) nmag = 0;
-    const h = p.heading, along = ndx * Math.sin(h) - ndy * Math.cos(h), lateral = ndx * Math.cos(h) + ndy * Math.sin(h), angle = Math.atan2(lateral, along);
-    if (manual && input.camMode === 'follow') { steer = clamp(st.ix, -1, 1); throttle = st.iy; }
-    else if (manual) {
-      if (Math.abs(angle) > 1.92) throttle = -nmag;
-      else { steer = clamp(angle / 0.7, -1, 1); throttle = nmag * Math.max(0.3, Math.cos(Math.min(Math.abs(angle), 1.4))); }
+    if (manual && input.camMode === 'follow') {
+      steer = clamp(st.ix * 1.15, -1, 1); throttle = st.iy < -0.3 ? st.iy : Math.max(st.iy, Math.abs(st.ix) * 0.6);
     } else if (nmag > 0) {
-      steer = Math.abs(angle) > 2.6 ? (lateral >= 0 ? 1 : -1) : clamp(angle / 0.7, -1, 1);
-      throttle = nmag * Math.max(0.3, Math.cos(Math.min(Math.abs(angle), 1.4)));
+      const h = p.heading, along = ndx * Math.sin(h) - ndy * Math.cos(h), lateral = ndx * Math.cos(h) + ndy * Math.sin(h), angle = Math.atan2(lateral, along);
+      about = Math.abs(angle);
+      steer = about > 2.6 ? (Math.abs(p.turnRate) > 0.3 ? Math.sign(p.turnRate) : lateral >= 0 ? 1 : -1) : clamp(angle / 0.5, -1, 1);
+      throttle = nmag * Math.max(0.32, Math.cos(Math.min(about, 1.4)));
+      if (!manual) most = Math.hypot(target[0] - p.x, target[1] - p.y) * 1.2;   // a flight to a place slows down to it
     }
     p.turnRate = damp(p.turnRate || 0, steer * V.turn, 10, dt); p.heading = wrapAngle(p.heading + p.turnRate * dt);
     if (landing) p.speed = Math.max(0, damp(p.speed, 0, V.land, dt) - 4 * dt);
-    else if (throttle > 0.01) { const t = vmax * Math.min(1, throttle); p.speed = damp(p.speed, t, p.speed < t ? V.accel : V.brake, dt); }
+    else if (throttle > 0.01) {
+      const t = vmax * Math.min(1, throttle), v = p.speed;
+      p.speed = damp(v, t, v < t ? V.accel : V.brake * (1 + about * 0.6), dt);
+      if (p.speed > most) p.speed = Math.max(most, v - vmax * 1.6 * dt);
+    }
     else if (throttle < -0.01) p.speed = Math.max(0, damp(p.speed, 0, V.brake * (1.5 + 2.5 * -throttle), dt) - 2 * dt);
-    else p.speed = damp(p.speed, 0, V.brake * 0.6, dt);
+    else p.speed = Math.max(0, damp(p.speed, 0, V.glide, dt) - 3 * dt);
     p.vx = Math.sin(p.heading) * p.speed; p.vy = -Math.cos(p.heading) * p.speed;
     p.x += p.vx * dt; p.y += p.vy * dt; clampPos();
     p.hint = null;
@@ -172,8 +181,10 @@ export function stepPlayer(p, input, s, dt) {
     // or to the water surface over water (descentFloor)
     const ground = s.field.renderY(p.x, p.y), ahead = s.field.renderY(p.x + p.vx * 1.5, p.y + p.vy * 1.5);
     const floor = p.pending ? descentFloor(p, s, ground) : ground;
-    const desired = p.pending ? floor : Math.max(ground, ahead) + V.altitude, prev = p.alt;
-    p.alt = damp(p.alt, desired, p.pending ? 1.4 : 0.9, dt);
+    if (p.cruise === null) p.cruise = V.altitude;
+    if (input.lift && !p.pending) p.cruise = clamp(p.cruise + input.lift * V.lift * dt, V.low, V.high);
+    const desired = p.pending ? floor : Math.max(ground, ahead) + p.cruise, prev = p.alt;
+    p.alt = damp(p.alt, desired, p.pending ? 1.4 : input.lift ? 2.4 : 0.9, dt);
     p.alt = Math.max(p.alt, floor + (p.pending ? 0 : 3));
     p.climb = (p.alt - prev) / dt;
     p.bank = damp(p.bank, clamp(-(p.turnRate || 0) * 0.55, -0.75, 0.75), 3, dt);

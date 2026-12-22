@@ -5,7 +5,7 @@ import { createCollider } from '../src/sim/collider.js';
 import { buildRoadGraph } from '../src/sim/roadgraph.js';
 import { WaterGuard } from '#game/water.js';
 import { RoadNavigator } from '#game/navigation.js';
-import { createPlayer, stepPlayer, setMode, waterSurface, speedMax, TOAST, FACING_RATE, WALK_RAMP, QUICK_TURN, QUICK_TURN_RATE, ROAD_ROOM, NEAR } from '../src/sim/player.js';
+import { FLIGHT, createPlayer, stepPlayer, setMode, waterSurface, speedMax, TOAST, FACING_RATE, WALK_RAMP, QUICK_TURN, QUICK_TURN_RATE, ROAD_ROOM, NEAR } from '../src/sim/player.js';
 
 const DT = 1 / 30;
 const ring = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
@@ -262,6 +262,58 @@ test('plane speed equals 78*1.4*16 and altitude holds above ground', () => {
   run(p, input, s, 700);
   assert.ok(Math.abs(p.speed - 78 * 1.4 * 16) < 1, `speed ${p.speed}`);
   assert.ok(p.h > s.field.renderY(p.x, p.y) + 400, `h ${p.h}`);
+});
+
+// the planes answer the stick in both cameras: they always turn toward it (straight back too), in little room, and stop
+// soon after it is let go
+const airborne = (mode, s) => { const p = createPlayer({ x: 0, y: 0, mode: 'walk', movementMode: 'free' }); setMode(p, mode, s); run(p, { x: 0, y: 1, camYaw: 0, camMode: 'tilt', target: null }, s, 150); return p; };
+const openWorld = () => { const s = world(); s.bounds = [-60000, -60000, 60000, 60000]; return s; };
+test('a plane turns toward the stick from any heading on the tilted map, straight back within 3 s', () => {
+  for (const mode of ['slowplane', 'plane']) for (const [x, y, want] of [[1, 0, Math.PI / 2], [-1, 0, -Math.PI / 2], [0, -1, Math.PI], [0.7, -0.7, 3 * Math.PI / 4]]) {
+    const s = openWorld(), p = airborne(mode, s), from = [p.x, p.y];
+    assert.ok(Math.abs(p.heading) < 0.01 && p.speed > 200, `${mode} flies north first (${p.speed})`);
+    let wide = 0;
+    for (let i = 0; i < 90; i++) { stepPlayer(p, { x, y, camYaw: 0, camMode: 'tilt', target: null }, s, DT); wide = Math.max(wide, Math.hypot(p.x - from[0], p.y - from[1])); }
+    const off = Math.abs(Math.atan2(Math.sin(p.heading - want), Math.cos(p.heading - want)));
+    assert.ok(off < 0.1, `${mode} to ${x},${y}: ${off.toFixed(2)} rad off after 3 s`);
+    assert.ok(p.speed > 40, `${mode} keeps flying: ${p.speed}`);
+    assert.ok(wide < (mode === 'plane' ? 3200 : 800), `${mode} turned within ${wide.toFixed(0)} m`);
+  }
+});
+test('behind the plane the stick is a wheel: left and right turn without losing the air, down brakes', () => {
+  for (const mode of ['slowplane', 'plane']) {
+    const s = openWorld(), p = airborne(mode, s), vmax = p.speed;
+    run(p, { x: 1, y: 0, camYaw: 0, camMode: 'follow', target: null }, s, 60);
+    assert.ok(Math.abs(p.turnRate) > 1.4, `${mode} turns: ${p.turnRate}`);
+    assert.ok(p.speed > vmax * 0.4, `${mode} flies on through the turn: ${p.speed}`);
+    run(p, { x: 0, y: -1, camYaw: 0, camMode: 'follow', target: null }, s, 60);
+    assert.ok(p.speed < vmax * 0.02, `${mode} braked: ${p.speed}`);
+  }
+});
+test('a plane slows to a stop after the stick is let go, and 위로 / 아래로 change its height within limits', () => {
+  for (const [mode, reach] of [['slowplane', 320], ['plane', 1300]]) {
+    const s = openWorld(), p = airborne(mode, s), at = [p.x, p.y], none = { x: 0, y: 0, camYaw: 0, camMode: 'tilt', target: null };
+    run(p, none, s, 240);
+    assert.equal(p.speed, 0, mode); assert.ok(Math.hypot(p.x - at[0], p.y - at[1]) < reach, `${mode} glided ${Math.hypot(p.x - at[0], p.y - at[1]).toFixed(0)} m`);
+    const ground = s.field.renderY(p.x, p.y), high = p.alt;
+    run(p, { ...none, lift: 1 }, s, 60); const up = p.alt;
+    assert.ok(up > high + 150, `${mode} up: ${high.toFixed(0)} -> ${up.toFixed(0)}`);
+    run(p, none, s, 90); assert.ok(Math.abs(p.alt - ground - p.cruise) < 30, `${mode} holds the new height`);
+    run(p, { ...none, lift: -1 }, s, 400);
+    assert.ok(p.alt - ground >= FLIGHT[mode].low - 1 && p.alt - ground < FLIGHT[mode].low + 20, `${mode} lowest: ${(p.alt - ground).toFixed(0)}`);
+    run(p, { ...none, lift: 1 }, s, 400);
+    assert.ok(p.alt - ground <= FLIGHT[mode].high + 1, `${mode} highest: ${(p.alt - ground).toFixed(0)}`);
+  }
+});
+test('a flight to a place slows down to it and ends over it, from any side', () => {
+  for (const mode of ['slowplane', 'plane']) for (const goal of [[0, 9000], [7000, -2000], [-600, 300]]) {
+    const s = openWorld(), p = airborne(mode, s);
+    let d = Infinity, i = 0;
+    for (; i < 1500; i++) { stepPlayer(p, { x: 0, y: 0, camYaw: 0, camMode: 'tilt', target: goal }, s, DT); d = Math.hypot(goal[0] - p.x, goal[1] - p.y); if (d < p.speed * 0.4 + 20) break; }
+    assert.ok(i < 1500, `${mode} to ${goal} arrives`);
+    run(p, { x: 0, y: 0, camYaw: 0, camMode: 'tilt', target: null }, s, 120);
+    assert.ok(Math.hypot(goal[0] - p.x, goal[1] - p.y) < 120, `${mode} to ${goal}: stops ${Math.hypot(goal[0] - p.x, goal[1] - p.y).toFixed(0)} m off`);
+  }
 });
 
 test('boat is left alone', () => {

@@ -179,3 +179,16 @@ test('a resting right-half finger does not stop a left-zone tap; a moved remaini
   fire(target, 'pointerdown', touch(4, 700, 200)); t += 80; fire(target, 'pointerup', touch(4, 700, 200));
   assert.equal(calls.taps.length, 1, 'and the right one');
 });
+
+test('a plane\'s height: Space up, Shift down, the screen buttons held; Space on a focused button stays the button\'s own', () => {
+  const { env, fire, c } = setup();
+  assert.equal(c.read().lift, 0);
+  fire(env, 'keydown', { code: 'Space', target: { tagName: 'CANVAS' } }); assert.equal(c.read().lift, 1);
+  fire(env, 'keyup', { code: 'Space' }); assert.equal(c.read().lift, 0);
+  fire(env, 'keydown', { code: 'ShiftLeft', target: { tagName: 'CANVAS' } }); assert.equal(c.read().lift, -1);
+  fire(env, 'keyup', { code: 'ShiftLeft' });
+  fire(env, 'keydown', { code: 'Space', target: { tagName: 'BUTTON' } }); assert.equal(c.read().lift, 0);
+  c.lift(1); assert.equal(c.read().lift, 1);
+  fire(env, 'keydown', { code: 'Space', target: { tagName: 'CANVAS' } }); assert.equal(c.read().lift, 1, 'no faster with both');
+  c.reset(); assert.equal(c.read().lift, 0);
+});

@@ -1,9 +1,11 @@
 // Travel targets (pure: no DOM, no three.js): where the explorer is heading and why, ported from the 2D game's
 // world.js walkTo / navigate / boardFerry and the step's encounter rule (app2d/world.js l.80-83, 94-104; P24 widened).
 // A trip is one of
-//   a ground tap   {target}                         every place entered on the way opens (2D: no routePlace)
-//   a guided trip  {target, place}                  찾아가기, 길 안내, a mission's 출발 or a pin (ctl.goTo): only its own
-//                                                    place opens on the way, the others stay held (2D routePlace); at
+// Nothing passed on the way ever stops the explorer: it only lights up the 탐방 button, which opens it (3D: the 2D opened
+// every place entered).
+//   a ground tap   {target}                         nothing opens
+//   a guided trip  {target, place}                  찾아가기, 길 안내, a mission's 출발 or a pin (ctl.goTo): its own
+//                                                    place opens, the one the child asked to go to (2D routePlace); at
 //                                                    the route end the place opens when it is in reach or the explorer
 //                                                    stands on the road's access point (2D routeAccess)
 //   the ferry      {target: 남당항's pier, ferry}   nothing opens on the way; the ferry dialog opens at the pier
@@ -67,12 +69,13 @@ export function tripEnded(t, p, events = []) {
  *   flying      in the air (arrivals never fire there)
  *   reach(place) -> bool   the place can be visited from here (main.js reachable: 2D canVisit, car reach, wall contact)
  *   nearPier    standing near 남당항's pier (the ferry dialog can open)
- * -> {open: the places to open as physical arrivals, hold: hold the places in reach before (a route-end visit, 2D
- *     openPlace), ferry: open the ferry dialog, note: a toast or null, ended: the trip is over (tidy the route)}
+ * -> {open: the place to open as a physical arrival ([] or [place]), pass: the places passed (they sparkle, 탐방 lights
+ *     up), hold: hold the places in reach before (a route-end visit, 2D openPlace), ferry: open the ferry dialog, note:
+ *     a toast or null, ended: the trip is over (tidy the route)}
  */
 export function tripStep(t, { entered = [], ended = false, at = [0, 0], access = null, flying = false, reach = () => false, nearPier = false } = {}) {
-  const out = { open: [], hold: false, ferry: false, note: null, ended: false };
-  if (!t.target) { out.open = entered; return out; }
+  const out = { open: [], pass: entered, hold: false, ferry: false, note: null, ended: false };
+  if (!t.target) return out;
   if (access && t.place) t.access = [access[0], access[1]];
   if (t.ferry) {
     if (!ended) return out;
@@ -82,15 +85,14 @@ export function tripStep(t, { entered = [], ended = false, at = [0, 0], access =
   }
   if (t.place) {
     const hit = entered.find((p) => p.id === t.place.id);
-    if (hit) { endTrip(t); out.open = [hit]; out.ended = true; return out; }
-    if (!ended) return out;   // the places passed on the way stay held
+    if (hit) { endTrip(t); out.open = [hit]; out.pass = entered.filter((p) => p !== hit); out.ended = true; return out; }
+    if (!ended) return out;
     const { place, access: a } = endTrip(t);
     out.ended = true;
     if (flying) out.note = landHint(place);
     else if (reach(place) || (a && Math.hypot(at[0] - a[0], at[1] - a[1]) < AT_ACCESS)) { out.open = [place]; out.hold = true; }
     return out;
   }
-  out.open = entered;
   if (ended) { endTrip(t); out.ended = true; }
   return out;
 }

@@ -63,6 +63,14 @@ export function createHud(doc, handlers = {}, { storage } = {}) {
   $('npc-talk').onclick = call('onTalk');
   $('ferry-btn').onclick = call('onFerry');
   $('visit-btn').onclick = call('onVisit');
+  // a plane's 위로 / 아래로: held down like a key (a press of Enter or Space on them lasts while the key is down)
+  for (const [id, v] of [['fly-up', 1], ['fly-down', -1]]) {
+    const b = $(id), go = (on) => () => { b.classList.toggle('on', !!on); handlers.onLift?.(on ? v : 0); };
+    b.addEventListener('pointerdown', (e) => { try { b.setPointerCapture(e.pointerId); } catch { /* not captured */ } go(true)(); });
+    for (const e of ['pointerup', 'pointercancel', 'lostpointercapture', 'blur', 'keyup']) b.addEventListener(e, go(false));
+    b.addEventListener('keydown', (e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); go(true)(); } });
+    b.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
   $('mission-go').onclick = () => { handlers.onGuide?.(mission?.target?.id); if (layoutKey !== 'desktop') setExpanded(false); };
   $('reload').onclick = call('onReload');
 
@@ -128,12 +136,6 @@ export function createHud(doc, handlers = {}, { storage } = {}) {
       if (fitCanvas($('speedo-canvas'))) gauge.reset();
       syncMissionEdge();
     },
-    // wide mouse screens keep the credit open in the bottom-left corner; touch and narrow screens dock its toggle
-    placeCredit(wide) {
-      const credit = $('credit');
-      if (wide) $('fps').before(credit); else $('credit-dock').append(credit);
-      credit.open = !!wide;
-    },
 
     setMode(m, pending = null) {
       const shown = pending || m;
@@ -153,7 +155,6 @@ export function createHud(doc, handlers = {}, { storage } = {}) {
       $('cam-btn').classList.toggle('follow', m === 'follow');
       $('cam-btn').setAttribute('aria-label', `카메라 바꾸기, 지금은 ${CAMERA_LABEL[m] || m}`);
     },
-    setFps(fps) { text($('fps'), fps ? fps + ' fps' : ''); },
     setWhere(where) { text($('where'), where); },
     setStats({ coins, found, total }) {
       text($('coins'), String(coins)); text($('found'), String(found)); text($('found-total'), String(total));
@@ -180,9 +181,11 @@ export function createHud(doc, handlers = {}, { storage } = {}) {
     // the voyage chip (2D #voyage-status): its label while the boat sails, null when it lands
     setVoyage(label) { const el = $('voyage-status'); text(el, label || ''); el.hidden = !label; },
 
-    // npc: {name} | null, ferry: 'out' | 'back' | null, car: boolean (turn buttons), visit: place in reach | null
+    // npc: {name} | null, ferry: 'out' | 'back' | null, car: boolean (turn buttons), fly: boolean (위로 / 아래로, and the
+    // main button gets the plane down: 내리기), visit: the place 탐방 opens (in reach or just passed) | null
     setActions(next) {
-      if (next.npc === actions.npc && next.ferry === actions.ferry && next.car === actions.car && next.visit === actions.visit) return;
+      if (next.npc === actions.npc && next.ferry === actions.ferry && next.car === actions.car && next.visit === actions.visit && next.fly === actions.fly) return;
+      const lit = next.visit && next.visit !== actions.visit;
       actions = { ...next };
       const talk = $('npc-talk');
       talk.hidden = !next.npc;
@@ -191,9 +194,14 @@ export function createHud(doc, handlers = {}, { storage } = {}) {
       ferry.hidden = !next.ferry;
       if (next.ferry) text(ferry, FERRY_LABEL[next.ferry]);
       $('turn-left').hidden = $('turn-right').hidden = !next.car;
-      const visit = $('visit-btn'), l = next.visit ? `${next.visit.name} 탐방하기 (E)` : '탐방하기: 장소 가까이에서 (E)';
-      visit.classList.toggle('dim', !next.visit);
-      visit.setAttribute('aria-disabled', String(!next.visit));
+      $('fly-up').hidden = $('fly-down').hidden = !next.fly;
+      const visit = $('visit-btn'), l = next.fly ? '내리기 (E)' : next.visit ? `${next.visit.name} 탐방하기 (E)` : '탐방하기: 장소 가까이에서 (E)';
+      text(visit.firstElementChild, next.fly ? '내리기' : '탐방');
+      visit.classList.toggle('dim', !next.visit && !next.fly);
+      if (lit) { visit.classList.remove('lit'); void visit.offsetWidth; visit.classList.add('lit'); } else if (!next.visit) visit.classList.remove('lit');
+      visit.setAttribute('aria-disabled', String(!next.visit && !next.fly));
+      const tag = $('visit-tag');
+      tag.hidden = !next.visit; if (next.visit) text(tag, next.visit.short || next.visit.name);
       visit.setAttribute('aria-label', l); visit.title = l;
     },
 

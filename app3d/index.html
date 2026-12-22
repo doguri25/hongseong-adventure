@@ -24,7 +24,6 @@
       <button class="chip found-chip" id="found-btn" type="button" title="발견 수첩" aria-label="발견 0 / 223, 발견 수첩 열기"><span>발견 <strong id="found">0</strong> / <span id="found-total">223</span></span><span class="gauge" aria-hidden="true"><i id="found-bar"></i></span></button>
     </div>
   </header>
-  <div class="credit-dock" id="credit-dock"></div>
 
   <!-- top centre: today's mission (pokju objective card); the head folds the card on phones (hongseong-hud-v1) -->
   <section class="mission chip" id="mission" aria-label="오늘의 탐방 미션">
@@ -49,25 +48,18 @@
     <button id="tilt-down" type="button" title="옆에서 보기 (F)" aria-label="옆에서 보기"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 10 6 6 6-6"/></svg></button>
   </div>
 
-  <!-- bottom left (wide mouse screens): hint and the map credit; touch screens dock the credit under the chips -->
-  <div class="corner">
-    <p class="hint"><span class="hint-touch">왼쪽을 누른 채 끌면 움직여요 · 오른쪽을 끌면 돌리고 기울여요 · 땅을 누르면 그곳으로 가요</span><span class="hint-mouse">WASD·화살표로 움직여요 · 끌면 돌리고 기울여요 · 휠로 확대 · 땅을 누르면 그곳으로 가요</span></p>
-    <details class="credit panel" id="credit">
-      <summary aria-label="지도 자료 안내">ⓘ 지도 자료</summary>
-      <p class="lead">실제 고도·도로·물길·건물·장소 좌표 위에 만든 3D 지도예요. 논밭 무늬, 나무, 가로등과 갈산·서부·결성 쪽 집처럼 자료가 없는 곳의 건물은 분위기를 위한 장식이에요.</p>
-      <p class="attrib" id="credit-list">지도 © OpenStreetMap 기여자(ODbL) · 건물 윤곽 일부 East Asian Buildings(Shi 외, CC BY 4.0, Overture Maps 배포본을 가공) · 지형 Terrain Tiles(Mapzen · USGS SRTM·GMTED2010 · NOAA ETOPO1) · 행정 경계 통계청 SGIS 가공(vuski/admdongkor, CC BY 4.0)</p>
-    </details>
-    <span id="fps" aria-hidden="true"></span>
-  </div>
-
-  <!-- bottom right (pokju speed gauge and skill buttons): 탐방 (E), 대화 near an NPC, 탈것 picker; car turns, ferry -->
+  <!-- bottom right (pokju speed gauge and skill buttons): 탐방 (E; 내리기 in a plane), 대화 near an NPC, 탈것 picker; car
+       turns, a plane's 위로 / 아래로, the ferry, and the name of the place 탐방 would open -->
   <div class="hud-br">
     <div class="acts-extra">
       <button class="act turn" id="turn-left" type="button" hidden title="다음 갈림길에서 좌회전" aria-label="다음 갈림길에서 좌회전">← 좌회전</button>
       <button class="act turn" id="turn-right" type="button" hidden title="다음 갈림길에서 우회전" aria-label="다음 갈림길에서 우회전">우회전 →</button>
+      <button class="act turn fly" id="fly-up" type="button" hidden title="위로 (Space)" aria-label="위로 날기">▲ 위로</button>
+      <button class="act turn fly" id="fly-down" type="button" hidden title="아래로 (Shift)" aria-label="아래로 날기">▼ 아래로</button>
       <button class="act" id="ferry-btn" type="button" hidden>배 타기</button>
       <div id="turn-hint" class="chip" hidden role="status"></div>
       <div id="voyage-status" class="chip" hidden role="status"></div>
+      <div id="visit-tag" class="chip" hidden></div>
     </div>
     <div class="acts">
       <div class="speedo chip" id="speedo" aria-hidden="true"><canvas id="speedo-canvas" width="0" height="0"></canvas><b id="speed-num">0</b><small id="speed-factor">×1</small></div>
@@ -173,6 +165,18 @@
           <p class="note">땅 그림 해상도는 다시 불러오면 바뀌어요.</p>
           <div class="opt-row"><span class="opt-name" id="opt-camera">카메라</span><div class="seg" role="group" aria-labelledby="opt-camera" data-setting="camera"><button type="button" data-value="tilt">비스듬히</button><button type="button" data-value="follow">뒤따라</button></div></div>
           <div class="opt-row"><span class="opt-name" id="opt-time">시간</span><div class="seg" role="group" aria-labelledby="opt-time" data-setting="time"><button type="button" data-value="day">낮</button><button type="button" data-value="dusk">노을</button><button type="button" data-value="night">밤</button></div></div>
+          <h3>조작 방법</h3>
+          <ul class="how" id="how-list">
+            <li><b>움직이기</b> 화면 왼쪽을 누른 채 끌거나 방향키·WASD를 눌러요. 땅을 누르면 그곳으로 가요.</li>
+            <li><b>탐방하기</b> 장소 앞을 지나가면 <b>탐방</b> 단추가 밝아져요. 단추나 E 키를 눌러야 멈춰서 안내가 열려요.</li>
+            <li><b>비행기</b> 스틱을 민 쪽으로 돌아요. <b>위로·아래로</b>(Space·Shift)로 높이를 바꾸고 <b>내리기</b>로 내려요.</li>
+            <li><b>둘러보기</b> 화면 오른쪽을 끌면 돌리고 기울여요. 두 손가락이나 휠로 확대해요.</li>
+          </ul>
+          <h3>지도 자료</h3>
+          <div class="credit" id="credit">
+            <p class="note">실제 고도·도로·물길·건물·장소 좌표 위에 만든 3D 지도예요. 논밭 무늬, 나무, 가로등과 갈산·서부·결성 쪽 집처럼 자료가 없는 곳의 건물은 분위기를 위한 장식이에요.</p>
+            <p class="attrib" id="credit-list">지도 © OpenStreetMap 기여자(ODbL) · 건물 윤곽 일부 East Asian Buildings(Shi 외, CC BY 4.0, Overture Maps 배포본을 가공) · 지형 Terrain Tiles(Mapzen · USGS SRTM·GMTED2010 · NOAA ETOPO1) · 행정 경계 통계청 SGIS 가공(vuski/admdongkor, CC BY 4.0)</p>
+          </div>
           <!-- each row opens its dialog (ctl.open(kind, {section})): 자료 출처 is the help at its sources tab (P26).
                가벼운 2D로 열기 remembers the 2D on this device (hongseong-view-v1) and opens it; the frozen 2D has no way back,
                so the note beside it gives a teacher the 3D's address with ?view=3d (menu.js fills in the address) -->
@@ -206,7 +210,7 @@
     </aside>
   </div>
 
-  <div id="loading"><div>홍성군을 3D로 짓고 있어요<p id="loading-step">지도 자료를 받는 중</p><div id="loading-bar"><i></i></div></div></div>
+  <div id="loading"><div>홍성군을 3D로 짓고 있어요<p id="loading-step">지도 자료를 받는 중</p><div id="loading-bar"><i></i></div><small id="loading-credit">지도 © OpenStreetMap 기여자</small></div></div>
   <div id="lost" hidden><div>그래픽이 잠시 멈췄어요<p>기기가 3D 화면을 쉬게 했어요. 다시 불러오면 화질을 낮춰서 시작해요.</p><button id="reload">다시 불러오기</button></div></div>
   <!-- the 3D cannot start (no WebGL2 after ?view=3d, or the game did not arrive): the way out is the light 2D, a plain
        link that is not remembered, so a passing failure (offline) does not keep this device on the 2D -->

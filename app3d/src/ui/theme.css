@@ -177,9 +177,9 @@ html.q-low .panel, html.q-low .dialog { background-color: rgba(12, 14, 28, .96);
    Live variables (hud.js keeps them current): --tl-b and --mission-b, the bottom edges in px of the top-left chips and
    of the mission card. */
 #app { --tl-b: 104px; --mission-b: 190px; --map: 148px; }
-.hud-tl, .credit-dock, .corner, .hud-br { position: absolute; z-index: var(--z-hud); pointer-events: none; }
-.hud-tl button, .credit-dock > *, .corner > .credit, .hud-br button, .mission, .minimap, .cam-pad { pointer-events: auto; }
-.chip.where-chip, .stats .chip, .speedo, #turn-hint { pointer-events: none; }
+.hud-tl, .hud-br { position: absolute; z-index: var(--z-hud); pointer-events: none; }
+.hud-tl button, .hud-br button, .mission, .minimap, .cam-pad { pointer-events: auto; }
+.chip.where-chip, .stats .chip, .speedo, #turn-hint, #visit-tag { pointer-events: none; }
 
 .hud-tl { top: calc(8px + var(--safe-t)); left: calc(12px + var(--safe-l)); display: flex; flex-direction: column; align-items: flex-start; gap: 6px; max-width: min(320px, calc(50vw - 150px)); }
 .hud-row { display: flex; gap: 6px; align-items: center; min-width: 0; max-width: 100%; }
@@ -200,9 +200,6 @@ html.q-low .panel, html.q-low .dialog { background-color: rgba(12, 14, 28, .96);
 #found-btn { pointer-events: auto; justify-content: center; min-height: 44px; min-width: 44px; text-align: left; }
 #found-btn:hover { background-color: var(--accent-soft); }
 
-/* the map credit on touch / narrow screens: under the chips (under the mission card on a phone held upright) */
-.credit-dock { top: calc(var(--tl-b) + 8px); left: calc(12px + var(--safe-l)); max-width: min(340px, calc(58vw - 24px)); }
-.credit-dock:empty { display: none; }
 
 /* ---- mission card (pokju .chip.obj): the head is the fold toggle, the body has the sentence, bonus badge and 길 안내 ---- */
 .mission { position: absolute; z-index: var(--z-hud); top: calc(8px + var(--safe-t)); left: 50%; transform: translateX(-50%); width: clamp(260px, calc(100vw - 664px), 400px); padding: 2px 8px 8px; border-radius: var(--r-panel); background-color: rgba(10, 12, 26, .72); }
@@ -246,6 +243,11 @@ html.q-low .panel, html.q-low .dialog { background-color: rgba(12, 14, 28, .96);
 .act { min-height: 44px; padding: 8px 18px; border: 0; border-radius: 22px; background: var(--grad); color: #fff; font-size: 15px; font-weight: 700; box-shadow: 0 6px 22px rgba(138, 92, 255, .45); white-space: nowrap; text-shadow: 0 1px 2px rgba(0, 0, 0, .55), 0 0 10px rgba(30, 10, 80, .35); }
 .act:hover { filter: brightness(1.12); }
 .act.turn { min-width: 52px; padding: 8px 14px; background-color: var(--chip-strong); background-image: var(--sheen); border: 1px solid var(--line); box-shadow: 0 6px 18px rgba(0, 0, 0, .4); text-shadow: none; }
+/* a plane's height: pressed and held */
+.act.fly { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; min-width: 76px; min-height: 52px; border-radius: 26px; }
+.act.fly.on { background-image: var(--grad); border-color: transparent; }
+/* the place 탐방 opens */
+#visit-tag { flex-basis: auto; max-width: 240px; padding: 7px 14px; font-size: 15px; font-weight: 700; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-color: rgba(34, 225, 255, .6); }
 #turn-hint { padding: 8px 14px; font-size: 15px; font-weight: 700; color: var(--cyan); white-space: nowrap; }
 
 .acts { position: relative; display: grid; grid-template-columns: auto auto; grid-template-areas: "speedo vehicle" "talk visit"; gap: 10px 12px; align-items: center; justify-items: center; }
@@ -268,6 +270,9 @@ html.q-low .panel, html.q-low .dialog { background-color: rgba(12, 14, 28, .96);
 #vehicle-btn[aria-expanded="true"] { background-color: #2b2160; }
 .skill.main { --ring: #22e1ff; width: 92px; height: 92px; background: var(--grad); box-shadow: 0 8px 28px rgba(138, 92, 255, .55); }
 .skill.main .lbl { font-size: 23px; text-shadow: 0 1px 2px rgba(0, 0, 0, .55), 0 0 12px rgba(30, 10, 80, .4); }
+.skill.main.lit { animation: visit-lit .5s cubic-bezier(.2, .9, .3, 1.3) 2; }
+@keyframes visit-lit { 0%, 100% { transform: scale(1); } 45% { transform: scale(1.13); box-shadow: 0 0 0 8px rgba(34, 225, 255, .28), 0 8px 34px rgba(34, 225, 255, .75); } }
+html.reduce-motion .skill.main.lit { animation: none; }
 .skill.main small { color: rgba(255, 255, 255, .9); text-shadow: 0 1px 2px rgba(0, 0, 0, .5); }
 .skill.main.dim { --ring: rgba(255, 255, 255, .22); background-color: var(--chip-strong); background-image: var(--sheen); box-shadow: 0 8px 26px rgba(0, 0, 0, .4); }
 .skill.main.dim::before { filter: none; }
@@ -308,24 +313,10 @@ html.q-low .panel, html.q-low .dialog { background-color: rgba(12, 14, 28, .96);
 html.reduce-motion .notice.show, html.reduce-motion .notice.docked.show { animation-name: notice-still; }
 html.reduce-motion .mission .dots i.active { animation: none; }
 
-/* ---- bottom-left corner on wide mouse screens: hint and the open map credit ---- */
-.corner { left: calc(12px + var(--safe-l)); bottom: calc(12px + var(--safe-b)); display: flex; flex-direction: column; align-items: flex-start; gap: 8px; max-width: min(560px, calc(100vw - 520px)); }
-.hint { margin: 0; font-size: 15px; color: #fff; text-shadow: 0 1px 4px #000c; line-height: 1.45; pointer-events: none; word-break: keep-all; }
-@media (pointer: coarse) { .hint-mouse { display: none; } #fps { display: none; } }
-@media not (pointer: coarse) { .hint-touch { display: none; } }
-.credit { font-size: 15px; line-height: 1.5; color: var(--chip-sub); padding: 0; border-radius: 14px; }
-.credit summary { list-style: none; cursor: pointer; min-height: 44px; min-width: 44px; display: flex; align-items: center; gap: 6px; padding: 6px 12px; font-weight: 700; color: var(--cyan); }
-.credit summary::-webkit-details-marker { display: none; }
-.credit p { margin: 0; padding: 0 12px 8px; }
-.credit p.lead { color: var(--chip-fg); font-size: 15px; padding-top: 8px; }
-.credit p.attrib { font-size: 13px; }   /* the OSM / Terrain Tiles credit itself may stay small; the sentence above is 15 px */
-.corner .credit summary { display: none; }   /* docked at the corner only on wide mouse screens, where it stays open */
-.credit-dock .credit p.lead { padding-top: 0; }
-#fps { font-size: 13px; color: var(--chip-sub); font-variant-numeric: tabular-nums; text-shadow: 0 1px 3px #000a; }
-
 /* ---- full-screen overlays ---- */
 #loading, #lost, #fatal { position: absolute; inset: 0; display: grid; place-items: center; background: var(--page); color: #fff; font-family: var(--display); font-size: 22px; z-index: var(--z-overlay); text-align: center; padding-inline: calc(16px + var(--safe-l)) calc(16px + var(--safe-r)); }
 #loading p, #lost p, #fatal p { margin: 10px auto 0; font-family: var(--body); font-size: 15px; color: var(--chip-sub); max-width: 420px; line-height: 1.5; word-break: keep-all; }
+#loading-credit { display: block; margin-top: 22px; font-family: var(--body); font-size: 13px; color: var(--chip-sub); }
 #loading-bar { width: min(280px, 70vw); height: 6px; margin: 14px auto 0; border-radius: 3px; background: var(--track); overflow: hidden; }
 #loading-bar i { display: block; height: 100%; width: 0; background: var(--grad); transition: width .2s; }
 #lost button, #fatal a { margin-top: 16px; border: 0; border-radius: 22px; min-height: 44px; padding: 10px 20px; background: var(--grad); color: #fff; font-weight: 700; }
@@ -342,7 +333,6 @@ html.reduce-motion .mission .dots i.active { animation: none; }
   .mission { top: calc(max(var(--tl-b), 8px + var(--safe-t) + var(--map)) + 8px); left: calc(12px + var(--safe-l)); right: calc(12px + var(--safe-r)); width: auto; transform: none; }
   .mission-head { min-height: 50px; padding: 5px 4px 3px; }
   #mission-title { font-size: 19px; }
-  .credit-dock { top: calc(var(--mission-b) + 10px); max-width: calc(100vw - 24px - 92px - 22px - var(--safe-l) - var(--safe-r)); }
   .cam-pad { top: calc(var(--mission-b) + 10px); right: calc(12px + var(--safe-r)); display: grid; grid-template-columns: repeat(2, 44px); border-radius: 22px; }
   .acts { gap: 8px 10px; }
   .speedo { width: 100px; height: 100px; }
@@ -353,7 +343,6 @@ html.reduce-motion .mission .dots i.active { animation: none; }
   .skill.main .lbl { font-size: 21px; }
   .travel { right: 0; bottom: calc(100% + 10px); padding: 5px; }
   .travel button { min-width: 62px; }   /* three across stay right of the stick zone at 390 px */
-  .hint { display: none; }
   .notice b { font-size: 54px; }
   .notice span { font-size: 16px; }
   .dialog h2 { font-size: 21px; }
@@ -384,7 +373,6 @@ html.reduce-motion .mission .dots i.active { animation: none; }
   .travel button { min-width: 70px; min-height: 56px; padding: 4px 4px 3px; gap: 1px; }
   .travel button svg { width: 20px; height: 20px; }
   .travel button span { white-space: nowrap; max-width: none; }
-  .hint { display: none; }
   .notice { top: 46%; }
   .notice b { font-size: 44px; }
   .notice span { font-size: 15px; margin-top: 6px; }
@@ -440,7 +428,7 @@ html.reduce-motion .mission .dots i.active { animation: none; }
 /* ---- the title and menu (pokju #menu): a glass panel on the left over the world (which keeps rendering behind at
    <= 10 fps), a bottom sheet on a phone held upright. Brand row with the coins, tabs, one scrolling pane, the primary
    button in the foot. The scrim only darkens the left so the county stays in view ---- */
-#app.menu-open :is(.hud-tl, .credit-dock, .mission, .minimap, .cam-pad, .corner, .hud-br, #toast) { visibility: hidden; }
+#app.menu-open :is(.hud-tl, .mission, .minimap, .cam-pad, .hud-br, #toast) { visibility: hidden; }
 /* an audio or voice error (main.js soundError) comes from a press, often inside a dialog: above every scrim (M4) */
 #toast.over { z-index: var(--z-notice); }
 #app.menu-open #toast.over { visibility: visible; }
@@ -457,6 +445,9 @@ html.reduce-motion .mission .dots i.active { animation: none; }
 .menu .lead, .menu .note, .menu .status { font-size: 15px; line-height: 1.55; color: var(--chip-fg); word-break: keep-all; }
 .menu .note { color: var(--chip-sub); }
 .menu .lead strong { color: var(--warn); }
+.menu .how { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; font-size: 15px; line-height: 1.55; color: var(--chip-fg); }
+.menu .how b { color: var(--cyan); font-weight: 700; }
+.menu .credit .attrib { margin-top: 6px; font-size: 13px; line-height: 1.5; color: var(--chip-sub); }   /* the licences' own lines may stay small */
 .menu .status:empty { display: none; }
 .menu .status { color: var(--cyan); font-weight: 700; }
 .menu .status.warn { color: var(--warn); }

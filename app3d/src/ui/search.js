@@ -14,7 +14,7 @@ import { symbolKey, symbolFor } from '#game/place-icons.js';
 // app2d/game.js PLACE_FILTERS (not exported there)
 export const PLACE_FILTERS = [['all', '전체'], ['government', '관공서'], ['post', '우체국'], ['bank', '은행'], ['school', '초·중·고·대학교'], ['mart', '마트'], ['shop', '일상 가게'], ['heritage', '역사 유적'], ['museum', '박물관·미술관'], ['festival', '축제·행사'], ['market', '시장'], ['specialty', '특산물·먹거리'], ['cafe', '카페'], ['nature', '공원·자연'], ['mapStories', '관광지도 이야기']];
 const SCHOOLS = ['elementary', 'middle', 'high', 'university'], MUSEUMS = ['museum', 'gallery'];
-const NEAR_LEAD = '가까운 장소부터 보여요. 장소를 고르면 지금 위치에서 이동해요. 원에 들어가면 안내가 열려요. ‘관광지도 이야기’에는 위치를 더 확인하고 있는 장소도 있어요.';
+const NEAR_LEAD = '가까운 장소부터 보여요. 장소를 고르면 지금 위치에서 이동해요. 도착하면 안내가 열려요. ‘관광지도 이야기’에는 위치를 더 확인하고 있는 장소도 있어요.';
 const SEARCH_LEAD = '장소 이름 일부나 초성을 입력하면 자동완성 목록이 나와요.';
 const SVG = 'http://www.w3.org/2000/svg';
 const QUIET = { play() {} };

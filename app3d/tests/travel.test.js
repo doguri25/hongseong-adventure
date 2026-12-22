@@ -50,24 +50,25 @@ test('pass-by: a guided trip opens only its own place; the places passed on the 
   const t = createTravel();
   startTrip(t, school.point, { place: school });
   let r = tripStep(t, { entered: [shop, park], at: [600, 1000] });
-  assert.deepEqual(r.open, []);
+  assert.deepEqual([r.open, r.pass], [[], [shop, park]]);
   assert.equal(r.ended, false);
   assert.equal(t.place, school, 'still heading for the school');
   r = tripStep(t, { entered: [park, school], at: [960, 1000] });
-  assert.deepEqual(r.open, [school], 'the route place opens, even with another place in the same step');
+  assert.deepEqual([r.open, r.pass], [[school], [park]], 'the route place opens, even with another place in the same step');
   assert.equal(r.hold, false, 'arrivals() already held it');
   assert.equal(r.ended, true);
   assert.equal(t.target, null);
 });
 
-test('a ground tap (no place) opens every place entered, as before', () => {
+test('walking past opens nothing, with a tapped point or without one: the places are only passed, 탐방 opens them', () => {
   const t = createTravel();
   startTrip(t, [2000, 1000]);
   const r = tripStep(t, { entered: [shop, park], at: [600, 1000] });
-  assert.deepEqual(r.open, [shop, park]);
+  assert.deepEqual([r.open, r.pass], [[], [shop, park]]);
   assert.equal(r.ended, false);
   const none = createTravel();
-  assert.deepEqual(tripStep(none, { entered: [shop], at: [0, 0] }).open, [shop], 'no trip at all: arrivals open');
+  const free = tripStep(none, { entered: [shop], at: [0, 0] });
+  assert.deepEqual([free.open, free.pass], [[], [shop]], 'no trip at all');
   startTrip(t, [2000, 1000]);
   const end = tripStep(t, { entered: [], ended: true, at: [1995, 1000] });
   assert.deepEqual(end.open, []);
