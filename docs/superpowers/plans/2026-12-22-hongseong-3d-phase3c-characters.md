@@ -22,7 +22,7 @@
 
 ## Global Constraints
 - Simulation, speeds, arrivals, saves and HUD are unchanged. No change to `app2d/`; root `package.json` `version` stays 1.3.6; pokju-edu is not touched.
-- At most 3 draw calls per figure (plus one in the shadow pass); at most 25,000 triangles per player figure and 14,000 per villager.
+- At most 3 draw calls per figure (plus one in the shadow pass); at most 25,000 triangles in a player's body geometry and 14,000 in a villager's (it is drawn twice, body and outline, and once more into the shadow map).
 - No per-frame allocation in `apply`, `runPose`, `idlePose`, `ridePose`.
 - A villager's geometry is built at most one per frame; nothing over 60 ms in one go on this container.
 - Low-end tablets: 30 fps on 낮음 (spec §9) stays the target.
@@ -38,26 +38,53 @@
 
 ### Task 1: The figures
 **Files:** create `app3d/src/world/figure/{sculpt,face,materials,looks,motion,figure,bike}.js`, test `app3d/tests/figure.test.js`.
-- [ ] Every look and gear builds: finite positions, indices in range, weights summing to 1, every palette slot known, triangles within the cap.
-- [ ] `runPose`: the lower sole is on the ground at every phase and pace; both legs half a cycle apart; `calm` has no bounce or twist.
-- [ ] `pedalLeg`: the ankle lands on the pedal at every crank angle; knees bend forward only.
-- [ ] Gestures start and end at the base pose; blinks are rare and short; same input, same output.
-- [ ] `tipFrom` keeps the feet and leans away from the camera for every facing and yaw.
+- [x] Every look and gear builds: finite positions, indices in range, weights summing to 1, every palette slot known, triangles within the cap.
+- [x] `runPose`: the lower sole is on the ground at every phase and pace; both legs half a cycle apart; `calm` has no bounce or twist.
+- [x] `pedalLeg`: the ankle lands on the pedal at every crank angle; knees bend forward only.
+- [x] Gestures start and end at the base pose; blinks are rare and short; same input, same output.
+- [x] `tipFrom` keeps the feet and leans away from the camera for every facing and yaw.
 
 ### Task 2: The player
 **Files:** `actors.js`, `outfit.js`, `actor-assets.js`, `main.js`, tests `actors.test.js`, `outfit.test.js`.
-- [ ] `Actors` shows exactly one figure on foot or on the bike; `setCharacter`, `setOutfit` at once; `cheer(t)` on arrival; `prepare()` builds the helmet and bike when the game is idle.
-- [ ] Frozen game: stands within 0.4 s. Trail, ring and shadow as before.
+- [x] `Actors` shows exactly one figure on foot or on the bike; `setCharacter`, `setOutfit` at once; `cheer()` on arrival; `prepare()` builds the helmet and bike when the game is idle.
+- [x] Frozen game: stands within 0.4 s of the clock. Trail, ring and shadow as before.
 
 ### Task 3: The pictures in 탈것 and 꾸미기
 **Files:** `thumbs.js`, its tests in `shop.test.js`.
-- [ ] Character cards and the walk and bike cards show the figure in the outfit being worn.
+- [x] Character cards and the walk and bike cards show the figure in the outfit being worn.
 
 ### Task 4: The villagers
 **Files:** create `app3d/src/world/figure/folk.js`; `npcs.js`, `npc.test.js`.
-- [ ] 12 looks; near figure, far drawing, with hysteresis; turn, wave, bubble; reduced motion plain.
+- [x] 12 looks; near figure, far drawing, with hysteresis; turn, wave, bubble; reduced motion plain.
 
 ### Task 5: Check it in the game
 **Files:** `app3d/tests/smoke.mjs`, this plan's 결과.
 - [ ] Smoke at desktop, phone, tablet and landscape; pictures at tilt and follow, day and night; draw calls and triangles before and after.
 - [ ] One independent final review over the whole range, one fix wave.
+
+---
+
+## 결과 (2026-12-22)
+
+**들어간 것.** 주인공 3명(모자·헬멧·탐험복), 새 3D 자전거, 마을 사람 12가지 모습, 탈것·꾸미기 카드 그림. 걷기·서 있기·타기·몸짓은 모두 `figure/motion.js`의 계산으로 움직인다. 시뮬레이션, 저장, 화면 배치는 그대로다.
+
+**계획과 달라진 것 (판단과 까닭)**
+- 몸을 기울이는 몫은 가슴 55 %, 머리 45 %. 처음에는 엉덩이도 나눠 가졌는데 다리가 엉덩이에 달려 있어 발이 움직였다.
+- 밝은 옷이 햇빛에서 번져(bloom) 보여, 캐릭터 색의 밝기에 부드러운 윗선을 두었다(`materials.js`).
+- 그림자를 끄는 화질에서는 발밑에 둥근 그림자를 진하게 깐다(주인공과 가까운 마을 사람).
+- `talk` 표정은 쓰는 곳이 없어 뺐다.
+
+**그리는 양** (화질 보통, 960 × 540, 같은 두 자리에서)
+
+| 자리 | 그리기 횟수 전 → 후 | 삼각형 전 → 후 |
+|---|---|---|
+| 혼자, 가까이 / 멀리 | 41 → 44 / 45 → 48 | 30.3만 → 37.3만 / 33.3만 → 40.4만 |
+| 마을 사람 옆, 가까이 / 멀리 | 54 → 60 / 60 → 66 | 39.1만 → 48.9만 / 39.7만 → 49.5만 |
+
+받는 파일은 약 8 MB 줄었다(걷기·타기 그림 4장). 낮은 사양 태블릿의 실제 프레임은 이 환경에서 잴 수 없었다.
+
+**검토** (독립 검토 1회, 22ec809 이전 05181a4부터 8e97ae8까지): Critical 없음, Important 2, Minor 7. 모두 고쳤고, `effects.js`의 낡은 주석 하나는 3b와 합치면서 고친다.
+- 달릴 때 뒷발 끝이 최대 2 m 묻히던 것: 발뒤꿈치·앞꿈치·발끝을 따져 엉덩이를 내리고 발목을 굽힌다. 그려지는 신발 꼭짓점으로 재서 ±0.35 m 안(실제 묻힘은 0.14 m까지).
+- 몸짓 도중에 걸으면 자세가 한 번에 바뀌던 것: 하던 자리에서 0.35초에 걸쳐 풀린다.
+
+**같이 고친 옛 문제.** 자동 화질이 한 단계 내려갈 때 화면이 한 번 까맣게 비던 것(그린 뒤에 캔버스 크기를 바꿨다). 이제 그리기 전에 바꾼다. 스모크 `checkNoBlank`가 지킨다(옛 버전은 세 번 가운데 세 번 비었다).
