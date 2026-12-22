@@ -80,7 +80,8 @@ export function rewardLine(state, place, view) {
 export function latecomer(scrim) {
   let timer = 0, waiting = false;
   const set = (v) => { waiting = v; scrim.classList.toggle('waiting', v); };
-  for (const type of ['keydown', 'keyup']) scrim.addEventListener(type, (e) => { if (waiting) e.preventDefault(); }, true);
+  // on the document: a tap meanwhile may take the focus out of the dialog
+  for (const type of ['keydown', 'keyup']) scrim.ownerDocument.addEventListener(type, (e) => { if (waiting) e.preventDefault(); }, true);
   return (ms) => { clearTimeout(timer); set(ms > 0); if (ms > 0) timer = setTimeout(set, ms, false); };
 }
 

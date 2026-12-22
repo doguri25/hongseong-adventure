@@ -59,7 +59,7 @@
 
 ### Task 5: Check it in the game
 **Files:** `app3d/tests/smoke.mjs`, this plan's 결과.
-- [ ] Smoke at desktop, phone, tablet and landscape; pictures at tilt and follow, day and night; draw calls and triangles before and after.
+- [x] Smoke at desktop, phone, tablet and landscape; pictures at tilt and follow, day and night; draw calls and triangles before and after.
 - [x] One independent final review over the whole range, one fix wave.
 
 ---

@@ -230,6 +230,19 @@ async function checkMenu(page, name, spec, shot) {
   // the world keeps rendering behind it, at most 10 frames a second
   const fps = await page.evaluate(async () => { const W = window.__hs3d.world, seen = new Set(), t0 = performance.now(); while (performance.now() - t0 < 2000) { seen.add(W.pausedAt); await new Promise((r) => setTimeout(r, 15)); } return seen.size / 2; });
   check(fps > 0 && fps <= 11, `${name}: the world renders behind the title at ${fps} fps (<= 10)`);
+  // SwiftShader never comes near 10: the same with the game's frames held and handed timestamps 20 ms apart. Here, before the
+  // first arrival of the page (an arrival lifts the limit for a moment, see main.js momentUntil)
+  const drawn = await page.evaluate(() => new Promise((resolve) => {
+    const W = window.__hs3d.world, raf = window.requestAnimationFrame, held = [];
+    window.requestAnimationFrame = (cb) => { held.push(cb); return 0; };
+    raf.call(window, () => {
+      let clock = Math.max(W.last, performance.now()), n = 0;
+      for (let k = 0; k < 20; k++) { clock += 20; for (const cb of held.splice(0)) cb(clock); if (W.last === clock) n++; }
+      window.requestAnimationFrame = raf;
+      setTimeout(() => { for (const cb of held.splice(0)) raf.call(window, cb); resolve(n); }, Math.max(0, clock - performance.now()));
+    });
+  }));
+  check(drawn >= 3 && drawn <= 4, `${name}: behind the title ${drawn} of 20 frames 20 ms apart are drawn (3 or 4: 10 fps at most)`);
   await page.evaluate(() => { window.__hs3d.world.state.coins = 500; window.__hs3d.menu.refresh(); });
   for (const tab of ['missions', 'vehicles', 'wardrobe', 'journal', 'settings']) {
     await page.evaluate((t) => document.getElementById('tab-' + t).click(), tab);
@@ -2478,15 +2491,6 @@ async function checkEffects(page, name) {
       shown: [log[i0]?.veil, ...s.shown].join(' / '), smooth: since(0, 0.9).length > 10 && since(0, 0.9).every((e) => e.drawn) };
   };
   await page.evaluate(() => window.__fx.hold());
-  // behind a dialog the world is drawn 10 times a second at most, also before the first arrival (which lifts that for a moment)
-  const idle = await page.evaluate(async () => {
-    const F = window.__fx, W = window.__hs3d.world; let drawn = 0;
-    document.getElementById('home-btn').click(); await F.step(3);
-    for (let k = 0; k < 20; k++) { F.clock += 20; for (const cb of F.held.splice(0)) cb(F.clock); if (W.last === F.clock) drawn++; }
-    document.getElementById('menu-go').click(); await F.step(1); F.take();
-    return drawn;
-  });
-  check(idle >= 3 && idle <= 4, `${name}: behind the menu the world is drawn at 10 fps at most, before any arrival too (${idle} of 20 frames 20 ms apart)`);
   const { log: walked, ...a } = await arrive('effects-sparkle.png');
   moving.push(...walked); result.arrival = a;
   check(a.place === 'hongju' && a.before === 0 && a.soon > 30 && a.goneAfter !== null && a.goneAfter <= 2 && a.late === 0 && a.bursts === 1 && a.standing === 0 && a.held,

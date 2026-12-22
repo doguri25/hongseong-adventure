@@ -44,7 +44,7 @@ test('rewardLine: a mission first, then a new discovery, else found or not yet (
 
 test('latecomer: after an arrival the dialog waits out of sight and lets no key press it; closed or opened at once, it does not', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const on = {}, cls = new Set(), scrim = { classList: { toggle: (c, v) => (v ? cls.add(c) : cls.delete(c)) }, addEventListener: (type, f, capture) => { assert.equal(capture, true); on[type] = f; } };
+  const on = {}, cls = new Set(), scrim = { classList: { toggle: (c, v) => (v ? cls.add(c) : cls.delete(c)) }, ownerDocument: { addEventListener: (type, f, capture) => { assert.equal(capture, true); on[type] = f; } } };
   const wait = latecomer(scrim), stopped = (type) => { let n = 0; on[type]({ preventDefault: () => n++ }); return n > 0; };
   assert.ok(!stopped('keydown'));
   wait(900);
