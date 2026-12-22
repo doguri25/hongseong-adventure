@@ -233,6 +233,7 @@ async function boot() {
   // the arrival sparkle (and later dust and trails): at the place layer's own spots, halved on the low geometry budget
   const effects = new EffectsLayer(scene, { reduced, quality: qstate.props, places: placeLayer });
   const npcLayer = new NpcLayer(scene, buildNpcs(places, navigator), assets, field, { reduced });
+  actors.sunShadow = npcLayer.sunShadow = qstate.shadow > 0;
 
   await step('이어서 할 곳을 찾는 중');
   const [sx, sy] = startPosition(state, { water: waterGuard, collider, bounds: world.bounds, start: world.start });
@@ -636,7 +637,7 @@ function applyQuality(next) {
   }
   G.post.current.bloom.enabled = next.bloom;
   if ((next.shadow > 0) !== (prev.shadow > 0)) {
-    G.renderer.shadowMap.enabled = G.lighting.sun.castShadow = next.shadow > 0;
+    G.renderer.shadowMap.enabled = G.lighting.sun.castShadow = G.actors.sunShadow = G.npcLayer.sunShadow = next.shadow > 0;
     if (!(next.shadow > 0)) { G.lighting.sun.shadow.map?.dispose(); G.lighting.sun.shadow.map = null; }
   }   // a new shadow map size is applied by lighting.follow
   if (next.props !== prev.props) { G.terrain.setLod(QUALITY[next.props].terrainLod); G.effects.setQuality(next.props); }

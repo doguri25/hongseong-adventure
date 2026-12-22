@@ -18,15 +18,19 @@ const damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
 export const CAR_LENGTH = 39, SUPERCAR_LENGTH = 40;
 const TAU = Math.PI * 2;
 
-export function radialTexture(inner, outer) {
+export function radialTexture(inner, outer, middle = null) {   // middle: the colour half way out
   const c = document.createElement('canvas'); c.width = c.height = 128;
   const g = c.getContext('2d'), gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
-  gr.addColorStop(0, inner); gr.addColorStop(1, outer); g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+  gr.addColorStop(0, inner); if (middle) gr.addColorStop(0.5, middle); gr.addColorStop(1, outer); g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
 
 /* ---- the walker and the rider ---- */
+// The round shade under a figure's feet: FOOT_SHADE beside the sun's shadow, 1 where the quality has none (`sunShadow`).
+export const FOOT_SHADE = 0.45;
+export const footShadeMaterial = () => new THREE.MeshBasicMaterial({ map: radialTexture('rgba(20,30,20,.68)', 'rgba(20,30,20,0)', 'rgba(20,30,20,.5)'), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 });
+export const discGeometry = () => new THREE.CircleGeometry(1, 24).rotateX(-Math.PI / 2);
 // `stride` eases 0 (standing) .. 1 (running) at STRIDE_IN and STRIDE_OUT: the run's pose mixes into the standing one, so
 // a stop settles in about a third of a second with the feet where the last step left them, and nothing steps without
 // distance. LEAN rad at most into a turn (LEAN_GAIN per rad/s at full speed), a walker WALKER_LEAN of the bike's; the bars
@@ -95,7 +99,7 @@ function glyphTexture(glyph) {
 const markMaterial = (map, color) => new THREE.MeshBasicMaterial({ map, color, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 });
 // a mark's orientation: turned so its top faces up the screen (camera yaw), tilted to the slope unless on water
 const UP = new THREE.Vector3(0, 1, 0), slopeN = new THREE.Vector3(), turnQ = new THREE.Quaternion();
-function lieOnGround(q, field, x, y, flat, yaw) {
+export function lieOnGround(q, field, x, y, flat, yaw) {
   turnQ.setFromAxisAngle(UP, -yaw);
   if (flat) return q.copy(turnQ);
   const d = 6, hx = (field.renderY(x + d, y) - field.renderY(x - d, y)) / (2 * d), hz = (field.renderY(x, y + d) - field.renderY(x, y - d)) / (2 * d);
@@ -193,7 +197,7 @@ function fitModel(src, length, color) {
 // the water surface or null (sim/player.js waterSurface), so the ring floats on water under the boat.
 export class Actors {
   constructor(scene, assets, { character = 'explorer', outfit = 'default', equipped = null, reduced = false, waterY = null } = {}) {
-    this.reduced = reduced;
+    this.reduced = reduced; this.sunShadow = true;   // main.js: whether the quality draws the sun's shadows
     this.waterY = waterY;
     this.group = new THREE.Group(); this.group.name = 'actors'; scene.add(this.group);
     // the body carries the figure of the chosen character, each made on first use, and the bicycle
@@ -213,7 +217,8 @@ export class Actors {
     for (const v of Object.values(this.vehicles)) { v.group.visible = false; v.group.rotation.order = 'YXZ'; this.group.add(v.group); }
 
     const tex = radialTexture('rgba(20,30,20,.55)', 'rgba(20,30,20,0)');
-    this.shadow = new THREE.Mesh(new THREE.CircleGeometry(1, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 }));
+    this.shades = { vehicle: null, foot: footShadeMaterial() };
+    this.shadow = new THREE.Mesh(discGeometry(), this.shades.vehicle = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 }));
     this.shadow.visible = false; this.group.add(this.shadow);
 
     this.ring = new THREE.Mesh(new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), markMaterial(ringTexture(), 0xffffff));
@@ -310,9 +315,9 @@ export class Actors {
     if (walking || biking) {
       const lift = this._pose(player, cam, dt, t, field);
       this.body.position.set(X, groundY, Z);
-      shadowSize = walking ? 7.5 : 10; shadowOpacity = 0.6;
+      shadowSize = walking ? 7.5 : 10; shadowOpacity = this.sunShadow ? FOOT_SHADE : 1; this.shadow.material = this.shades.foot;
       const shadow = shadowSize * (1 - SHADOW_DIP * share(lift / 1.5));   // a little smaller at the top of a step
-      this.shadow.rotation.y = 0; this.shadow.scale.set(shadow, 1, shadow);
+      lieOnGround(this.shadow.quaternion, field, player.x, player.y, false, 0); this.shadow.scale.set(shadow, 1, shadow);
     } else {
       this.gait.mode = null;
       const v = this.vehicles[mode];
@@ -333,7 +338,7 @@ export class Actors {
         }
         const high = Math.max(0, player.h - groundY);
         shadowSize = v.shadow * (1 + high / 200); shadowOpacity = clamp(1 - high / 400, 0.15, 1);
-        this.shadow.rotation.y = -player.heading; this.shadow.scale.set(shadowSize, 1, shadowSize * 0.7);
+        this.shadow.material = this.shades.vehicle; this.shadow.rotation.set(0, -player.heading, 0); this.shadow.scale.set(shadowSize, 1, shadowSize * 0.7);
       }
     }
     this.cheering = false;

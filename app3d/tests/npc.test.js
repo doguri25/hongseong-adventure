@@ -131,3 +131,11 @@ test('nearest and frame: the talk target within TALK_RADIUS and its drawn portra
   assert.equal(l.nearest({ x: 10, y: 0 }).npc.id, 'npc-0');
   assert.deepEqual(l.frame(l.npcs[1]).rect, [50, 0, 50, 100]); assert.equal(l.frame({ id: 'nobody' }), null);
 });
+
+test('a round shade under each figure only where the quality draws no sun shadows', () => {
+  const l = layer(), it = l.items[0];
+  let t = run(l, 0, 100, 0.2); assert.equal(it.shade.visible, false);
+  l.sunShadow = false; t = run(l, 0, 100, 0.1, t); assert.equal(it.shade.visible, true);
+  assert.ok(Math.abs(it.shade.position.y - 3.3) < 1e-9);
+  t = run(l, 0, FIGURE_FAR + 5, 0.1, t); assert.equal(it.shade.visible, false, 'the drawing has none, as before');
+});

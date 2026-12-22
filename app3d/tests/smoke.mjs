@@ -67,16 +67,14 @@
 // into the 2D with the 2D's progress intact (I1: its pagehide and pageshow events are dispatched with persisted set,
 // since headless Chromium here never keeps a page in that cache). At all four viewports the address beside 가벼운 2D로
 // 열기 wraps only after the host, as the 열람 line does (checkMenu, M2).
-// Phase 3a, natural character motion (checkBootFacing, checkMotion; times in game time, as SwiftShader runs the game slower
-// than the clock): before any input the explorer faces the camera ('s' row, stand frame) at boot, after a reload and after
+// Phase 3a and 3c, the 3D characters and their motion (checkBootFacing, checkMotion; times in game time, as SwiftShader runs
+// the game slower than the clock): before any input the explorer stands facing the camera at boot, after a reload and after
 // the import (all four viewports; skipped when the save brings back a vehicle). At the desktop, on a straight road far from
-// places: walking along a sheet-row boundary (22.5° off straight ahead) the row changes at most once in 3 s after the
-// first 0.3 s; let go mid-stride (the keyboard,
-// and the touch stick at the phone) the stand frame shows within 0.25 s of player.moving turning false, no frame index on
-// screen for a single frame from the release on; standing, a 90° camera drag changes the row at most twice; 8 preview
-// shots 120 ms apart of the walker starting, walking and stopping (motion-strip-desktop-*.png); with 움직임 줄이기 on the
-// walker's y offset, rotation, scale and shadow and an NPC it comes up to stay plain (with it off they move, within the
-// plan's caps), then it is turned off again.
+// places: the body heads the way it walks and never snaps round; let go mid-stride (the keyboard, and the touch stick at the
+// phone) the legs come to rest within 0.4 s of player.moving turning false, no faster than they ran and without marching on
+// the spot; standing, a 90° camera drag turns the view, not the body; 8 preview shots 120 ms apart of the walker starting,
+// walking and stopping (motion-strip-desktop-*.png); a villager it comes up to turns to it and waves; with 움직임 줄이기 on the
+// walker only moves its limbs and no villager waves or breathes, then it is turned off again.
 // Screenshots go to OUT (SMOKE_OUT, default a folder in the system temp directory; SMOKE_ONLY=2d,views,desktop,tablet,phone,
 // landscape runs only those passes).
 import http from 'node:http';
@@ -1764,9 +1762,8 @@ async function touchAt(page, points, pointerType = 'touch') {
   }, [points, pointerType]);
 }
 
-// 꾸미기's 발자국 and 위치 고리 in 3D and the phase-1 follow-ups (Task 9) at this viewport. Only the chosen character's
-// walking sheet was fetched at boot; the 꾸미기 pictures brought the other two on first use and all three character
-// cards show their picture. Every 꾸미기 category passes the sizes, fonts and layout. 하트 발자국 and 바다 위치 고리,
+// 꾸미기's 발자국 and 위치 고리 in 3D and the phase-1 follow-ups (Task 9) at this viewport. No walking
+// sheet of the 2D is fetched any more (the characters are 3D figures) and all three character cards show their picture. Every 꾸미기 category passes the sizes, fonts and layout. 하트 발자국 and 바다 위치 고리,
 // bought with seeded coins, show at once: walking and biking leave fading hearts behind the explorer (a drop every
 // 130 ms, gone after 1.5 s) and the ring sits under the walker, the bike and the car (which leaves no trail). With the
 // car, a tap target's ring goes away when a turn button takes over. At night in town the street lamps near the camera
@@ -1774,20 +1771,16 @@ async function touchAt(page, points, pointerType = 'touch') {
 // again in 꾸미기, both are gone at once. The HUD's layout is checked on the way (walking, mission card open, car).
 async function checkWardrobeFx(page, name, spec, shot, sheets) {
   const touch = !!spec.touch;
-  const boot = sheets.filter((r) => r.boot).map((r) => r.file);
-  check(boot.length === 1 && /^walk-cycle-explorer/.test(boot[0]), `${name}: only the chosen character's walking sheet loads at boot (${boot.join(', ') || 'none'})`);
   await page.evaluate(() => { for (let i = 0; i < 4 && window.__hs3d.ctl.paused(); i++) window.__hs3d.closeDialogs(); window.__hs3d.setMode('walk'); document.getElementById('home-btn').click(); document.getElementById('tab-wardrobe').click(); document.querySelector('[data-cat="character"]').click(); });
   await page.waitForFunction(() => [...document.querySelectorAll('#pane-wardrobe .card.char canvas')].every((c) => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 64) if (d[i]) n++; return n > 0; }), null, { timeout: 60000, polling: 300 }).catch(() => {});
   const lazy = await page.evaluate(() => ({
-    walkers: Object.keys(window.__hs3d.world.actors.walkers).sort().join(','),
     pics: [...document.querySelectorAll('#pane-wardrobe .card.char canvas')].map((c) => {
       const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, colours = new Set();
       for (let i = 0; i < d.length; i += 16) colours.add((d[i] >> 4) << 8 | (d[i + 1] >> 4) << 4 | d[i + 2] >> 4);
       return colours.size;
     }),
   }));
-  const later = sheets.filter((r) => !r.boot).map((r) => r.file.split('-')[2]);
-  check(lazy.walkers === 'boy,raccoon,walk' && later.includes('boy') && later.includes('raccoon') && lazy.pics.length === 3 && lazy.pics.every((n) => n > 12), `${name}: the other two walking sheets load on first use and the three character cards show their pictures (walkers ${lazy.walkers}, fetched later ${later.join('/')}, colours ${lazy.pics.join(', ')})`);
+  check(sheets.length === 0 && lazy.pics.length === 3 && lazy.pics.every((n) => n > 12), `${name}: the three character cards show their pictures and no walking sheet was fetched (colours ${lazy.pics.join(', ')}; fetched ${sheets.join(', ') || 'none'})`);
   for (const cat of ['character', 'outfit', 'journal', 'stamp', 'trail', 'ring']) {
     await page.evaluate((c) => document.querySelector(`#pane-wardrobe [data-cat="${c}"]`).click(), cat);
     await sleep(300);
@@ -1997,43 +1990,39 @@ async function checkLiteCard(page, name, spec, shot) {
   check(auto.mode === 'auto' && !auto.paused, `${name}: 화질 자동 again after the card check`);
 }
 
-// Phase 3a Task 2 follow-up: before any input the explorer (or the rider) faces the camera, its front (the 's' row) on
-// the stand frame: at boot (a first run), after a reload (the saved game) and after the import (a loaded file); main.js
-// sets player.facing so. A save that brings back a car, the boat or a plane shows no sprite to face anything: skipped.
+// Before any input the explorer (or the rider) stands facing the camera: at boot (a first run), after a reload (the saved
+// game) and after the import (a loaded file); main.js sets player.facing so. A save that brings back a car, the boat or a
+// plane shows no figure to face anything: skipped.
 async function checkBootFacing(page, name, when) {
   const r = await page.evaluate(() => {
-    const W = window.__hs3d.world, A = W.actors, bike = W.player.mode === 'bike';
-    return { mode: W.player.mode, row: A.row, dir: A.dir, frame: A.poses[bike ? 'bike' : 'walk'].frame, stand: bike ? 0 : 1, shown: !!A.body?.visible, paused: W.ctl.paused() };
+    const W = window.__hs3d.world, A = W.actors, bike = W.player.mode === 'bike', off = -A.body.rotation.y - (W.cam.yaw + Math.PI);
+    return { mode: W.player.mode, who: A.character, off: +(Math.atan2(Math.sin(off), Math.cos(off)) * 180 / Math.PI).toFixed(1), stride: +A.gait.stride.toFixed(3), shown: A.body.visible && A.figure.group.visible, bike: !!A.bike?.group.visible === bike, gear: A.figure.gear, paused: W.ctl.paused() };
   });
-  if (r.mode !== 'walk' && r.mode !== 'bike') { console.log(`skip ${name}: ${when}, the save brought back the ${r.mode}: no explorer sprite to face the camera`); return; }
-  check(r.row === 2 && r.dir === 's' && r.frame === r.stand && r.shown,
-    `${name}: ${when}, before any input, the ${r.mode === 'bike' ? 'rider' : 'explorer'} faces the camera: row '${r.dir}' (${r.row}), stand frame ${r.frame} (${JSON.stringify(r)})`);
+  if (r.mode !== 'walk' && r.mode !== 'bike') { console.log(`skip ${name}: ${when}, the save brought back the ${r.mode}: no explorer to face the camera`); return; }
+  check(Math.abs(r.off) < 22.5 && r.stride === 0 && r.shown && r.bike && r.gear === (r.mode === 'bike' ? 'helmet' : 'pith'),
+    `${name}: ${when}, before any input, the ${r.mode === 'bike' ? 'rider' : 'explorer'} stands facing the camera (${r.off}° off) (${JSON.stringify(r)})`);
 }
 
-// Phase 3a, natural character motion (sim/player.js facing and speed ramp, world/actors.js sheetDir, walkPose and the
-// effects, world/npcs.js idle and greeting), at the desktop (spec.motion 'all') and the phone ('stop'). SwiftShader
-// draws a frame in far more than 0.05 s, the longest step main.js frame() takes, so the game runs slower than the clock:
-// every time here is game time (the sum of the frames' dt, clamped as frame() does) and every count is per rendered
-// frame, from a log (window.__motion) taken in a requestAnimationFrame callback asked for after the game's own, so each
-// entry is the frame as drawn (`sync`: its timestamp is world.last). All on a long straight road taken from the walking
-// graph, 250 m or more from every place, so no arrival pauses a walk.
-//   - diagonal walk (desktop): roads mode, the camera turned so the road runs 22.5° off straight ahead, on the boundary
-//     between the 'n' and 'ne' rows, its bends either side of it: over 3 s after the first 0.3 s the row changes at most
-//     once (and the log says how often picking the nearest row would have changed it)
-//   - stop (desktop with the keyboard, phone with the touch stick): let go mid-stride at 느리게 (0.75), where a stride
-//     frame lasts two rendered frames or more at SwiftShader's 0.05 s steps (at full speed one lasts 1.5 by design, the
-//     frames following the distance walked), so a one-frame index can only come from the stop: from the frame
-//     player.moving turns false the stand frame (1) shows within 0.25 s, and from the release to the stand no frame index
-//     is on screen for a single rendered frame
-//   - camera turn (desktop): standing on a row centre, a mouse drag turns the camera 90°: the row changes at most twice
+// Phases 3a and 3c, natural character motion (sim/player.js facing and speed ramp, world/actors.js and world/npcs.js posing
+// the figures of world/figure/), at the desktop (spec.motion 'all') and the phone ('stop'). SwiftShader draws a frame in far
+// more than 0.05 s, the longest step main.js frame() takes, so the game runs slower than the clock: every time here is game
+// time (the sum of the frames' dt, clamped as frame() does) and every count is per rendered frame, from a log
+// (window.__motion) taken in a requestAnimationFrame callback asked for after the game's own, so each entry is the frame as
+// drawn (`sync`: its timestamp is world.last). All on a long straight road taken from the walking graph, 250 m or more from
+// every place, so no arrival pauses a walk.
+//   - diagonal walk (desktop): roads mode, the camera turned so the road runs 22.5° off straight ahead: over 3 s after the
+//     first 0.3 s the body heads where the player does and turns at most 15° from one frame to the next
+//   - stop (desktop with the keyboard, phone with the touch stick): let go mid-stride at 느리게 (0.75): from the frame
+//     player.moving turns false the running pose fades out within 0.4 s, the feet staying at the step they were in (the
+//     phase stands still), and from the release on the thigh never swings faster than it did running
+//   - camera turn (desktop): standing, a mouse drag turns the camera 90°: the body keeps its heading, so another side shows
 //   - preview strip (desktop): 8 screenshots 120 ms of game time apart (to the 0.05 s frame) of the walker starting,
 //     walking and stopping, the game frozen for each: motion-strip-<viewport>-<1..8>.png in OUT
-//   - 움직임 줄이기 (desktop): with it on (through 설정) the walker's sprite y offset, material.rotation, scale and
-//     shadow keep their plain values over 2 s of walking and the stop, the stride frames still following the distance,
-//     and an NPC the explorer comes up to (its greeting armed) stays plain, as every NPC within 450 m; with it off the
-//     walk bounces, the stand breathes and the NPC greets, sways and breathes, each within the plan's caps (bounce
-//     0.8 m, lean 0.12 rad, breathing 1.5 %, sway 0.03 rad, hop 1.2 m). It is turned off again afterwards.
-const ROW_NAMES = ['e', 'se', 's', 'sw', 'w', 'nw', 'n', 'ne'];   // world/actors.js DIRS
+//   - 움직임 줄이기 (desktop): with it on (through 설정) the walker neither bounces, leans, breathes nor gestures over 2 s of
+//     walking and the stop, its shadow keeps its size and its legs still stride, and a villager the explorer comes up to
+//     (its greeting armed) turns to it without waving, as every villager in 3D stays still; with it off the walk bounces,
+//     the stand breathes and the villager waves, turns and breathes, each within the plan's caps (bounce 1.5 m, lean
+//     0.06 rad, breathing 1.8 %). It is turned off again afterwards.
 async function checkMotion(page, name, spec) {
   const desktop = spec.motion === 'all';
   const home = await page.evaluate(() => {
@@ -2103,7 +2092,6 @@ async function checkMotion(page, name, spec) {
   // the per-frame log and its helpers (window.__motion)
   await page.evaluate(() => {
     const W = window.__hs3d.world, A = W.actors, P = W.player, L = W.npcLayer;
-    const HEIGHT = { walk: 24, bike: 25 };   // world/actors.js EXPLORER_HEIGHT, BIKE_HEIGHT
     const M = window.__motion = { log: [], gen: 0, hook: null, npc: null, raf: null, held: [] };
     M.start = () => {
       const gen = ++M.gen;
@@ -2111,21 +2099,20 @@ async function checkMotion(page, name, spec) {
       const tick = (now) => {
         if (gen !== M.gen) return;
         requestAnimationFrame(tick);
-        const walking = P.mode === 'walk', s = A.body, st = A.poses[walking ? 'walk' : 'bike'], sheet = walking ? A.shownWalker?.sheet : A.bike.sheet;
-        const cell = s && sheet && A.row != null && st.frame != null ? sheet.cells[A.row * (walking ? 4 : 2) + st.frame] : null;
+        const B = A.figure.bones;
         const prev = M.log[M.log.length - 1], inp = W.controls.read(), dt = prev ? Math.min(0.05, Math.max(0.001, (W.last - prev.last) / 1000)) : 0;
         const e = {
           now, sync: W.last === now, last: W.last, gt: (prev ? prev.gt : 0) + dt, paused: W.ctl.paused(), input: Math.hypot(inp.x, inp.y),
-          moving: P.moving, speed: P.speed, x: P.x, y: P.y, facing: P.facing, yaw: W.cam.yaw, row: A.row, frame: st.frame,
-          // the sprite against its plain values: on the ground (actors.js: ground - 0.15), no roll, its cell's size
-          lift: s ? s.position.y - (W.field.renderY(P.x, P.y) - 0.15) : NaN, rot: s ? s.material.rotation : NaN, sx: s ? s.scale.x : NaN, sy: s ? s.scale.y : NaN,
-          px: cell ? cell.rect[2] / cell.cellHeight * HEIGHT[P.mode] : NaN, py: cell ? cell.rect[3] / cell.cellHeight * HEIGHT[P.mode] : NaN, shadow: A.shadow.scale.x,
+          moving: P.moving, speed: P.speed, x: P.x, y: P.y, facing: P.facing, yaw: W.cam.yaw, phase: P.phase,
+          // the figure as posed: its heading, how much of the run is in it, the right thigh, the bounce, the lean, the breath
+          head: -A.body.rotation.y, stride: A.gait.stride, leg: B.legR.rotation.x, lift: B.root.position.y, foot: A.body.position.y - W.field.renderY(P.x, P.y), roll: A.body.rotation.z, breath: B.chest.scale.y - 1, shadow: A.shadow.scale.x, act: A.figure.gesture?.name || null,
         };
-        if (M.npc !== null) {   // the watched NPC against its plain values (npcs.js: ground - 0.1, no sway, its cell's size)
-          const it = L.items[M.npc], sp = it.sprite, near = L.items.filter((n) => Math.hypot(n.npc.point[0] - P.x, n.npc.point[1] - P.y) < 450);
-          e.npc = { d: Math.hypot(it.npc.point[0] - P.x, it.npc.point[1] - P.y), greet: it.hopAt !== null, dy: sp.position.y - (it.y - 0.1), rot: sp.material.rotation, ky: sp.scale.y / it.scale.y - 1 };
-          e.npcNear = near.length;
-          e.npcBusy = near.filter((n) => n.sprite.position.y !== n.y - 0.1 || n.sprite.material.rotation !== 0 || !n.sprite.scale.equals(n.scale)).length;
+        if (M.npc !== null) {   // the watched villager, and every one in 3D now
+          const it = L.items[M.npc], dx = P.x - it.npc.point[0], dy = P.y - it.npc.point[1], f = it.figure, shown = L.items.filter((n) => n.figure?.group.visible);
+          const off = f ? -f.group.rotation.y - Math.atan2(dx, -dy) : NaN;
+          e.npc = { d: Math.hypot(dx, dy), shown: !!f?.group.visible && !it.sprite.visible, wave: f?.gesture?.name === 'wave', off: Math.abs(Math.atan2(Math.sin(off), Math.cos(off))), breath: f ? f.bones.chest.scale.y - 1 : 0 };
+          e.npcShown = shown.length;
+          e.npcBusy = shown.filter((n) => n.figure.gesture || n.figure.bones.chest.scale.y !== 1 || n.figure.bones.root.position.y !== 0).length;
         }
         M.log.push(e);
         if (M.hook) M.hook(e);
@@ -2142,7 +2129,7 @@ async function checkMotion(page, name, spec) {
       let next = false;
       M.hook = (e) => {
         const i0 = M.log.findIndex((x) => x.input > 0);
-        if (next) { M.hook = null; resolve({ gt: +(e.gt - M.log[i0].gt).toFixed(2), frame: e.frame, row: e.row, speed: +e.speed.toFixed(1) }); return; }
+        if (next) { M.hook = null; resolve({ gt: +(e.gt - M.log[i0].gt).toFixed(2), stride: +e.stride.toFixed(2), speed: +e.speed.toFixed(1) }); return; }
         if (i0 < 0 || e.gt - M.log[i0].gt < t - 1e-9) return;
         next = true;
         M.raf = window.requestAnimationFrame; M.held = [];
@@ -2157,21 +2144,19 @@ async function checkMotion(page, name, spec) {
   const gameTime = (t) => page.waitForFunction((g) => { const l = window.__motion.log, i = l.findIndex((e) => e.input > 0); return i >= 0 && l[l.length - 1].gt - l[i].gt >= g; }, t, { timeout: 180000, polling: 100 });
   const deg = (a) => +(a * 180 / Math.PI).toFixed(1);
   const wrap = (a) => { a = (a + Math.PI) % (2 * Math.PI); if (a < 0) a += 2 * Math.PI; return a - Math.PI; };
-  const screenAngle = (e) => wrap(e.facing - e.yaw - Math.PI / 2);   // as actors.js sheetDir: 0 = right ('e'), +π/2 = down ('s')
-  const changes = (seq) => seq.reduce((n, v, i) => n + (i > 0 && v !== seq[i - 1] ? 1 : 0), 0);
-  const runsOf = (log) => { const out = []; log.forEach((e, i) => { const r = out[out.length - 1]; if (r && r.frame === e.frame) { r.end = i; r.n++; } else out.push({ frame: e.frame, start: i, end: i, n: 1 }); }); return out; };
+  const steps = (log, f) => log.slice(1).map((e, i) => Math.abs(f(e, log[i])));   // the change from one frame to the next
+  const turned = (log) => steps(log, (e, q) => wrap(e.phase - q.phase)).reduce((n, d) => n + d, 0);   // the stride's phase, which wraps at a full turn
   const unsynced = (log) => log.filter((e) => !e.sync || e.paused).length;
   const most = (log, f) => (log.length ? +Math.max(...log.map((e) => Math.abs(f(e)))).toFixed(4) : null);
   const result = {};
 
-  // ---- the stop: at 느리게 to a steady walk (95 % of 78 x 0.75 m/s), let go on the first frame of stride frame 2 (2 and 3
-  // follow for 4 frames or more, so the release lands mid-stride), then stand
+  // ---- the stop: at 느리게 to a steady walk (95 % of 78 x 0.75 m/s), let go after a full stride with a leg well out, then stand
   const stop = async (how) => {
     await page.evaluate(() => { const W = window.__hs3d.world, R = window.__motionRoad; W.player.speedSetting = 0.75; window.__motion.place(R.start, R.dir - Math.PI / 4); });
     await startLog(); await frames(3);
     await page.evaluate((stick) => {
       const M = window.__motion;
-      M.released = false;
+      M.released = false; M.full = 0;
       if (stick) {   // the floating stick as dragStick drives it: pressed in the stick zone, pushed up, held there
         const c = document.getElementById('c'), x = Math.round(innerWidth * 0.2), y = Math.round(innerHeight * 0.7);
         const ev = (type, cx, cy) => c.dispatchEvent(new PointerEvent(type, { pointerId: 43, pointerType: 'touch', isPrimary: true, clientX: cx, clientY: cy, bubbles: true, cancelable: true, buttons: type === 'pointerup' ? 0 : 1 }));
@@ -2179,8 +2164,10 @@ async function checkMotion(page, name, spec) {
         ev('pointerdown', x, y); ev('pointermove', x + 2, y - 30); ev('pointermove', x + 4, y - 60);
       }
       M.hook = (e) => {
-        const prev = M.log[M.log.length - 2];
-        if (e.speed < 0.95 * 58.5 || e.frame !== 2 || !prev || prev.frame === 2) return;
+        if (e.speed < 0.95 * 58.5) return;
+        const q = M.log[M.log.length - 2], d = e.phase - q.phase;
+        M.full += Math.abs(Math.atan2(Math.sin(d), Math.cos(d)));   // a full stride first, the measure for the stop
+        if (M.full < 2 * Math.PI || Math.abs(e.leg) < 0.4) return;
         M.released = true; M.hook = null;
         if (stick) M.up();
       };
@@ -2188,27 +2175,28 @@ async function checkMotion(page, name, spec) {
     if (how === 'keys') await page.keyboard.down('KeyW');
     await page.waitForFunction(() => window.__motion.released, null, { timeout: 180000, polling: 50 });
     if (how === 'keys') await page.keyboard.up('KeyW');
-    // until the stand frame has been on for 8 frames (or 120 frames after the release)
-    await page.waitForFunction(() => { const l = window.__motion.log, i = l.findLastIndex((e) => e.input > 0), rest = i < 0 ? [] : l.slice(i + 1); return rest.length > 120 || (rest.length > 8 && rest.slice(-8).every((e) => !e.moving && e.frame === 1)); }, null, { timeout: 180000, polling: 100 });
+    // until it has stood for 12 frames (or 120 frames after the release)
+    await page.waitForFunction(() => { const l = window.__motion.log, i = l.findLastIndex((e) => e.input > 0), rest = i < 0 ? [] : l.slice(i + 1); return rest.length > 120 || (rest.length > 12 && rest.slice(-12).every((e) => !e.moving && e.stride < 0.05)); }, null, { timeout: 180000, polling: 100 });
     const log = await stopLog();
     await page.evaluate(() => { const W = window.__hs3d.world; W.player.speedSetting = W.state.speed; });
     const rel = log.findLastIndex((e) => e.input > 0) + 1;   // the first frame drawn without input
     const k0 = rel > 0 ? log.findIndex((e, i) => i >= rel && !e.moving) : -1;   // player.moving turns false
-    const ks = k0 > 0 ? log.findIndex((e, i) => i >= k0 && e.frame === 1) : -1;   // the stand frame
-    const runs = runsOf(log), last = runs[runs.length - 1], during = ks < 0 ? [] : runs.filter((r) => r.end >= rel && r.start <= ks);
+    const ks = k0 > 0 ? log.findIndex((e, i) => i >= k0 && e.stride < 0.05) : -1;   // the run has faded out of the pose
+    const ran = log.slice(0, Math.max(0, rel)).filter((e) => e.speed >= 0.9 * 58.5), after = k0 > 0 ? log.slice(k0) : [], swing = (e, q) => e.leg - q.leg;
     const r = {
-      speed: rel > 0 ? +log[rel - 1].speed.toFixed(1) : null, shownAtRelease: rel > 0 ? log[rel - 1].frame : null, glideFrames: k0 - rel, holdFrames: ks - k0,
-      standAfter: ks > 0 ? +(log[ks].gt - log[k0].gt).toFixed(3) : null, standAfterWithItsFrame: ks > 0 ? +(log[ks].gt - log[k0 - 1].gt).toFixed(3) : null,
-      realMs: ks > 0 ? Math.round(log[ks].now - log[k0].now) : null, runs: during.map((w) => `${w.frame}x${w.n}`).join(' '),
-      single: during.filter((w) => w.n < 2 && w !== last).length, standsOn: !!last && last.frame === 1 && last.start === ks && last.n >= 8, unsynced: unsynced(log), frames: log.length,
+      speed: rel > 0 ? +log[rel - 1].speed.toFixed(1) : null, legAtRelease: rel > 0 ? +log[rel - 1].leg.toFixed(2) : null, glideFrames: k0 - rel, fadeFrames: ks - k0,
+      standAfter: ks > 0 ? +(log[ks].gt - log[k0].gt).toFixed(3) : null, realMs: ks > 0 ? Math.round(log[ks].now - log[k0].now) : null,
+      swingRunning: +Math.max(0, ...steps(ran, swing)).toFixed(3), swingStopping: rel > 0 ? +Math.max(0, ...steps(log.slice(rel - 1), swing)).toFixed(3) : null,
+      marches: after.length ? +turned(after).toFixed(4) : null, back: after.length ? steps(after, (e, q) => Math.max(0, e.stride - q.stride)).filter((d) => d > 1e-9).length : null,
+      legAtEnd: +log[log.length - 1].leg.toFixed(3), unsynced: unsynced(log), frames: log.length,
     };
-    check(rel > 0 && r.shownAtRelease !== 1 && k0 > rel && ks >= k0 && r.standAfter <= 0.25 && r.single === 0 && r.standsOn && r.unsynced === 0,
-      `${name}: let go mid-stride (${how === 'keys' ? 'the keyboard' : 'the touch stick'}; stride frame ${r.shownAtRelease} at ${r.speed} m/s), the walker glides ${r.glideFrames} frames, then shows the stand frame ${r.standAfter} s of game time after player.moving turns false (<= 0.25 s; ${r.holdFrames} frames, ${r.realMs} ms of the clock), and no frame index is on screen for a single frame from the release to the stand (runs ${r.runs}) (${JSON.stringify(r)})`);
+    check(rel > 0 && Math.abs(r.legAtRelease) >= 0.4 && k0 > rel && ks >= k0 && r.standAfter <= 0.4 && r.swingStopping <= r.swingRunning * 1.05 && r.marches === 0 && r.back === 0 && Math.abs(r.legAtEnd) < 0.05 && r.unsynced === 0,
+      `${name}: let go mid-stride (${how === 'keys' ? 'the keyboard' : 'the touch stick'}; the leg ${r.legAtRelease} rad out at ${r.speed} m/s), the walker glides ${r.glideFrames} frames, then stands ${r.standAfter} s of game time after player.moving turns false (<= 0.4 s; ${r.fadeFrames} frames, ${r.realMs} ms of the clock), without a jump (the thigh ${r.swingStopping} rad a frame at most, running ${r.swingRunning}) or a step on the spot (${JSON.stringify(r)})`);
     return r;
   };
 
   if (desktop) {
-    // ---- the diagonal walk: the road 22.5° right of straight ahead, on the boundary between 'n' and 'ne'
+    // ---- the diagonal walk: the road 22.5° right of straight ahead
     await page.evaluate(() => { const R = window.__motionRoad; window.__motion.place(R.start, R.dir - Math.PI / 8); });
     await startLog(); await frames(3);
     await page.keyboard.down('KeyW');
@@ -2217,24 +2205,21 @@ async function checkMotion(page, name, spec) {
     await frames(3);
     const walk = await stopLog(), dir = await page.evaluate(() => window.__motionRoad.dir);
     const i0 = walk.findIndex((e) => e.input > 0), win = i0 < 0 ? [] : walk.filter((e) => e.input > 0 && e.gt - walk[i0].gt >= 0.3 - 1e-9 && e.gt - walk[i0].gt <= 3.3 + 1e-9);
-    const B = -3 * Math.PI / 8, offs = win.map((e) => deg(wrap(screenAngle(e) - B))), nearest = win.map((e) => (Math.round(screenAngle(e) / (Math.PI / 4)) + 8) % 8);
     const a = walk[Math.max(0, i0)], b = win[win.length - 1] || a, dx = b.x - a.x, dy = b.y - a.y;
     const d = {
-      rows: [...new Set(win.map((e) => ROW_NAMES[e.row]))].join('/'), changes: changes(win.map((e) => e.row)), frames: win.length, secs: win.length ? +(b.gt - win[0].gt).toFixed(2) : 0,
-      offBoundary: [Math.min(...offs), Math.max(...offs)], nearestRowChanges: changes(nearest),
-      along: Math.round(dx * Math.sin(dir) - dy * Math.cos(dir)), aside: Math.round(Math.abs(dx * Math.cos(dir) + dy * Math.sin(dir))), speed: +b.speed.toFixed(1), unsynced: unsynced(walk),
+      offHeading: deg(Math.max(0, ...win.map((e) => Math.abs(wrap(e.head - e.facing))))), offRoad: deg(Math.max(0, ...win.map((e) => Math.abs(wrap(e.head - dir))))), turn: deg(Math.max(0, ...steps(win, (e, q) => wrap(e.head - q.head)))), frames: win.length, secs: win.length ? +(b.gt - win[0].gt).toFixed(2) : 0,
+      strides: +(turned(win) / (2 * Math.PI)).toFixed(1), foot: most(walk, (e) => e.foot), along: Math.round(dx * Math.sin(dir) - dy * Math.cos(dir)), aside: Math.round(Math.abs(dx * Math.cos(dir) + dy * Math.sin(dir))), speed: +b.speed.toFixed(1), unsynced: unsynced(walk),
     };
     result.diagonal = d;
-    check(d.changes <= 1 && d.secs >= 2.9 && d.along > 150 && d.aside < 30 && d.unsynced === 0,
-      `${name}: walking a road along a row boundary (${d.offBoundary.join('..')}° about the line between 'n' and 'ne') for ${d.secs} s of game time after the first 0.3 s, the sheet row changes ${d.changes} time(s) (<= 1; rows ${d.rows}; picking the nearest row would change it ${d.nearestRowChanges} times) (${JSON.stringify(d)})`);
+    check(d.offHeading < 0.2 && d.offRoad < 15 && d.turn <= 15 && d.strides > 2 && d.foot === 0 && d.secs >= 2.9 && d.along > 150 && d.aside < 30 && d.unsynced === 0,
+      `${name}: walking a road that runs across the screen for ${d.secs} s of game time after the first 0.3 s, the body heads along it (within ${d.offRoad}°), turns ${d.turn}° a frame at most (<= 15) and keeps on the ground, ${d.strides} strides (${JSON.stringify(d)})`);
     // motion on, the control for 움직임 줄이기 below: the steps bounce and the body leans into the first turn
-    result.normal = { bounce: most(win, (e) => e.lift), lean: most(walk, (e) => e.rot) };
+    result.normal = { bounce: most(win, (e) => e.lift), lean: most(walk, (e) => e.roll) };
 
     // ---- the stop at the keyboard
     result.stop = await stop('keys');
 
-    // ---- the camera turn: standing, the screen angle on the 'n' row's centre (seen from behind); a mouse drag turns the
-    // camera 90° (controls.js: 0.006 rad a pixel) in 20 steps, one a frame
+    // ---- the camera turn: standing, seen from behind; a mouse drag turns the camera 90° (controls.js: 0.006 rad a pixel) in 20 steps, one a frame
     await page.evaluate(() => { const W = window.__hs3d.world; W.view.userYaw = W.player.facing; W.cam.tx = null; });
     await startLog(); await frames(3);
     const at = await page.evaluate(() => { const x = Math.round(innerWidth * 0.62), y = Math.round(innerHeight * 0.4); return { x, y, on: document.elementFromPoint(x, y)?.id }; });
@@ -2246,15 +2231,14 @@ async function checkMotion(page, name, spec) {
     const turn = await stopLog();
     const t0 = turn[2], t1 = turn[turn.length - 1];
     const c = {
-      on: at.on, from: `${ROW_NAMES[t0.row]} at ${deg(screenAngle(t0))}°`, to: `${ROW_NAMES[t1.row]} at ${deg(screenAngle(t1))}°`, turned: deg(wrap(t1.yaw - t0.yaw)),
-      rows: turn.map((e) => ROW_NAMES[e.row]).filter((v, i, l) => !i || v !== l[i - 1]).join('>'), changes: changes(turn.map((e) => e.row)), frames: turn.length,
+      on: at.on, turned: deg(wrap(t1.yaw - t0.yaw)), seenFrom: [deg(wrap(t0.yaw - t0.head)), deg(wrap(t1.yaw - t1.head))], body: deg(Math.max(...turn.map((e) => Math.abs(wrap(e.head - t0.head))))), frames: turn.length,
       moved: Math.round(Math.hypot(t1.x - t0.x, t1.y - t0.y)), unsynced: unsynced(turn),
     };
     result.camera = c;
-    check(c.on === 'c' && Math.abs(deg(screenAngle(t0)) + 90) < 1 && Math.abs(Math.abs(c.turned) - 90) < 2 && c.changes <= 2 && c.moved === 0 && c.unsynced === 0,
-      `${name}: standing on a row centre, the camera turned ${c.turned}° by a mouse drag: the row changes ${c.changes} time(s) (<= 2; ${c.rows}) (${JSON.stringify(c)})`);
+    check(c.on === 'c' && Math.abs(c.seenFrom[0]) < 1 && Math.abs(Math.abs(c.turned) - 90) < 2 && c.body === 0 && Math.abs(Math.abs(c.seenFrom[1]) - 90) < 2 && c.moved === 0 && c.unsynced === 0,
+      `${name}: standing, the camera turned ${c.turned}° by a mouse drag shows the explorer from the side: the body keeps its heading (${JSON.stringify(c)})`);
 
-    // ---- the preview strip: seen from the side (the 'e' row), zoomed in; D held for about 0.3 s
+    // ---- the preview strip: seen from the side, zoomed in; D held for about 0.3 s
     await page.evaluate(() => { const W = window.__hs3d.world, R = window.__motionRoad; window.__motion.place(R.start, R.dir - Math.PI / 2); W.view.zoom = 0.55; });
     await startLog(); await frames(6);
     const shots = [];
@@ -2265,14 +2249,14 @@ async function checkMotion(page, name, spec) {
       await page.screenshot({ path: path.join(OUT, file) });
       if (i === 2) await page.keyboard.up('KeyD');
       await page.evaluate(() => window.__motion.thaw());
-      shots.push({ file, ...e, row: ROW_NAMES[e.row] });
+      shots.push({ file, ...e });
     }
     await page.keyboard.up('KeyD');
     await stopLog();
     await page.evaluate(() => { window.__hs3d.world.view.zoom = 1; });
     result.strip = shots;
-    check(shots[0].speed > 0 && shots[3].speed < shots[2].speed && shots[7].speed === 0 && shots[7].frame === 1,
-      `${name}: the motion strip, 8 shots of the walker starting, walking and stopping: ${shots.map((s) => `${s.file} +${s.gt} s ${s.row}${s.frame} ${s.speed} m/s`).join(' · ')}`);
+    check(shots[0].speed > 0 && shots[3].speed < shots[2].speed && shots[7].speed === 0 && shots[2].stride > 0.8 && shots[7].stride < 0.3,
+      `${name}: the motion strip, 8 shots of the walker starting, walking and stopping: ${shots.map((s) => `${s.file} +${s.gt} s stride ${s.stride} ${s.speed} m/s`).join(' · ')}`);
 
     // ---- 움직임 줄이기: the NPC is the first one a teleport puts within the talk radius (80 m); it greets an explorer
     // coming from beyond 450 m (the road start, 600 m or more away)
@@ -2292,16 +2276,17 @@ async function checkMotion(page, name, spec) {
       await page.evaluate((i) => { const R = window.__motionRoad; window.__hs3d.teleport(R.start[0], R.start[1]); window.__motion.npc = i; }, npc.i);
       await startLog(); await frames(2);
       await page.evaluate((i) => { const q = window.__hs3d.world.npcLayer.items[i].npc.point; window.__hs3d.teleport(q[0] + 30, q[1]); }, npc.i);
-      await frames(14);
+      await frames(24);
       const all = await stopLog(), log = all.filter((e) => e.npc && e.npc.d <= 80);
       await page.evaluate(() => { window.__motion.npc = null; });
-      return { frames: log.length, greeted: log.some((e) => e.npc.greet), hop: most(log, (e) => e.npc.dy), sway: most(log, (e) => e.npc.rot), breath: most(log, (e) => e.npc.ky), near: most(log, (e) => e.npcNear), busy: most(log, (e) => e.npcBusy), unsynced: unsynced(all) };
+      const last = log[log.length - 1];
+      return { frames: log.length, shown: log.filter((e) => e.npc.shown).length, waved: log.some((e) => e.npc.wave), off: last ? deg(last.npc.off) : null, breath: most(log, (e) => e.npc.breath), near: most(log, (e) => e.npcShown), busy: most(log, (e) => e.npcBusy), unsynced: unsynced(all) };
     };
     const lively = await greet();
     const standing = await (async () => { await startLog(); await frames(6); return stopLog(); })();
-    const on = { ...result.normal, breath: most(standing, (e) => e.sy / e.py - 1), npc: lively };
-    check(on.bounce > 0.05 && on.bounce <= 0.8 + 1e-9 && on.lean <= 0.12 && on.breath > 0 && on.breath <= 0.015 && !!lively && lively.greeted && lively.hop <= 1.2 + 1e-9 && lively.sway > 0 && lively.sway <= 0.03 + 1e-9 && lively.breath > 0 && lively.breath <= 0.015,
-      `${name}: with motion on the steps bounce (up to ${on.bounce} m), the walker leans (${on.lean} rad) and breathes standing (${on.breath}), and the NPC greets the explorer coming up (its hop, 0.35 s of the clock, ${lively?.hop} m in the frames drawn), sways (${lively?.sway} rad) and breathes (${lively?.breath}) (${JSON.stringify(on)})`);
+    const on = { ...result.normal, breath: most(standing, (e) => e.breath), npc: lively };
+    check(on.bounce > 0.05 && on.bounce <= 1.5 + 1e-9 && on.lean <= 0.06 + 1e-9 && on.breath > 0 && on.breath <= 0.018 + 1e-9 && !!lively && lively.shown > 6 && lively.waved && lively.off < 10 && lively.breath > 0 && lively.breath <= 0.018 + 1e-9,
+      `${name}: with motion on the steps bounce (up to ${on.bounce} m), the walker leans (${on.lean} rad) and breathes standing (${on.breath}), and the villager the explorer comes up to is a 3D figure that turns to it (${lively?.off}° off) and waves (${JSON.stringify(on)})`);
     const setMotion = (v) => page.evaluate((v) => {
       const W = window.__hs3d.world;
       document.getElementById('home-btn').click(); document.getElementById('tab-settings').click();
@@ -2319,18 +2304,15 @@ async function checkMotion(page, name, spec) {
     await page.waitForFunction(() => { const l = window.__motion.log; return l.length > 10 && l.slice(-6).every((e) => !e.moving && e.input === 0); }, null, { timeout: 180000, polling: 100 });
     const quietWalk = await stopLog();
     const w0 = quietWalk.findIndex((e) => e.input > 0), w1 = quietWalk.findLastIndex((e) => e.input > 0);
-    const notPlain = (e) => Math.abs(e.lift) > 1e-6 || e.rot !== 0 || Math.abs(e.sx - e.px) > 1e-6 || Math.abs(e.sy - e.py) > 1e-6 || Math.abs(e.shadow - 8.5) > 1e-9;   // actors.js shadowSize 8.5
-    const plain = {
-      walked: w0 < 0 ? 0 : +(quietWalk[w1].gt - quietWalk[w0].gt).toFixed(2), frames: quietWalk.length, notPlain: quietWalk.filter(notPlain).length,
-      lift: most(quietWalk, (e) => e.lift), rotation: most(quietWalk, (e) => e.rot), scale: most(quietWalk, (e) => Math.max(Math.abs(e.sx - e.px), Math.abs(e.sy - e.py))),
-      strides: w0 < 0 ? 0 : changes(quietWalk.slice(w0, w1 + 1).map((e) => e.frame)), unsynced: unsynced(quietWalk),
-    };
-    check(plain.walked >= 2 && plain.notPlain === 0 && plain.strides > 4 && plain.unsynced === 0,
-      `${name}: with 움직임 줄이기 on, over ${plain.walked} s of walking and the stop the walker's y offset, rotation, scale and shadow keep their plain values in all ${plain.frames} frames, the stride frames still changing with the distance (${plain.strides} times) (${JSON.stringify(plain)})`);
+    const notPlain = (e) => e.lift !== 0 || e.roll !== 0 || e.breath !== 0 || e.foot !== 0 || e.act || Math.abs(e.shadow - 7.5) > 1e-9;   // actors.js shadowSize 7.5
+    const legs = w0 < 0 ? [] : quietWalk.slice(w0, w1 + 1).map((e) => Math.sign(e.leg));
+    const plain = { walked: w0 < 0 ? 0 : +(quietWalk[w1].gt - quietWalk[w0].gt).toFixed(2), frames: quietWalk.length, notPlain: quietWalk.filter(notPlain).length, swings: legs.filter((v, i) => i && v !== legs[i - 1]).length, unsynced: unsynced(quietWalk) };
+    check(plain.walked >= 2 && plain.notPlain === 0 && plain.swings > 3 && plain.unsynced === 0,
+      `${name}: with 움직임 줄이기 on, over ${plain.walked} s of walking and the stop the walker neither bounces, leans, breathes nor gestures in any of the ${plain.frames} frames, its legs still striding (${plain.swings} swings) (${JSON.stringify(plain)})`);
     const quiet = await greet();
     result.reduced = { walker: plain, npc: quiet };
-    check(!!quiet && quiet.frames > 6 && !quiet.greeted && quiet.hop === 0 && quiet.sway === 0 && quiet.breath === 0 && quiet.busy === 0 && quiet.unsynced === 0,
-      `${name}: with 움직임 줄이기 on, the NPC the explorer comes up to does not hop, sway or breathe, nor do any of the ${quiet?.near} NPCs within 450 m (${JSON.stringify(quiet)})`);
+    check(!!quiet && quiet.shown > 6 && !quiet.waved && quiet.off < 1 && quiet.breath === 0 && quiet.busy === 0 && quiet.unsynced === 0,
+      `${name}: with 움직임 줄이기 on, the villager the explorer comes up to turns to it without waving or breathing, nor does any of the ${quiet?.near} villagers in 3D move (${JSON.stringify(quiet)})`);
     const back = await setMotion('on');
     check(!back.actors && !back.npcs && !back.html && !back.paused, `${name}: 움직임 줄이기 off again (${JSON.stringify(back)})`);
   } else result.stop = await stop('stick');
@@ -2372,10 +2354,10 @@ async function run(browser, site, spec) {
   page.on('pageerror', (e) => errors.push(String(e && e.stack || e)));
   page.on('console', (m) => { if (m.type() === 'error') console.log(`  [${name} console.error] ${m.text().slice(0, 300)}`); });
   const shot = (file) => page.screenshot({ path: path.join(OUT, `${name}-${file}.png`) });
-  // the walking sheets fetched, and whether before the game was first ready (Task 9: the others load on first use)
+  // the 2D's walking and riding sheets, should any still be fetched (the 3D figures need none)
   const sheets = [];
   let booted = false;
-  page.on('request', (r) => { const file = r.url().split('/').pop(); if (/^walk-cycle-/.test(file)) sheets.push({ file, boot: !booted }); });
+  page.on('request', (r) => { const file = r.url().split('/').pop(); if (/^(walk-cycle|motion)-/.test(file)) sheets.push(file); });
   // the first load (spec §13-1 aims at about 10 MB; logged, no gate): every file answered before the game was ready
   const firstLoad = [];
   if (spec.firstLoad) page.on('response', (r) => { const u = new URL(r.url()); if (!booted && r.status() === 200 && /^https?:$/.test(u.protocol) && u.pathname.startsWith(SUB)) firstLoad.push(u.pathname); });

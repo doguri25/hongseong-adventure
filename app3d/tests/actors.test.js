@@ -7,7 +7,7 @@ import { toRender } from '../src/frame.js';
 // A 2D-canvas stand-in: Actors paints its shadow, ring and trail textures on canvases (no DOM in Node).
 const ctx2d = new Proxy({}, { get: (t, k) => (k in t ? t[k] : () => ({ addColorStop() {}, width: 10 })), set: (t, k, v) => { t[k] = v; return true; } });
 globalThis.document ??= { createElement: () => ({ width: 0, height: 0, getContext: () => ctx2d }) };
-const { Actors, wardrobeFx, stepTrail, trailAlpha, TRAIL_EVERY, TRAIL_LIFE, lean, tiltFor, lookDown, FIDGET } = await import('../src/world/actors.js');
+const { Actors, wardrobeFx, stepTrail, trailAlpha, TRAIL_EVERY, TRAIL_LIFE, lean, tiltFor, lookDown, FIDGET, FOOT_SHADE } = await import('../src/world/actors.js');
 const { HIP } = await import('../src/world/figure/motion.js');
 const { SEAT } = await import('../src/world/figure/bike.js');
 
@@ -232,4 +232,15 @@ test('탐험복 repaints the clothes on every body the character has, and comes 
   a.setCharacter('raccoon'); a.update(p, CAM(50), 1 / 60, 0.1, field);
   assert.deepEqual(drawn(a.figure), ['pith+vest'], 'the raccoon puts a vest on');
   a.setOutfit('default'); assert.deepEqual(drawn(a.figure), ['pith']);
+});
+
+test('the round shade: light beside the sun\'s shadow, full where there is none, along the slope; a car keeps its own', () => {
+  const a = make(), p = walker(), slope = { renderY: (x) => 5 + x * 0.2 };
+  a.update(p, { yaw: 0 }, 1 / 30, 1, field);
+  const foot = a.shadow.material; assert.equal(foot.opacity, FOOT_SHADE);
+  a.sunShadow = false; a.update(p, { yaw: 0 }, 1 / 30, 1.1, slope);
+  assert.equal(a.shadow.material, foot); assert.equal(foot.opacity, 1);
+  const up = new THREE.Vector3(0, 1, 0).applyQuaternion(a.shadow.quaternion); assert.ok(up.x < -0.15 && Math.abs(up.z) < 1e-6, `lies on the slope (${up.toArray()})`);
+  a.update({ ...p, mode: 'car', heading: 1 }, { yaw: 0 }, 1 / 30, 1.2, field);
+  assert.notEqual(a.shadow.material, foot); assert.deepEqual(a.shadow.rotation.toArray().slice(0, 3).map((v) => +v.toFixed(6) + 0), [0, -1, 0]);
 });

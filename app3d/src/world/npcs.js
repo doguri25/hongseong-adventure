@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { createNpcs } from '#game/npcs.js';
 import { project, toRender } from '../frame.js';
 import { RESIDENT_ROLES } from './actor-assets.js';
-import { tiltFor, lookDown } from './actors.js';
+import { tiltFor, lookDown, lieOnGround, footShadeMaterial, discGeometry } from './actors.js';
 import { Figure, isBuilt } from './figure/figure.js';
 import { FOLK } from './figure/folk.js';
 import { createPose, idlePose, holdPose } from './figure/motion.js';
@@ -14,7 +14,7 @@ export const NPC_HEIGHT = 20, TALK_RADIUS = 80, BUBBLE_SHOW = 450;
 // turns to the player within WATCH and waves on each arrival within TALK_RADIUS (again only once the player has left
 // BUBBLE_SHOW). One new figure per frame at most, and one look sculpted ahead every AHEAD seconds.
 export const FIGURE_NEAR = 520, FIGURE_FAR = 600, WATCH = 170;
-const TURN = 5, AHEAD = 0.25, SCALE = NPC_HEIGHT / 24;
+const TURN = 5, AHEAD = 0.25, SHADE = 6.2, SCALE = NPC_HEIGHT / 24;
 const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const hash = (str) => { let h = 2166136261; for (const ch of String(str)) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return (h >>> 0) / 4294967296; };   // 0..1
 
@@ -41,7 +41,9 @@ function showCell(sprite, tex, size, cell, height) {
 
 export class NpcLayer {
   constructor(scene, npcs, assets, field, { reduced = false } = {}) {
-    this.npcs = npcs; this.reduced = reduced; this.pose = createPose(); this.ahead = 0; this.looks = [...new Set(npcs.map((n) => FOLK[n.sprite] || FOLK['local-guide']))];
+    this.npcs = npcs; this.reduced = reduced; this.field = field;
+    this.sunShadow = true; this.shade = { geometry: discGeometry(), material: footShadeMaterial() };   // a round shade under each figure where the quality draws no sun shadows (main.js)
+    this.pose = createPose(); this.ahead = 0; this.looks = [...new Set(npcs.map((n) => FOLK[n.sprite] || FOLK['local-guide']))];
     this.group = new THREE.Group(); this.group.name = 'npcs'; scene.add(this.group);
     const bubbleMat = new THREE.SpriteMaterial({ map: bubbleTexture(), transparent: true, depthWrite: false, fog: false });
     const cache = new Map();   // one texture+material per sprite name (clones share the sheet image)
@@ -70,7 +72,7 @@ export class NpcLayer {
       bubble.position.set(X, y + NPC_HEIGHT + 2, Z);
       this.group.add(sprite, bubble);
       const r = hash(npc.id ?? `${npc.point[0]},${npc.point[1]}`), home = Math.PI + (r - 0.5) * 1.6;   // roughly south: toward the camera as the game opens
-      return { npc, sprite, bubble, y, X, Z, frame: e.frame, look: FOLK[npc.sprite] || FOLK['local-guide'], figure: null, seed: r * 40, home, facing: home, armed: null };
+      return { npc, sprite, bubble, y, X, Z, frame: e.frame, look: FOLK[npc.sprite] || FOLK['local-guide'], figure: null, shade: null, seed: r * 40, home, facing: home, armed: null };
     });
   }
 
@@ -90,6 +92,9 @@ export class NpcLayer {
   _figure(it) {
     const f = it.figure = new Figure(it.look, { seed: it.seed, share: true });
     f.group.position.set(it.X, it.y, it.Z); f.group.scale.setScalar(SCALE); f.group.visible = false; this.group.add(f.group);
+    const s = it.shade = new THREE.Mesh(this.shade.geometry, this.shade.material);
+    s.scale.set(SHADE, 1, SHADE); s.position.set(it.X, it.y + 0.3, it.Z); s.visible = false; this.group.add(s);
+    lieOnGround(s.quaternion, this.field, it.npc.point[0], it.npc.point[1], false, 0);
     return f;
   }
 
@@ -102,7 +107,7 @@ export class NpcLayer {
       const near = d < (it.figure?.group.visible ? FIGURE_FAR : FIGURE_NEAR);
       if (near && !it.figure && d < best) { best = d; wanted = it; }
       const f = near ? it.figure : null;
-      if (it.figure) it.figure.group.visible = near;
+      if (it.figure) { it.figure.group.visible = near; it.shade.visible = near && !this.sunShadow; }
       it.sprite.visible = !f;
       // the greeting: armed when the player is outside TALK_RADIUS at the start, re-armed once beyond BUBBLE_SHOW
       if (it.armed === null) it.armed = d > TALK_RADIUS; else if (d >= BUBBLE_SHOW) it.armed = true;
