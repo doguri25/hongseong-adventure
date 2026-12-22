@@ -92,7 +92,7 @@ test('stepPool retires a particle when age >= life and keeps the live ones packe
 });
 
 test('a burst gives 40 particles that rise, fall and are gone by 1.2 s', () => {
-  assert.deepEqual({ count: SPARKLE.count, life: SPARKLE.life, low: SPARKLE.low, high: SPARKLE.high, rise: SPARKLE.rise }, { count: 40, life: 1.2, low: 2, high: 30, rise: [8, 20] });
+  assert.deepEqual({ count: SPARKLE.count, life: SPARKLE.life, low: SPARKLE.low, high: SPARKLE.high, rise: SPARKLE.rise }, { count: 40, life: 1.2, low: 2, high: 30, rise: [10, 30] });
   assert.equal(GRAVITY, 9);
   const pool = createPool(), pin = { r: 0.03, g: 0.17, b: 0.52 };
   const n = burst(pool, [100, 50, -20], pin, seeded(1));
@@ -101,9 +101,9 @@ test('a burst gives 40 particles that rise, fall and are gone by 1.2 s', () => {
   for (let i = 0; i < 40; i++) {
     const x = pool.pos[i * 3], y = pool.pos[i * 3 + 1], z = pool.pos[i * 3 + 2], vx = pool.vel[i * 3], vy = pool.vel[i * 3 + 1], vz = pool.vel[i * 3 + 2];
     assert.ok(y >= 50 + 2 - 1e-4 && y <= 50 + 30 + 1e-4, `spawn height ${y - 50} m above the ground`);
-    assert.ok(Math.hypot(x - 100, z + 20) <= 4, 'on the place');
-    assert.ok(vy >= 8 - 1e-4 && vy <= 20 + 1e-4, `rises at ${vy} m/s`);
-    assert.ok(Math.hypot(vx, vz) <= 4, 'a little spread');
+    assert.ok(Math.hypot(x - 100, z + 20) <= SPARKLE.radius + 1e-3, 'on the place');
+    assert.ok(vy >= 10 - 1e-4 && vy <= 30 + 1e-4, `rises at ${vy} m/s`);
+    assert.ok(Math.hypot(vx, vz) <= SPARKLE.spread + 1e-3, 'spreads');
     for (const [k, c] of [['r', 0], ['g', 1], ['b', 2]]) {
       const v = pool.color[i * 3 + c];
       assert.ok(v >= pin[k] - 1e-6 && v <= 1 + 1e-6, `${k} ${v} between the pin colour and white`);
@@ -122,7 +122,7 @@ test('a burst gives 40 particles that rise, fall and are gone by 1.2 s', () => {
   run(1.1);
   assert.equal(pool.live, 40, 'all still there at 1.1 s');
   for (let i = 0; i < 40; i++) assert.ok(Math.abs(pool.vel[i * 3 + 1] - (vy0[i] - GRAVITY * 1.1)) < 1e-3, 'slowed by gravity');
-  assert.ok(Array.from({ length: 40 }, (_, i) => pool.vel[i * 3 + 1]).some((v) => v < 0), 'the slower ones are falling by 1.1 s');
+  assert.ok(Array.from({ length: 40 }, (_, i) => pool.vel[i * 3 + 1]).some((v) => v < 5), 'the slower ones have all but stopped by 1.1 s');
   run(1.2);
   assert.equal(pool.live, 0, 'gone by 1.2 s');
 });
@@ -159,10 +159,10 @@ test('reduced: sparkle() emits nothing and turning reduced on clears live partic
   assert.ok(group && group.parent === scene && add.parent === group && soft.parent === group, 'two Points in the scene');
   assert.ok(add.isPoints && soft.isPoints);
   // the sparkle adds light and ignores fog; dust and cloud blend normally; neither writes depth
-  assert.equal(add.material.blending, THREE.AdditiveBlending); assert.equal(add.material.fog, false);
+  assert.equal(add.material.blending, THREE.CustomBlending); assert.equal(add.material.blendSrc, THREE.OneFactor); assert.equal(add.material.blendDst, THREE.OneMinusSrcAlphaFactor); assert.ok('SPARK' in add.material.defines); assert.equal(add.material.fog, false);
   assert.equal(soft.material.blending, THREE.NormalBlending); assert.equal(soft.material.transparent, true);
   for (const m of [add.material, soft.material]) { assert.equal(m.depthWrite, false); assert.equal(m.transparent, true); }
-  assert.equal(add.material.uniforms.uMap.value, soft.material.uniforms.uMap.value, 'one shared texture');
+  assert.ok(add.material.uniforms.uMap.value.isTexture && soft.material.uniforms.uMap.value.isTexture && add.material.uniforms.uMap.value !== soft.material.uniforms.uMap.value, 'a star and a puff');
   assert.equal(fx.sparkle({ id: 'a' }), 0, 'reduced: nothing');
   fx.update(player, 1 / 60, 0);
   assert.equal(fx.live, 0); assert.equal(add.visible, false);
@@ -176,7 +176,7 @@ test('reduced: sparkle() emits nothing and turning reduced on clears live partic
   assert.ok(!soft.visible && soft.geometry.drawRange.count === 0);
   const pos = add.geometry.attributes.position.array, tint = add.geometry.attributes.tint.array, size = add.geometry.attributes.psize.array;
   for (let i = 0; i < 40; i++) {
-    assert.ok(Math.hypot(pos[i * 3] - 10, pos[i * 3 + 2] + 5) < 5 && pos[i * 3 + 1] > 20 + 2 && pos[i * 3 + 1] < 20 + 31, 'drawn at the place');
+    assert.ok(Math.hypot(pos[i * 3] - 10, pos[i * 3 + 2] + 5) <= SPARKLE.radius + 1e-2 && pos[i * 3 + 1] > 20 + 2 && pos[i * 3 + 1] < 20 + 31, 'drawn at the place');
     assert.ok(tint[i * 4 + 3] > 0.9 && tint[i * 4 + 3] <= 1 && size[i] > 0, 'bright at the start');
   }
   fx.reduced = true;
@@ -242,7 +242,7 @@ test('the sparkle rises from the place layer\'s own spot in its pin colour mixed
   assert.equal(fx.sparkle(layer.places[0]), 40);
   const pin = new THREE.Color(TYPE_COLOR.heritage), P = fx.pool;
   for (let i = 0; i < P.live; i++) {
-    assert.ok(Math.hypot(P.pos[i * 3] - it.X, P.pos[i * 3 + 2] - it.Z) <= 4);
+    assert.ok(Math.hypot(P.pos[i * 3] - it.X, P.pos[i * 3 + 2] - it.Z) <= SPARKLE.radius + 1e-2);
     assert.ok(P.pos[i * 3 + 1] >= it.groundY + 2 - 1e-3 && P.pos[i * 3 + 1] <= it.groundY + 30 + 1e-3);
     // linear colour, between the pin's and white: red stays the strongest channel of a heritage (red-brown) pin
     const r = P.color[i * 3], g = P.color[i * 3 + 1], b = P.color[i * 3 + 2];
@@ -309,7 +309,7 @@ const count = (pool, kind) => { let n = 0; for (let i = 0; i < pool.live; i++) i
 const NO_PLACES = { item: () => null };
 
 test('dustRate is 0 for walk, bike, boat, a slow car and a flying plane, and grows with speed for car and supercar', () => {
-  assert.deepEqual({ rate: DUST.rate, from: DUST.from, life: DUST.life, size: DUST.size, alpha: DUST.alpha, color: DUST.color }, { rate: 30, from: 0.35, life: 0.9, size: [3, 9], alpha: 0.35, color: '#cbbd9f' });
+  assert.deepEqual({ gap: DUST.gap, from: DUST.from, life: DUST.life }, { gap: 4, from: 0.35, life: 0.9 });
   for (const m of ['walk', 'bike', 'boat', 'slowplane', 'plane']) assert.equal(dustRate(rider(m, 1)), 0, `${m}: no dust`);
   assert.equal(dustRate(null), 0);
   for (const m of ['car', 'supercar']) {
@@ -318,21 +318,25 @@ test('dustRate is 0 for walk, bike, boat, a slow car and a flying plane, and gro
     assert.equal(dustRate(rider(m, 0.35)), 0, `${m} at 0.35 x vmax: not above it`);
     const r = [0.4, 0.6, 0.8, 1].map((k) => dustRate(rider(m, k)));
     for (let k = 1; k < r.length; k++) assert.ok(r[k] > r[k - 1], `${m}: grows with speed ${r}`);
-    assert.ok(Math.abs(r[3] - 30) < 1e-9 && Math.abs(r[1] - 18) < 1e-9, `${m}: 30/s x the speed ratio (${r})`);
-    assert.equal(dustRate(rider(m, 1.5)), 30, 'never more than 30/s');
+    const top = speedMax(rider(m, 1));
+    assert.ok(Math.abs(r[3] - top / 4) < 1e-9 && Math.abs(r[1] - 0.6 * top / 4) < 1e-9, `${m}: one every 4 m (${r})`);
+    assert.equal(dustRate(rider(m, 1.5)), top / 4, 'never more than at the top speed');
+    assert.ok(DUST.size[1] * (1 - DUST.vary) > 2 * DUST.gap, 'the puffs of one wheel close up into a cloud');
     assert.ok(dustRate(rider(m, 0.6, 0, { speedSetting: 2 })) > 0 && dustRate(rider(m, 0.3, 0, { speedSetting: 2 })) === 0, 'by the speed setting\'s vmax');
   }
 });
 
 test('trailRate is 0 on the ground and below half speed', () => {
-  assert.deepEqual({ rate: TRAIL.rate, from: TRAIL.from, life: TRAIL.life, size: TRAIL.size, alpha: TRAIL.alpha }, { rate: 20, from: 0.5, life: 1.6, size: [2, 5], alpha: 0.55 });
+  assert.deepEqual({ gap: TRAIL.gap, from: TRAIL.from, life: TRAIL.life }, { gap: { slowplane: 6, plane: 14 }, from: 0.5, life: 1.6 });
   for (const m of ['walk', 'bike', 'car', 'supercar', 'boat']) assert.equal(trailRate(rider(m, 1)), 0, `${m}: on the ground`);
   assert.equal(trailRate(null), 0);
   for (const m of ['slowplane', 'plane']) {
     assert.equal(trailRate(rider(m, 0.3)), 0, `${m} slow`);
     assert.equal(trailRate(rider(m, 0.5)), 0, `${m} at half speed: not above it`);
-    assert.equal(trailRate(rider(m, 0.55)), 20, `${m}: 20/s per wingtip`);
-    assert.equal(trailRate(rider(m, 1)), 20);
+    const top = speedMax(rider(m, 1)), near = (a, b) => Math.abs(a - b) < 1e-9;
+    assert.ok(near(trailRate(rider(m, 0.55)), 0.55 * top / TRAIL.gap[m]) && near(trailRate(rider(m, 1)), top / TRAIL.gap[m]), `${m}: one every ${TRAIL.gap[m]} m from each wingtip`);
+    assert.ok(TRAIL.size[m][1] * (1 - TRAIL.vary) >= 0.8 * 2 * TRAIL.gap[m] * 0.99, 'the puffs close up into a ribbon');
+    assert.ok(2 * TRAIL.life * trailRate(rider(m, 1)) < MAX_PARTICLES, `${m}: a whole trail fits in the pool`);
   }
 });
 
@@ -344,13 +348,14 @@ test('emission by accumulated time: 1 s at dt 1/120 and at dt 1/10 emits the sam
     drive(fp, plane, gap, 1); drive(fc, car, gap, 1);
     return { gap, cloud: count(fp.pool, KIND.cloud), others: fp.live - count(fp.pool, KIND.cloud), dust: count(fc.pool, KIND.dust), dustY: meanY(fc.pool), plane, fp };
   });
-  // the trail lives 1.6 s, so all of 1 s is still there: 20/s from each of the two wingtips
+  // the trail lives 1.6 s, so all of 1 s is still there, from each of the two wingtips
+  const clouds = 2 * trailRate(rider('plane', 0.9)), dusts = 0.9 * dustRate(rider('supercar', 0.8));
   for (const r of runs) {
-    assert.ok(Math.abs(r.cloud - 40) <= 1, `${r.gap}: ${r.cloud} cloud particles after 1 s`);
+    assert.ok(Math.abs(r.cloud - clouds) <= 2, `${r.gap}: ${r.cloud} cloud particles after 1 s`);
     assert.equal(r.others, 0, 'only cloud from a plane');
-    // the dust lives 0.9 s: what was raised in the last 0.9 s of 24/s (0.8 x 30)
-    assert.ok(Math.abs(r.dust - 0.9 * 24) <= 1, `${r.gap}: ${r.dust} dust puffs`);
-    assert.ok(Math.abs(r.dust - runs[0].dust) <= 1 && Math.abs(r.cloud - runs[0].cloud) <= 1, `${r.gap}: the same count as at 1/120`);
+    // the dust lives 0.9 s: what was raised in the last 0.9 s
+    assert.ok(Math.abs(r.dust - dusts) <= 1.01, `${r.gap}: ${r.dust} dust puffs`);
+    assert.ok(Math.abs(r.dust - runs[0].dust) <= 1 && Math.abs(r.cloud - runs[0].cloud) <= 2, `${r.gap}: the same count as at 1/120`);
     assert.ok(Math.abs(r.dustY - runs[0].dustY) <= 1, `${r.gap}: mean dust height ${r.dustY} vs ${runs[0].dustY}`);
   }
   // the trail leaves the two wingtips: either side of the plane's track, at the wing's height
@@ -385,11 +390,11 @@ test('dust puffs spawn behind the car (in the half-space opposite its heading)',
       let left = 0, rt = 0;
       for (let i = 0; i < P.live; i++) {
         const dx = P.pos[i * 3] - X, dz = P.pos[i * 3 + 2] - Z;
-        assert.ok(dx * fwd[0] + dz * fwd[1] < -E.back + 3, `${mode} ${heading}: behind the rear (${(dx * fwd[0] + dz * fwd[1]).toFixed(1)} m along)`);
+        assert.ok(dx * fwd[0] + dz * fwd[1] < -E.back + 5, `${mode} ${heading}: behind the rear (${(dx * fwd[0] + dz * fwd[1]).toFixed(1)} m along)`);
         const lat = dx * right[0] + dz * right[1];
-        assert.ok(Math.abs(Math.abs(lat) - E.side) < 2, `${mode} ${heading}: at a rear corner (${lat.toFixed(1)} m across)`);
+        assert.ok(Math.abs(Math.abs(lat) - E.side) < 5, `${mode} ${heading}: at a rear corner (${lat.toFixed(1)} m across)`);
         if (lat > 0) rt++; else left++;
-        assert.ok(P.pos[i * 3 + 1] > car.h && P.pos[i * 3 + 1] < car.h + 4, 'on the ground');
+        assert.ok(P.pos[i * 3 + 1] > car.h && P.pos[i * 3 + 1] < car.h + 8, 'on the ground');
         assert.equal(P.fall[i], 0);
       }
       assert.ok(Math.abs(left - rt) <= 1, `both rear corners: ${left} / ${rt}`);
@@ -402,7 +407,7 @@ test('dust puffs spawn behind the car (in the half-space opposite its heading)',
   car.x += fwd[0] * car.speed * 0.05; car.y += fwd[1] * car.speed * 0.05;   // the sim's clamped dt
   fx.update(car, 0.05, 50.45);
   const P = fx.pool, along = [], ages = [];
-  assert.ok(Math.abs(P.live - 30 * 0.45) <= 1, `${P.live} puffs for 0.45 s`);
+  assert.ok(Math.abs(P.live - dustRate(car) * 0.45) <= 1, `${P.live} puffs for 0.45 s`);
   for (let i = 0; i < P.live; i++) { along.push((P.pos[i * 3] - x0) * fwd[0] + (P.pos[i * 3 + 2] - z0) * fwd[1]); ages.push(P.age[i]); }
   assert.ok(Math.max(...along) - Math.min(...along) > 0.6 * car.speed * 0.05, `spread ${(Math.max(...along) - Math.min(...along)).toFixed(1)} m along the ${(car.speed * 0.05).toFixed(1)} m path`);
   assert.ok(Math.min(...ages) < 0.05 && Math.max(...ages) > 0.35 && Math.max(...ages) <= 0.45 + 1e-6, `ages ${Math.min(...ages)}..${Math.max(...ages)}`);
@@ -442,7 +447,9 @@ test('nothing without a player (the ferry voyage) or from a vehicle standing sti
 test('low quality halves the emission', () => {
   const run = (quality, p) => { const fx = new EffectsLayer(new THREE.Scene(), { quality, places: NO_PLACES }); drive(fx, p, 1 / 60, 1); return fx.live; };
   const high = run('high', rider('plane', 1)), low = run('low', rider('plane', 1));
-  assert.ok(Math.abs(high - 40) <= 1 && Math.abs(low - 20) <= 1, `trail ${high} -> ${low}`);
+  const all = 2 * trailRate(rider('plane', 1));
+  assert.ok(Math.abs(high - all) <= 2 && Math.abs(low - all / 2) <= 2, `trail ${high} -> ${low}`);
   const dh = run('medium', rider('car', 1)), dl = run('low', rider('car', 1));
-  assert.ok(Math.abs(dh - 27) <= 1 && Math.abs(dl - 13.5) <= 1, `dust ${dh} -> ${dl}`);
+  const puffs = 0.9 * dustRate(rider('car', 1));
+  assert.ok(Math.abs(dh - puffs) <= 1.01 && Math.abs(dl - puffs / 2) <= 1.01, `dust ${dh} -> ${dl}`);
 });

@@ -357,7 +357,7 @@ function frame(now) {
   // behind a dialog or menu the picture barely changes: render at most 10 fps. Skipped and slowed frames stay out of
   // the auto-quality sampler (frameTimes is cleared when play resumes, see controllerServices.onPause)
   const paused = G.ctl.paused();
-  if (paused && now - G.pausedAt < 100) return;
+  if (paused && now - G.pausedAt < 100 && now > G.momentUntil) return;
   G.pausedAt = now;
   const raw = G.last ? now - G.last : 16.7;
   G.last = now;
@@ -369,6 +369,15 @@ function frame(now) {
   }
   tick(dt, t, paused ? clamp(raw / 1000, 0.001, 0.2) : dt);   // the game's step, and the figures': behind a dialog they settle by the clock
   if (!G.rendered) { G.rendered = true; ready(); }
+}
+
+// An arrival: the place sparkles and the explorer cheers. The place's dialog opens at once (play stops, the notice and the
+// sound start) but is seen MOMENT ms later, as it covers both; until it is there the world is drawn at the full rate.
+const MOMENT = 900;
+function arrived(place) {
+  G.effects.sparkle(place); G.actors.cheer();
+  G.arriving = true; G.momentUntil = G.last + MOMENT + 300;
+  try { G.ctl.onArrive(place, true); } finally { G.arriving = false; }
 }
 
 function tick(dt, t, still = dt) {
@@ -443,7 +452,7 @@ function simulate(dt) {
     const step = tripStep(travel, { entered, ended: tripEnded(travel, player, res.events), at: [player.x, player.y], access: player.routeAccess, flying: isFlying(player.mode), reach: reachable, nearPier: nearPier() });
     if (step.ended) clearTarget();
     if (step.note) hud.toast(step.note, 4200); else if (step.ferry) G.ctl.open('ferry');
-    for (const p of step.open) { if (step.hold) holdHere(p); G.effects.sparkle(p); G.actors.cheer(); G.ctl.onArrive(p, true); }
+    for (const p of step.open) { if (step.hold) holdHere(p); arrived(p); }
   }
   if (player.mode !== modeBefore || player.pending !== pendingBefore) { hud.setMode(player.mode, player.pending); save(); }
 }
@@ -466,7 +475,7 @@ function controllerServices() {
       Object.assign(G.player, { speed: 0, vx: 0, vy: 0, turnRate: 0 }); if (G.player.car) haltCar(G.player.car); G.turn = null; },
     resetInput: () => { G.controls.reset(); hud.stick({ visible: false }); hud.closePicker(); },
     showDialog: (kind, data) => {   // a place returns what the visit earned (the controller's chime, P25)
-      if (kind === 'place') { const r = G.dialog.open(data.place, { physical: !!data.physical }); rewardNotice(data.place, r); return r; }
+      if (kind === 'place') { const r = G.dialog.open(data.place, { physical: !!data.physical, after: G.arriving && !reducedMotion() ? MOMENT : 0 }); rewardNotice(data.place, r); return r; }
       if (kind === 'menu') G.menu.open(data);
       else if (MAP_KINDS.includes(kind)) G.mapDialog.open(kind, data);
       else if (G.panels[kind]) G.panels[kind].open(data);
@@ -575,7 +584,7 @@ function stepVoyage(dt) {
   arrivals(G.places, [p.x, p.y], [p.x, p.y], G.held, p.mode, G.collider);   // in reach on landing: held, as the 2D game does
   save();
   const place = G.byId.get(v.returning ? 'namdang' : 'tourmap-jukdo');
-  if (place) { G.effects.sparkle(place); G.actors.cheer(); G.ctl.onArrive(place, true); }
+  if (place) arrived(place);
 }
 
 // ---------- NPCs

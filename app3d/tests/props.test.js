@@ -96,7 +96,7 @@ test('quality budgets: lamp radius and lamp shadows follow QUALITY, trees thin i
 // ---------- tree wind (phase 3b): amp x (y / treeHeight)^2 x sin(wt + phase), phase from the tree's world x, z
 const stubShader = () => ({ uniforms: {}, vertexShader: '#include <common>\n#include <begin_vertex>\n' });
 
-test('windOffset is 0 at the base (yRatio 0) and at most 1.2 m at the top', () => {
+test('windOffset is 0 at the base (yRatio 0) and at most 1.2 m at the top (at unit scale)', () => {
   let top = 0;
   for (let t = 0; t < 60; t += 0.01) {
     for (const ph of [0, 1.7, -3.2, 40.5]) {

@@ -74,9 +74,9 @@ export function rewardLine(state, place, view) {
 }
 
 /**
- * createPlaceDialog(doc, ctx) -> {open(place, {physical}) -> {reward, mission}, hide(), close(), refreshVoice(), isOpen,
+ * createPlaceDialog(doc, ctx) -> {open(place, {physical, after}) -> {reward, mission}, hide(), close(), refreshVoice(), isOpen,
  * place}. open shows the story (or the quiz for a place without pages) and returns what the visit earned for the
- * arrival notice; hide() is the controller's hideDialog (idempotent, no onClose); close() is the player's way out
+ * arrival notice; after: open now, but shown only that many ms later (an arrival's sparkle and cheer come first); hide() is the controller's hideDialog (idempotent, no onClose); close() is the player's way out
  * (×, Escape, a tap beside the panel, 나중에 풀기, 계속 탐방하기): hide, then ctx.onClose. refreshVoice() updates the
  * read-aloud button from narrator.speaking (for the Narrator's own change callback). ctx:
  *   root, returnFocus   #app (its other children go inert) and the canvas (focus on close)
@@ -249,8 +249,16 @@ export function createPlaceDialog(doc, ctx = {}) {
   }
 
   // ---- open and close
-  function open(place, { physical = false } = {}) {
+  let waiting = 0;
+  /** Out of sight, and out of reach of a tap, for `ms`; 0: there at once. */
+  function wait(ms) {
+    clearTimeout(waiting);
+    scrim.classList.toggle('waiting', ms > 0);
+    if (ms > 0) waiting = setTimeout(() => scrim.classList.remove('waiting'), ms);
+  }
+  function open(place, { physical = false, after = 0 } = {}) {
     hush();
+    wait(after);
     const state = getState();
     Object.assign(view, { place, page: 0, physical, result: null });
     view.mission = recordQuestVisit(state, place.id, physical);
@@ -268,6 +276,7 @@ export function createPlaceDialog(doc, ctx = {}) {
     if (!view.open) return;
     view.open = false;
     hush();
+    wait(0);
     scrim.hidden = true;
     closeModal(panel);
     view.place = null;

@@ -28,7 +28,7 @@ function eye(g, side, f, frame) {
 
 function mouth(g, f, frame) {
   const y = f.mouthY, w = f.mouthW;
-  if (f.snout) { stroke(g, 8, f.line, (c) => { c.moveTo(256 - w, y - 4); c.quadraticCurveTo(256 - w * 0.5, y + 13, 256, y); c.quadraticCurveTo(256 + w * 0.5, y + 13, 256 + w, y - 4); }); if (frame !== 'happy' && frame !== 'talk') return; }
+  if (f.snout) { stroke(g, 8, f.line, (c) => { c.moveTo(256 - w, y - 4); c.quadraticCurveTo(256 - w * 0.5, y + 13, 256, y); c.quadraticCurveTo(256 + w * 0.5, y + 13, 256 + w, y - 4); }); if (frame !== 'happy') return; }
   const open = frame === 'happy' ? 1.25 : f.smile;
   if (open <= 0) { stroke(g, 8, f.lip, (c) => { c.moveTo(256 - w, y); c.quadraticCurveTo(256, y + w * 0.62, 256 + w, y); }); return; }
   const d = (f.snout ? 20 : 34) * open, top = f.snout ? y + 7 : y, k = f.snout ? w * 0.55 : w;

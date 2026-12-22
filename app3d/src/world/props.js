@@ -49,7 +49,7 @@ export function lampBodyGeometry() {
 // Tree wind: each vertex moves sideways by amp x (y / treeHeight)^2 x (sin(w1 t + phase) + amp2/amp sin(w2 t + k2 phase)),
 // so the trunk base never moves and the top moves at most amp + amp2 = 1.2 m (at unit scale). The phase comes from the
 // tree's world x, z so neighbouring trees are out of step; the sway is along one fixed world wind direction.
-export const WIND = { amp: 0.9, w1: 1.3, amp2: 0.3, w2: 2.9, kx: 0.013, kz: 0.021, k2: 2.3, dir: [0.94, 0.34] };
+export const WIND = { amp: 0.9, w1: 1.3, amp2: 0.3, w2: 2.9, kx: 0.05, kz: 0.08, k2: 2.3, dir: [0.94, 0.34] };
 export const windPhase = (x, z) => x * WIND.kx + z * WIND.kz;
 // metres of sideways offset at height ratio yRatio (0 base, 1 top), time t (s); the JS twin of WIND_GLSL
 export function windOffset(yRatio, t, phase, amp) {

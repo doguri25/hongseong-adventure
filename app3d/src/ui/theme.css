@@ -99,6 +99,8 @@ html.q-low .panel, html.q-low .dialog { background-color: rgba(12, 14, 28, .96);
 .dialog .reward { margin: 12px 0 0; font-size: 15px; font-weight: 700; color: var(--warn); }
 .dialog footer { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 14px 12px; border-top: 1px solid var(--line); align-items: center; }
 .dialog footer .spacer { flex: 1; }
+.scrim.place-scrim { transition: opacity .3s ease; }
+.scrim.place-scrim.waiting { opacity: 0; pointer-events: none; transition: none; }   /* an arrival is seen first (place-dialog.js) */
 /* ---- the place dialog (pokju #qbox look; ui/place-dialog.js sets data-view on the panel). The picture fills the left
    column (above the story on a phone held upright) with the 2D kind label and caption over its foot; the story, quiz,
    reward and sources views share the right column. The panel keeps one size while its pages turn, so the buttons stay

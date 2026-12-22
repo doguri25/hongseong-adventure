@@ -2378,6 +2378,7 @@ async function checkMotion(page, name, spec) {
 //   - frame time: the same 2 s of the same slow flight with motion on and off, three times each in turn. The median frame
 //     (its drawing finished: a pixel is read back) with the effects on is at most 15 % over the one with them off. Not the
 //     car or the jet: main.js speedFx blurs the picture at their speed, and 움직임 줄이기 stops that too (about 9 % here)
+//   - the place dialog covers the sparkle and the cheer, so it shows 0.9 s after it opened (at once with 움직임 줄이기)
 //   - 움직임 줄이기 (through 설정): the trail in the air goes at once; the flights, a drive and the arrival again raise
 //     nothing, and the wind's amplitude is 0 in every frame (0.9 m with motion on)
 //   - preview shots, the game frozen, nearer than its own camera and without the overlays in the way (the place dialog
@@ -2456,28 +2457,33 @@ async function checkEffects(page, name) {
       F.look(); F.take();
       await F.step(3);
       W.target = [q[0], q[1]];
-      if (await F.until(() => W.dialog.isOpen, 120)) await F.step(9);   // the green arrival flash (0.6 s) mostly gone
+      const open = await F.until(() => W.dialog.isOpen, 120), veil = getComputedStyle(document.getElementById('place-dialog'));
+      F.veiled = open && `${veil.opacity} ${veil.pointerEvents}`;
+      if (open) await F.step(9);   // the green arrival flash (0.6 s) mostly gone
       return Math.round(Math.hypot(p[0] - q[0], p[1] - q[1]));
     });
     if (file) await freeze(file, { zoom: 0.5, pitch: -20 }); else await step(1);
     const s = await page.evaluate(async () => {
-      const F = window.__fx, W = window.__hs3d.world;
+      const F = window.__fx, W = window.__hs3d.world, scrim = document.getElementById('place-dialog');
       await F.step(38);   // 2.4 s after the dialog opened in all
-      const closed = F.log.length;
+      for (let k = 0; k < 50 && getComputedStyle(scrim).opacity !== '1'; k++) await new Promise((r) => setTimeout(r, 100));
+      const closed = F.log.length, shown = [F.veiled, getComputedStyle(scrim).opacity, getComputedStyle(scrim).pointerEvents];
       window.__hs3d.closeDialogs();
       await F.step(16);   // in play again, standing there
-      return { log: F.take(), closed, held: W.held.has('hongju') };
+      return { log: F.take(), closed, shown, held: W.held.has('hongju') };
     });
     const log = s.log, i0 = log.findIndex((e) => e.dialog), t0 = log[i0]?.t, since = (a, b) => (i0 < 0 ? [] : log.filter((e) => e.t - t0 >= a - 1e-6 && e.t - t0 <= b + 1e-6));
     const end = i0 < 0 ? -1 : log.findIndex((e, i) => i > i0 && e.sparkle === 0);
     return { log, from, place: log[i0]?.dialog || null, before: most(log.slice(0, Math.max(0, i0)), (e) => e.live), soon: most(since(0, 0.3), (e) => e.live), goneAfter: end < 0 ? null : +(log[end].t - t0).toFixed(2),
-      late: most(since(2, 99), (e) => e.live), bursts: bursts(log), standing: most(log.slice(s.closed), (e) => e.live), held: s.held };
+      late: most(since(2, 99), (e) => e.live), bursts: bursts(log), standing: most(log.slice(s.closed), (e) => e.live), held: s.held,
+      shown: s.shown.join(' / '), smooth: since(0, 0.9).length > 10 && since(0, 0.9).every((e) => e.drawn) };
   };
   await page.evaluate(() => window.__fx.hold());
   const { log: walked, ...a } = await arrive('effects-sparkle.png');
   moving.push(...walked); result.arrival = a;
   check(a.place === 'hongju' && a.before === 0 && a.soon > 30 && a.goneAfter !== null && a.goneAfter <= 2 && a.late === 0 && a.bursts === 1 && a.standing === 0 && a.held,
     `${name}: arriving at a place, ${a.soon} particles sparkle within 0.3 s of its dialog opening (> 30) and are gone after ${a.goneAfter} s (<= 2 s): one burst, and no more while the explorer goes on standing there (${JSON.stringify(a)})`);
+  check(a.shown === '0 none / 1 / auto' && a.smooth, `${name}: the sparkle and the cheer are seen first: the place dialog opens out of sight and out of reach, every frame of those 0.9 s is drawn, then it shows (${a.shown}, ${a.smooth})`);
 
   // ---- a teleport into the place's reach: held (no arrival), no sparkle
   const jump = await page.evaluate(async () => {
@@ -2575,7 +2581,7 @@ async function checkEffects(page, name) {
     const topOf = (mode) => +most(still.filter((e) => e.mode === mode), (e) => e.ratio).toFixed(2), amps = (log) => [...new Set(log.map((e) => e.amp))];
     const q = { cleared, car: quietCar && topOf('car'), slowplane: topOf('slowplane'), plane: quietJet && topOf('plane'), arrived: b.place, live: most(still, (e) => e.live), wind: amps(still), windOn: amps(moving), frames: still.length };
     result.reduced = q;
-    check(q.cleared.every((e) => e.before > 0 && e.after === 0 && e.reduced) && q.car > 0.35 && q.slowplane > 0.5 && q.plane > 0.5 && q.arrived === 'hongju' && q.live === 0 && q.wind.join() === '0' && q.windOn.join() === '0.9',
+    check(q.cleared.every((e) => e.before > 0 && e.after === 0 && e.reduced) && q.car > 0.35 && q.slowplane > 0.5 && q.plane > 0.5 && q.arrived === 'hongju' && b.shown === '1 auto / 1 / auto' && q.live === 0 && q.wind.join() === '0' && q.windOn.join() === '0.9',
       `${name}: 움직임 줄이기 clears the trail in the air at once (${q.cleared.map((e) => `${e.before} -> ${e.after}`).join(', ')}); then a fast car, both planes and an arrival raise ${q.live} particles over ${q.frames} frames, and the trees' wind amplitude is ${q.wind.join('/')} (${q.windOn.join('/')} m with motion on) (${JSON.stringify(q)})`);
     const back = await setting('motion', 'on');
     check(!back.reduced && !back.paused, `${name}: 움직임 줄이기 off again after the effects (${JSON.stringify(back)})`);

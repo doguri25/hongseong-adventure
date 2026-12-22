@@ -1,33 +1,34 @@
 // Small effects (spec §6 효과): one fixed pool of at most MAX_PARTICLES shared by every effect, drawn as two
-// THREE.Points with one radial-gradient texture. The arrival sparkle adds light and ignores fog, so it shows from afar;
+// THREE.Points: stars and soft puffs. The arrival sparkle shines and ignores fog, so it shows from afar;
 // dust and cloud trails (phase 3b task 2) blend normally under the fog. Neither writes depth.
 // The pool is plain typed arrays (no Three.js): emit copies a particle in (the oldest one makes room when the pool is
 // full), stepPool ages and moves them with exact constant-gravity motion, so a burst looks the same at any frame rate,
 // and retires the dead ones by swap-remove. Nothing is allocated per frame. 움직임 줄이기 (reduced) emits nothing and
-// clears what is alive; the low quality tier halves the emission and the cap. Dust and trails are emitted by
-// accumulated time, each puff born at its own moment of the step and placed along the vehicle's path for it.
+// clears what is alive; the low quality tier halves the emission and the cap. Dust and trails leave a puff every `gap`
+// metres of the way (the car does 312 m/s, the jet 1248: by time alone they were strung out as single dots), each born at
+// its own moment of the step and placed along the vehicle's path for it.
 import * as THREE from 'three';
 import { toRender } from '../frame.js';
 import { speedMax } from '../sim/player.js';
 import { CAR_LENGTH, SUPERCAR_LENGTH } from './actors.js';
 
 export const MAX_PARTICLES = 600;
-// kind: which Points draws a particle (sparkle: additive; dust, cloud: normal blending) and what Task 2 emits
+// kind: which Points draws a particle (sparkle: the shining one; dust, cloud: normal blending) and what Task 2 emits
 export const KIND = { sparkle: 0, dust: 1, cloud: 2 };
 export const GRAVITY = 9;   // m/s²
-// The arrival sparkle (plan Design calls): `count` particles burst from `low` to `high` m above the place's ground,
-// rise rise[0]..rise[1] m/s with up to `spread` m/s sideways from within `radius` m of the pin, fall under GRAVITY and
-// fade over `life` s. Sizes (world metres) shrink from size[0]..size[1] to `shrink` of that. Colour: the pin colour
-// mixed white[0]..white[1] of the way to white (linear): only a little, as adding it to the bright daylight ground pales it
-// further (at 0.2..0.6 every colour showed as white).
-export const SPARKLE = { count: 40, life: 1.2, low: 2, high: 30, rise: [8, 20], spread: 3, radius: 2.5, size: [2.2, 3.6], shrink: 0.35, white: [0.06, 0.15] };
-// Car dust (plan Design calls): car and supercar on the ground above `from` x speedMax raise `rate` puffs/s x the speed
-// ratio, from the two rear corners in turn; each grows size[0] -> size[1] m and fades from `alpha` over `life` s,
-// drifting up rise[0]..rise[1] m/s and up to `spread` m/s sideways. Colour: `color` (sRGB).
-export const DUST = { rate: 30, from: 0.35, life: 0.9, size: [3, 9], alpha: 0.35, color: '#cbbd9f', rise: [1, 2], spread: 1.5 };
-// Plane cloud trail: flying above `from` x speedMax, each wingtip leaves `rate` particles/s, white, size[0] -> size[1] m,
-// fading from `alpha` over `life` s, left in the air where they were made.
-export const TRAIL = { rate: 20, from: 0.5, life: 1.6, size: [2, 5], alpha: 0.55 };
+// All sizes are to the scale of the game's figures (24 m tall) and cars (39 m long), not of real ones.
+// The arrival sparkle: `count` stars burst from `low` to `high` m above the place's ground, rise rise[0]..rise[1] m/s with
+// up to `spread` m/s sideways from within `radius` m of the pin, fall under GRAVITY and fade over `life` s. Sizes shrink
+// from size[0]..size[1] to `shrink` of that. Colour: the pin colour mixed white[0]..white[1] of the way to white (linear),
+// around a white core (FS).
+export const SPARKLE = { count: 40, life: 1.2, low: 2, high: 30, rise: [10, 30], spread: 26, radius: 10, size: [7, 15], shrink: 0.3, white: [0.06, 0.15] };
+// Car dust: car and supercar on the ground above `from` x speedMax leave a puff every `gap` m, from the two rear corners
+// in turn; each grows size[0] -> size[1] m (give or take `vary`) and fades from `alpha` over `life` s, drifting up
+// rise[0]..rise[1] m/s and up to `spread` m/s sideways. Colour: `color` (sRGB).
+export const DUST = { gap: 4, from: 0.35, life: 0.9, size: [10, 24], vary: 0.3, alpha: 0.34, color: '#d8c8a4', rise: [2, 6], spread: 5 };
+// Plane cloud trail: flying above `from` x speedMax, each wingtip leaves a white puff every gap[mode] m, growing
+// size[mode][0] -> size[mode][1] m and fading from `alpha` over `life` s, left in the air where it was made.
+export const TRAIL = { gap: { slowplane: 6, plane: 14 }, from: 0.5, life: 1.6, size: { slowplane: [6, 15], plane: [11, 28] }, vary: 0.2, alpha: 0.6 };
 // Where they leave, in metres in the vehicle's own frame (Actors: models point down -Z, rotation.y = -heading): `back`
 // behind its centre, `side` out to either side, `up` above player.h. Cars: the rear corners of Actors' CAR_LENGTH /
 // SUPERCAR_LENGTH models (fitted by length only: the width is its fallback car's 0.46 of the length). Planes, from the
@@ -42,7 +43,8 @@ export const EMITTER = {
 const LOW_SCALE = 0.5;     // low quality: half the emission and half the cap
 const RETIRE_EPS = 1e-4;   // ages are float32 sums: a particle retires within 0.1 ms of its life
 const MAX_STEP = 0.5;      // s, the longest particle step: a slow device's frames come 0.2-0.7 s apart; a hidden tab's gap is cut
-const MIN_PX = 0.004;      // the sparkle's smallest point, as a share of the viewport height, so it shows from afar
+const MIN_PX = 0.008;      // the sparkle's smallest point, as a share of the viewport height, so it shows from afar
+const MAX_PX = 0.3;        // and the largest point of all, so that a puff in front of the camera does not fill the picture
 const TAU = Math.PI * 2;
 
 /** A pool of `cap` particles: typed arrays (pos, vel and color are xyz / rgb triples) and `live`, the packed count. */
@@ -155,15 +157,14 @@ export function burst(pool, at, color, rng = Math.random, count = SPARKLE.count)
 const isCar = (m) => m === 'car' || m === 'supercar';
 const isFlying = (m) => m === 'slowplane' || m === 'plane';   // as travel.js: sim/player.js does not export its own
 const ratio = (p) => { const top = speedMax(p); return top > 0 ? (p.speed || 0) / top : 0; };
-/** Dust puffs/s: car or supercar (always on the ground) above DUST.from x speedMax, DUST.rate x the speed ratio; else 0. */
+const pace = (p) => Math.min(p.speed, speedMax(p));   // m/s
+/** Dust puffs/s: car or supercar (always on the ground) above DUST.from x speedMax, one every DUST.gap m; else 0. */
 export function dustRate(p) {
-  if (!p || !isCar(p.mode)) return 0;
-  const r = ratio(p);
-  return r > DUST.from ? DUST.rate * Math.min(r, 1) : 0;
+  return p && isCar(p.mode) && ratio(p) > DUST.from ? pace(p) / DUST.gap : 0;
 }
-/** Cloud particles/s from each wingtip: flying above TRAIL.from x speedMax, TRAIL.rate; else 0. */
+/** Cloud puffs/s from each wingtip: flying above TRAIL.from x speedMax, one every TRAIL.gap[mode] m; else 0. */
 export function trailRate(p) {
-  return p && isFlying(p.mode) && ratio(p) > TRAIL.from ? TRAIL.rate : 0;
+  return p && isFlying(p.mode) && ratio(p) > TRAIL.from ? pace(p) / TRAIL.gap[p.mode] : 0;
 }
 
 // The render frame is the game frame moved by toRender (frame.js); its offset is read once, so the per-frame emission
@@ -186,6 +187,7 @@ function place(cx, cy, cz, side, up, back, ch, sh, cb, sb) {
 const VS = /* glsl */`
 uniform float uScale;
 uniform float uMinPx;
+uniform float uMaxPx;
 attribute float psize;
 attribute vec4 tint;
 varying vec4 vTint;
@@ -194,7 +196,7 @@ void main() {
   vTint = tint;
   vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
   gl_Position = projectionMatrix * mvPosition;
-  gl_PointSize = max(psize * projectionMatrix[1][1] * uScale / -mvPosition.z, uMinPx);
+  gl_PointSize = clamp(psize * projectionMatrix[1][1] * uScale / -mvPosition.z, uMinPx, uMaxPx);
   #include <fog_vertex>
 }`;
 const FS = /* glsl */`
@@ -202,24 +204,36 @@ uniform sampler2D uMap;
 varying vec4 vTint;
 #include <fog_pars_fragment>
 void main() {
-  vec4 tex = texture2D(uMap, gl_PointCoord);
-  float a = vTint.a * tex.a;
+  float shape = texture2D(uMap, gl_PointCoord).a, a = vTint.a * shape;
   if (a < 0.003) discard;
-  gl_FragColor = vec4(vTint.rgb * tex.rgb, a);
+  #ifdef SPARK
+    gl_FragColor = vec4(mix(vTint.rgb * 1.3, vec3(1.3), smoothstep(0.13, 0.03, length(gl_PointCoord - 0.5))), a);   // a white heart, points in the pin's colour
+  #else
+    gl_FragColor = vec4(vTint.rgb, a);
+  #endif
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
   #include <fog_fragment>
+  #ifdef SPARK
+    gl_FragColor.rgb *= a;   // premultiplied: it shines at night and still covers the bright ground by day
+  #endif
 }`;
 
-// a soft white dot: bright core, fading edge (tinted per particle)
-function dotTexture() {
-  const c = document.createElement('canvas'); c.width = c.height = 64;
-  const g = c.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.25, 'rgba(255,255,255,0.8)');
-  gr.addColorStop(0.55, 'rgba(255,255,255,0.25)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
-  g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
-  return t;
+// The two shapes, in the alpha channel (the colour is each particle's own): a soft puff, and a four-pointed star in a
+// faint glow.
+const stops = (gr, list) => { for (const [at, a] of list) gr.addColorStop(at, `rgba(255,255,255,${a})`); return gr; };
+function shapeTexture(star) {
+  const c = document.createElement('canvas'), S = 64; c.width = c.height = S * 2;
+  const g = c.getContext('2d');
+  g.fillStyle = stops(g.createRadialGradient(S, S, 0, S, S, S), star ? [[0, 0.75], [0.2, 0.4], [0.5, 0.1], [1, 0]] : [[0, 1], [0.3, 0.82], [0.6, 0.34], [0.85, 0.06], [1, 0]]);
+  g.fillRect(0, 0, S * 2, S * 2);
+  if (star) {
+    g.fillStyle = stops(g.createRadialGradient(S, S, 0, S, S, S), [[0, 1], [0.5, 0.95], [1, 0.1]]);
+    g.beginPath(); g.moveTo(S, 0);
+    for (const [x, y] of [[2, 1], [1, 2], [0, 1], [1, 0]]) g.quadraticCurveTo(S, S, x * S, y * S);
+    g.fill();
+  }
+  return new THREE.CanvasTexture(c);
 }
 
 const viewport = new THREE.Vector4();
@@ -228,20 +242,22 @@ function fitViewport(renderer, scene, camera, geometry, material) {
   const h = renderer.getCurrentViewport(viewport).w;
   material.uniforms.uScale.value = h * 0.5;
   material.uniforms.uMinPx.value = h * material.userData.minPx;
+  material.uniforms.uMaxPx.value = h * MAX_PX;
 }
 
-function makePoints(map, additive) {
+function makePoints(additive) {
   const geo = new THREE.BufferGeometry();
   for (const [name, size] of [['position', 3], ['psize', 1], ['tint', 4]]) {
     geo.setAttribute(name, new THREE.BufferAttribute(new Float32Array(MAX_PARTICLES * size), size).setUsage(THREE.DynamicDrawUsage));
   }
   geo.setDrawRange(0, 0);
   const mat = new THREE.ShaderMaterial({
-    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uMap: { value: null }, uScale: { value: 400 }, uMinPx: { value: 0 } }]),
-    vertexShader: VS, fragmentShader: FS,
-    transparent: true, depthWrite: false, fog: !additive, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uMap: { value: null }, uScale: { value: 400 }, uMinPx: { value: 0 }, uMaxPx: { value: 400 } }]),
+    vertexShader: VS, fragmentShader: FS, defines: additive ? { SPARK: '' } : {},
+    transparent: true, depthWrite: false, fog: !additive,
+    ...(additive && { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor }),
   });
-  mat.uniforms.uMap.value = map;   // after the merge, which clones textures: both Points share this one
+  mat.uniforms.uMap.value = shapeTexture(additive);
   mat.userData.minPx = additive ? MIN_PX : 0;
   const pts = new THREE.Points(geo, mat);
   pts.name = additive ? 'sparkle' : 'dust-cloud';
@@ -271,8 +287,7 @@ export class EffectsLayer {
   constructor(scene, { reduced = false, quality = 'high', places = null, rng = Math.random } = {}) {
     this.places = places; this.rng = rng;
     this.pool = createPool(MAX_PARTICLES);
-    const map = dotTexture();
-    this.points = { add: makePoints(map, true), soft: makePoints(map, false) };
+    this.points = { add: makePoints(true), soft: makePoints(false) };
     this.group = new THREE.Group(); this.group.name = 'effects'; this.group.add(this.points.add, this.points.soft);
     scene.add(this.group);
     this.lastT = null;
@@ -368,12 +383,14 @@ export class EffectsLayer {
         place(cx, cy, cz, (this.corner ^= 1) ? E.side : -E.side, E.up, E.back, ch, sh, 1, 0);
         const D = DUST, ang = rng() * TAU, sp = Math.sqrt(rng()) * D.spread;
         puff.vx = Math.cos(ang) * sp; puff.vz = Math.sin(ang) * sp; puff.vy = D.rise[0] + rng() * (D.rise[1] - D.rise[0]);
-        puff.life = D.life; puff.size0 = D.size[0]; puff.size1 = D.size[1]; puff.alpha0 = D.alpha;
+        const k = 1 + (rng() * 2 - 1) * D.vary;
+        puff.life = D.life; puff.size0 = D.size[0] * k; puff.size1 = D.size[1] * k; puff.alpha0 = D.alpha;
         puff.r = DUST_RGB.r; puff.g = DUST_RGB.g; puff.b = DUST_RGB.b; puff.kind = KIND.dust; puff.fall = 0;
         this._born(age);
       } else {
+        const size = TRAIL.size[p.mode], k = 1 + (rng() * 2 - 1) * TRAIL.vary;
         puff.vx = puff.vy = puff.vz = 0;
-        puff.life = TRAIL.life; puff.size0 = TRAIL.size[0]; puff.size1 = TRAIL.size[1]; puff.alpha0 = TRAIL.alpha;
+        puff.life = TRAIL.life; puff.size0 = size[0] * k; puff.size1 = size[1] * k; puff.alpha0 = TRAIL.alpha;
         puff.r = puff.g = puff.b = 1; puff.kind = KIND.cloud; puff.fall = 0;
         for (let side = -1; side <= 1; side += 2) { place(cx, cy, cz, side * E.side, E.up, E.back, ch, sh, cb, sb); this._born(age); }   // both wingtips
       }
