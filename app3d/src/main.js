@@ -231,7 +231,7 @@ async function boot() {
 
   await step('나무와 가로등을 심는 중');
   const villagers = buildNpcs(places, navigator);
-  const props = new Props(scene, field, features, collider, graph, QUALITY[qstate.props].props, { hole: buildings.hole });
+  const props = new Props(scene, field, features, collider, graph, QUALITY[qstate.props].props, { hole: buildings.hole, townRings: buildings.townRings });
   const greenery = new Greenery(scene, field, createGreenery({
     field, density: props.density, clearance: roadClearance(features, { all: true }).clearance, collider, isWater: props.isWater, edges: graph.edges, widths: ROAD_WIDTH,
     homes: [...homes, ...buildingList.filter((b) => b.ring.length >= 4)], keep: [...places.map((p) => [p.x, p.y]), ...villagers.map((n) => n.point)],

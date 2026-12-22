@@ -239,6 +239,7 @@ export class Buildings {
     this.rings = [...realRings, ...this.filler.map((b) => b.ring)];
     this.collider = createCollider(this.rings);
     this.realCount = real.length + homes.filter((h) => !h.deco).length;
+    this.townRings = [...real, ...this.filler].map((b) => b.ring);   // what counts as town (street lamps): farmhouses and barns do not
 
     const chunks = new Map();
     const chunkOf = (ring) => {

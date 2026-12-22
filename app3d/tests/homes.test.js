@@ -7,6 +7,8 @@ import { decodeFeatures, decodeBuildings, decodeHomes } from '../src/data/decode
 import { createCollider, inRing, ringArea } from '../src/sim/collider.js';
 import { fillerBuildings, Mesher, addHome } from '../src/world/buildings.js';
 import { roadClearance } from '../src/sim/roads.js';
+import { buildRoadGraph } from '../src/sim/roadgraph.js';
+import { lampSpots, createUrbanTest } from '../src/sim/lampspots.js';
 import { project } from '../src/frame.js';
 import { RoadNavigator } from '#game/navigation.js';
 import { WaterGuard } from '#game/water.js';
@@ -103,4 +105,13 @@ test('a greenhouse is a tunnel, a shop has a flat roof and a sign band, a crooke
   const s = mesh('shop', L, 9); assert.equal(s.t.length, 12 + 4 + 12); assert.ok(faces(s));
   const h = mesh('house', L); assert.equal(h.t.length, 12 + 4);
   assert.ok(!mesh('factory', rect(0, 0, 60, 34, 0)).g.attributes.uv.array.some((v, i) => i % 2 === 0 && v !== Math.fround(0.03)), 'halls have no windows');
+});
+
+test('street lamps stay in the towns: the farmhouses are not town, so 홍성읍 keeps its lamps', () => {
+  const graph = buildRoadGraph(features), town = project([126.6608, 36.6009]);
+  const filler = fillerBuildings(features, [...old, ...homes.map((h) => h.ring)], [], roadClearance(features)).map((b) => b.ring);
+  const collider = createCollider([...old, ...homes.map((h) => h.ring), ...filler]), no = () => false;
+  const near = (rings) => lampSpots(graph, collider, no, createUrbanTest(rings), no).filter((s) => Math.hypot(s.x - town[0], s.y - town[1]) < 2000).length;
+  const lamps = near([...old, ...filler]);
+  assert.ok(lamps > 100, `lamps within 2 km of 조양문: ${lamps}`);
 });

@@ -84,7 +84,7 @@ const BROAD_TONES = ['#4f8a3a', '#5f9a44', '#6b9e46', '#88a94a', '#c3a443', '#c4
 
 export class Props {
   // hole (optional): Buildings#hole, so that a tree never hides the explorer either
-  constructor(scene, field, features, collider, graph, budget = DEFAULT_BUDGET, { hole = null } = {}) {
+  constructor(scene, field, features, collider, graph, budget = DEFAULT_BUDGET, { hole = null, townRings = collider.rings } = {}) {
     this.scene = scene; this.field = field; this.chunks = new Map();
     this.budget = { ...DEFAULT_BUDGET, ...budget };
     const clearance = roadClearance(features).clearance;
@@ -102,12 +102,13 @@ export class Props {
     this.treeMat.onBeforeCompile = (sh) => { injectWind(sh, this.wind); if (hole) injectHole(sh, hole); };
     this.treeDepthMat = new THREE.MeshDepthMaterial();   // the shadows sway with the trees (no self-shadow flicker)
     this.treeDepthMat.onBeforeCompile = (sh) => injectWind(sh, this.wind);
-    this.lamps = this._buildLamps(graph, collider);
+    this.lamps = this._buildLamps(graph, collider, townRings || []);
     this.setNight(0, 0);
   }
 
-  _buildLamps(graph, collider) {
-    const urban = createUrbanTest(collider.rings || []);
+  // townRings: the buildings that make a town; every house of the countryside in it would spend the lamps on farm lanes
+  _buildLamps(graph, collider, townRings) {
+    const urban = createUrbanTest(townRings);
     const isForest = (x, y) => this.density(x, y) > 0.35;
     const list = lampSpots(graph, collider, this.isWater, urban, isForest);
     const n = list.length;
