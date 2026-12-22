@@ -1,5 +1,6 @@
 // The class's score list: one write-once document per player in Cloud Firestore (REST), in the shape 충남 디오라마 uses.
 import { net } from './config.js';
+import { limit } from './room.js';
 
 const NAME = 12, whole = (v) => Math.round(+v) || 0;
 const nameOf = (s) => String(s || '').trim().slice(0, NAME) || '이름없음';
@@ -14,7 +15,7 @@ export async function sendScore(rec, fetcher = globalThis.fetch) {
     update: { name: `${documents}/scores/${rec.id}`, fields: { room: str(rec.room), mode: str(rec.mode), name: str(rec.name), score: int(rec.score), time: int(rec.time), done: int(rec.done) } },
     updateTransforms: [{ fieldPath: 'ts', setToServerValue: 'REQUEST_TIME' }], currentDocument: { exists: false },
   }] };
-  const r = await fetcher(`${firestore}/${documents}:commit?key=${key}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const r = await fetcher(`${firestore}/${documents}:commit?key=${key}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: limit() });
   if (r.ok) return;
   if (r.status === 409) { try { if ((await r.json()).error.status === 'ALREADY_EXISTS') return; } catch { /* some other clash */ } }
   throw new Error('save ' + r.status);
@@ -24,7 +25,7 @@ export async function sendScore(rec, fetcher = globalThis.fetch) {
 export async function loadScores(room, fetcher = globalThis.fetch) {
   const { firestore, documents, key } = net();
   const q = { structuredQuery: { from: [{ collectionId: 'scores' }], where: { fieldFilter: { field: { fieldPath: 'room' }, op: 'EQUAL', value: { stringValue: room } } }, limit: 300 } };
-  const r = await fetcher(`${firestore}/${documents}:runQuery?key=${key}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(q) });
+  const r = await fetcher(`${firestore}/${documents}:runQuery?key=${key}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(q), signal: limit() });
   if (!r.ok) throw new Error('load ' + r.status);
   return (await r.json()).filter((x) => x?.document?.fields).map((x) => {
     const f = x.document.fields, s = (k) => (typeof f[k]?.stringValue === 'string' ? f[k].stringValue : ''), n = (k) => whole(f[k]?.integerValue ?? f[k]?.doubleValue);

@@ -1,7 +1,7 @@
 // The dialogs of class play (the controller's kinds join, klass, npc, pop and end): 들어가기 (name, explorer, clothes),
 // 우리 반 (what to do now, how to play, settings), a villager's hello and one question, the 돌발 퀴즈, and the end (복습
 // 퀴즈, result, class ranking, 탐방 일지). Texts from people (names) only ever go in through textContent.
-import { el } from './dom.js';
+import { el, refill } from './dom.js';
 import { createPanelDialog, button } from './help.js';
 import { quizParts } from './place-dialog.js';
 import { drawPortrait } from './npc.js';
@@ -58,7 +58,7 @@ export function createClassPanels(doc, ctx) {
     return {
       open() { kind = Math.floor(Math.random() * 3); color = Math.floor(Math.random() * COLORS.length); go.disabled = true; draw(); d.show(matchMedia('(pointer: fine)').matches ? name : pics[kind]); },
       hide: () => d.hide(), get isOpen() { return d.isOpen; },
-      refresh() { const n = Object.keys(ctx.room.data.p || {}).length; who.textContent = n ? `지금 친구 ${n}명이 들어와 있어요.` : ''; },
+      refresh() { const n = ctx.crowd(); who.textContent = n ? `지금 친구 ${n}명이 들어와 있어요.` : ''; },
     };
   }
 
@@ -102,14 +102,14 @@ export function createClassPanels(doc, ctx) {
       if (!force && k === key) return;
       key = k;
       const on = doc.activeElement, id = d.body.contains(on) ? on.id : '';
-      d.body.replaceChildren(...(tab === 'now' ? now() : tab === 'how' ? how() : settings()));
+      refill(d.body, ...(tab === 'now' ? now() : tab === 'how' ? how() : settings()));
       if (id) doc.getElementById(id)?.focus({ preventScroll: true });
     }
     function select(k) { tab = k; tabs.forEach((b, i) => { const on = TABS[i][0] === k; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; }); d.body.setAttribute('aria-labelledby', 'klass-tab-' + k); refresh(true); d.body.scrollTop = 0; }
     return {
       open({ tab: t = 'now' } = {}) {
         d.tag.textContent = link.title; d.title.textContent = st.name || '우리 반';
-        d.footer.replaceChildren(button('전체 지도', { id: 'klass-map', onClick: () => ctl.open('map') }), ...(st.over ? [button('결과 보기', { id: 'klass-end', onClick: () => ctl.open('end') })] : []), spacer(), resume('klass-done'));
+        refill(d.footer, button('전체 지도', { id: 'klass-map', onClick: () => ctl.open('map') }), ...(st.over ? [button('결과 보기', { id: 'klass-end', onClick: () => ctl.open('end') })] : []), spacer(), resume('klass-done'));
         d.show(doc.getElementById('klass-done')); select(TABS.some(([k]) => k === t) ? t : 'now');
       },
       hide: () => d.hide(), refresh, get isOpen() { return d.isOpen; },
@@ -124,19 +124,19 @@ export function createClassPanels(doc, ctx) {
     let npc = null, question = null;
     function talk() {
       const gain = link.on('v') ? E.greet(npc.id) : 0, wait = link.on('v') ? E.riddleWait(npc.id) : 0, q = question = link.on('v') ? E.riddleFor(npc.id) : null, story = [npc.history, npc.story].filter(Boolean).join(' ').trim();
-      text.replaceChildren(el('h3', {}, HELLO[npc.id.length % HELLO.length]), ...(gain ? [el('p', {}, el('span', { className: 'badge ok' }, `인사 +${gain}점`))] : []), el('p', { className: 'npc-speech', id: 'npc-speech' }, story), ...(wait ? [P(`${wait}초 뒤에 다시 오면 다른 문제를 낼게.`)] : []), el('p', { className: 'note' }, '게임 속 가상의 길잡이예요.'));
-      d.footer.replaceChildren(spacer(), ...(q ? [button('나중에', { onClick: () => ctl.close() }), button(`퀴즈 풀기 (+${POINTS.riddle * E.times('folk')}점)`, { id: 'npc-quiz', primary: true, onClick: () => ask(q) })] : [resume('npc-done')]));
+      refill(text, el('h3', {}, HELLO[npc.id.length % HELLO.length]), ...(gain ? [el('p', {}, el('span', { className: 'badge ok' }, `인사 +${gain}점`))] : []), el('p', { className: 'npc-speech', id: 'npc-speech' }, story), ...(wait ? [P(`${wait}초 뒤에 다시 오면 다른 문제를 낼게.`)] : []), el('p', { className: 'note' }, '게임 속 가상의 길잡이예요.'));
+      refill(d.footer, spacer(), ...(q ? [button('나중에', { onClick: () => ctl.close() }), button(`퀴즈 풀기 (+${POINTS.riddle * E.times('folk')}점)`, { id: 'npc-quiz', primary: true, onClick: () => ask(q) })] : [resume('npc-done')]));
       if (gain) ctx.sound.play('coin');
     }
     function ask(q) {
       const feedback = el('p', { className: 'feedback', role: 'status', hidden: true });
-      text.replaceChildren(el('div', { className: 'quiz' }, ...quizParts(el, q, (right) => {
+      refill(text, el('div', { className: 'quiz' }, ...quizParts(el, q, (right) => {
         const gain = E.riddleAnswer(npc.id, right);
         ctx.sound.play(right ? 'correct' : 'retry');
         feedback.hidden = false; feedback.dataset.tone = right ? 'ok' : 'no'; feedback.textContent = `${right ? `정답이야!${gain ? ` +${gain}점` : ''}` : `아쉬워.${gain ? ` ${gain}점.` : ''}`} ${q.why}${right || !st.on ? '' : ` ${WAITS[0]}초 뒤에 오면 다른 문제를 낼게.`}`;
-        d.footer.replaceChildren(spacer(), resume('npc-done')); doc.getElementById('npc-done').focus({ preventScroll: true }); feedback.scrollIntoView?.({ block: 'nearest' });
+        refill(d.footer, spacer(), resume('npc-done')); doc.getElementById('npc-done').focus({ preventScroll: true }); feedback.scrollIntoView?.({ block: 'nearest' });
       }, 'npc-question'), feedback));
-      d.footer.replaceChildren(spacer()); text.querySelector('.options button')?.focus({ preventScroll: true });
+      refill(d.footer, spacer()); text.querySelector('.options button')?.focus({ preventScroll: true });
     }
     return {
       open({ npc: who } = {}) { if (!who) return; npc = who; d.tag.textContent = npc.area || '홍성군'; d.title.textContent = npc.name; d.blurb.textContent = '마을 사람과 이야기해요'; pic.setAttribute('aria-label', `${npc.name} 캐릭터`); drawPortrait(pic, ctx.frame(npc)); talk(); d.body.scrollTop = 0; d.show(doc.getElementById('npc-quiz') || doc.getElementById('npc-done')); },
@@ -154,10 +154,10 @@ export function createClassPanels(doc, ctx) {
       const gain = E.popAnswer(right);
       ctx.sound.play(right ? 'correct' : 'retry');
       feedback.hidden = false; feedback.dataset.tone = right ? 'ok' : 'no'; feedback.textContent = `${right ? `정답이에요! +${gain}점` : late ? '시간이 다 됐어요.' : '아쉬워요.'} ${q.why}`;
-      d.footer.replaceChildren(spacer(), resume('pop-done')); doc.getElementById('pop-done').focus({ preventScroll: true }); d.fixed = false; feedback.scrollIntoView?.({ block: 'nearest' });
+      refill(d.footer, spacer(), resume('pop-done')); doc.getElementById('pop-done').focus({ preventScroll: true }); d.fixed = false; feedback.scrollIntoView?.({ block: 'nearest' });
     }
     return {
-      open({ question }) { q = question; left = POP_TIME; open = true; d.fixed = true; feedback.hidden = true; d.blurb.textContent = `맞히면 ${POINTS.pop * E.times('pop')}점, 틀려도 깎이지 않아요`; box.replaceChildren(...quizParts(el, q, (right) => { if (open) done(right); }, 'pop-question')); d.footer.replaceChildren(spacer()); d.body.scrollTop = 0; d.show(box.querySelector('.options button')); bar.firstChild.style.setProperty('--v', '100%'); },
+      open({ question }) { q = question; left = POP_TIME; open = true; d.fixed = true; feedback.hidden = true; d.blurb.textContent = `맞히면 ${POINTS.pop * E.times('pop')}점, 틀려도 깎이지 않아요`; refill(box, ...quizParts(el, q, (right) => { if (open) done(right); }, 'pop-question')); refill(d.footer, spacer()); d.body.scrollTop = 0; d.show(box.querySelector('.options button')); bar.firstChild.style.setProperty('--v', '100%'); },
       hide() { open = false; d.hide(); }, get isOpen() { return d.isOpen; },
       /** dt s have passed (not while the class is stopped). */
       step(dt) { if (!open) return; left -= dt; bar.firstChild.style.setProperty('--v', Math.max(0, (left / POP_TIME) * 100) + '%'); if (left <= 0) { for (const b of box.querySelectorAll('.options button')) { b.disabled = true; } [...box.querySelectorAll('.options button')].forEach((b, i) => { if (q.options[i].ok) b.classList.add('correct'); }); done(false, true); } },
@@ -169,21 +169,23 @@ export function createClassPanels(doc, ctx) {
     const d = panel('end', { fixed: true });
     let view = 'result', quiz = null, rows = null, rowsOk = true, loading = false;
     function start() {
+      if (st.final === null && st.reviewed) E.close(...st.reviewed);   // opened again in the middle of the review: what was answered counts
       const qs = st.final === null ? E.reviewQuestions() : [];
       if (qs.length) { quiz = { qs, i: 0, ok: 0 }; review(); } else result();
     }
     function review() {
       const { qs, i } = quiz, q = qs[i], feedback = el('p', { className: 'feedback', role: 'status', hidden: true });
       view = 'review'; d.fixed = true; d.tag.textContent = '복습 퀴즈'; d.title.textContent = st.why === 'all' ? '모두 마쳤어요!' : '시간이 끝났어요'; d.blurb.textContent = `다녀온 곳 ${qs.length}문제 가운데 ${i + 1}번째 · 맞히면 ${POINTS.review}점`;
-      d.body.replaceChildren(el('div', { className: 'quiz' }, ...quizParts(el, q, (right) => {
+      refill(d.body, el('div', { className: 'quiz' }, ...quizParts(el, q, (right) => {
         if (right) quiz.ok++;
+        E.reviewed(quiz.ok, qs.length);
         ctx.sound.play(right ? 'correct' : 'retry');
         feedback.hidden = false; feedback.dataset.tone = right ? 'ok' : 'no'; feedback.textContent = `${right ? '정답이에요!' : '아쉬워요.'} ${q.why}`;
         const more = i + 1 < qs.length;
-        d.footer.replaceChildren(spacer(), button(more ? '다음 문제 →' : '결과 보기 →', { id: 'end-next', primary: true, onClick: () => { quiz.i++; if (more) review(); else { E.close(quiz.ok, qs.length); quiz = null; result(); } } }));
+        refill(d.footer, spacer(), button(more ? '다음 문제 →' : '결과 보기 →', { id: 'end-next', primary: true, onClick: () => { quiz.i++; if (more) review(); else { E.close(quiz.ok, qs.length); quiz = null; result(); } } }));
         doc.getElementById('end-next').focus({ preventScroll: true }); feedback.scrollIntoView?.({ block: 'nearest' });
       }, 'end-question'), feedback));
-      d.footer.replaceChildren(spacer()); d.body.scrollTop = 0; d.body.querySelector('.options button')?.focus({ preventScroll: true });
+      refill(d.footer, spacer()); d.body.scrollTop = 0; d.body.querySelector('.options button')?.focus({ preventScroll: true });
     }
     function result() {
       if (st.final === null) E.close();
@@ -195,10 +197,10 @@ export function createClassPanels(doc, ctx) {
     function draw() {
       if (view !== 'result') return;
       const up = ctx.uploaded(), extra = E.extrasLine(), again = button('다시 올리기', { id: 'end-again', onClick: () => { ctx.upload(true); draw(); } });
-      d.body.replaceChildren(nums([['점수', st.final], ['걸린 시간', clock(st.time)], ...st.parts, ...(st.review ? [['복습 퀴즈', st.review]] : [])]), extra ? P(extra) : '',
+      refill(d.body, nums([['점수', st.final], ['걸린 시간', clock(st.time)], ...st.parts, ...(st.review ? [['복습 퀴즈', st.review]] : [])]), extra ? P(extra) : '',
         ...(up === 'fail' ? [P('기록을 올리지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요. 점수는 이 화면에 그대로 남아 있어요.'), el('div', { className: 'links' }, again)] : up === 'sending' ? [P('기록을 올리는 중이에요…')] : []),
         el('h3', { className: 'cls-h' }, '우리 반 순위'), ranking());
-      d.footer.replaceChildren(button('탐방 일지', { id: 'end-journal', onClick: journal }), button('순위 새로 고침', { id: 'end-reload', onClick: board }), spacer(), button('자유롭게 더 둘러보기', { id: 'end-free', primary: true, onClick: () => ctl.close() }));
+      refill(d.footer, button('탐방 일지', { id: 'end-journal', onClick: journal }), button('순위 새로 고침', { id: 'end-reload', onClick: board }), spacer(), button('자유롭게 더 둘러보기', { id: 'end-free', primary: true, onClick: () => ctl.close() }));
     }
     function ranking() {
       if (!rows) return P(rowsOk ? '순위를 불러오는 중이에요…' : '순위를 불러오지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요.');
@@ -216,8 +218,8 @@ export function createClassPanels(doc, ctx) {
     function journal() {
       view = 'journal'; const list = E.journal();
       d.tag.textContent = '탐방 일지'; d.title.textContent = `${st.name}의 탐방 일지`; d.blurb.textContent = `${link.area} · 다녀온 곳 ${list.length}곳`;
-      d.body.replaceChildren(list.length ? el('ul', { className: 'cls-journal' }, list.map((p) => el('li', {}, el('small', {}, `${p.area} · ${p.group}`), el('b', {}, p.name), el('span', {}, p.text)))) : P('아직 도장을 받은 곳이 없어요.'));
-      d.footer.replaceChildren(spacer(), button('결과로 돌아가기', { id: 'end-back', primary: true, onClick: result })); d.body.scrollTop = 0; doc.getElementById('end-back').focus({ preventScroll: true });
+      refill(d.body, list.length ? el('ul', { className: 'cls-journal' }, list.map((p) => el('li', {}, el('small', {}, `${p.area} · ${p.group}`), el('b', {}, p.name), el('span', {}, p.text)))) : P('아직 도장을 받은 곳이 없어요.'));
+      refill(d.footer, spacer(), button('결과로 돌아가기', { id: 'end-back', primary: true, onClick: result })); d.body.scrollTop = 0; doc.getElementById('end-back').focus({ preventScroll: true });
     }
     return { open() { d.show(); if (quiz) review(); else start(); }, hide: () => d.hide(), redraw, board, get isOpen() { return d.isOpen; }, get view() { return view; } };
   }

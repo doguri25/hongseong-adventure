@@ -53,6 +53,7 @@ test('friends move smoothly from report to report, vanish when they leave or fal
   const A = createPresence({ room, me: 'aaaaaaaaaa', now: () => t }), B = createPresence({ room: other, me: 'bbbbbbbbbb', now: () => t, wall: () => Date.now() - 5000 });
   const at = (x, mode = 'walk') => encodeAt({ x, y: 500, h: 12, facing: 1.6, heading: 1.6, mode }), who = { n: '하늘', c: 12, t: -1, e: 0, sc: 40, d: 1, fin: 0 };
   assert.ok(Math.abs((await B.join(at(100), who)) - 5000) < 500, 'the clock that is five seconds slow is corrected');
+  assert.equal(await createPresence({ room: { put: async () => { throw new Error('offline'); }, patch: async () => { throw new Error('offline'); } }, me: 'cccccccccc' }).join(at(1), who), null, 'unknown, to be asked again');
   await until(() => room.data.p?.bbbbbbbbbb); A.heard(room.data.p);
   const f = A.friends.get('bbbbbbbbbb'); assert.deepEqual([f.n, f.c, f.x], ['하늘', 12, 100]);
   t = 400; assert.equal(B.report(at(140, 'bike'), who), true); assert.equal(B.report(at(150, 'bike'), who), false, 'not so soon');

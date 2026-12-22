@@ -2,7 +2,7 @@
 // view inside the place dialog with 이야기로 돌아가기 under it (place-dialog.js). placeSources is pure; renderSources
 // builds the view with textContent and DOM links only (every link a web address, opened in a new tab). Copy is the 2D
 // game's.
-import { el } from './dom.js';
+import { el, refill } from './dom.js';
 import credits from '#game/assets/photo-credits.json' with { type: 'json' };
 
 const MAP_CREDIT = '실제 지형 자료를 색과 명암으로 표현한 지도 · OpenStreetMap 기여자 (ODbL) · Terrain Tiles / Mapzen · USGS / NOAA';
@@ -45,7 +45,7 @@ const row = (links) => (links.length ? el('div', { className: 'links' }, links.m
 /** Fill `body` with the sources view of `place`: a kicker and heading, then placeSources' parts in the 2D order. */
 export function renderSources(body, place) {
   const s = placeSources(place);
-  body.replaceChildren(el('div', { className: 'src' },
+  refill(body, el('div', { className: 'src' },
     el('span', { className: 'q-kick' }, '장소를 더 알아보기'),
     el('h3', {}, '사진과 자료'),
     s.facts.length ? el('div', { className: 'facts' }, s.facts.map((f) => el('span', {}, f))) : null,

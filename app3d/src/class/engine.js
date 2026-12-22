@@ -17,11 +17,11 @@ import { surprises, raises, CYCLE, FIRST, BOOST, BOOST_TIME } from './surprise.j
 
 export const POINTS = { stamp: 100, visit: 20, mission: 300, treasure: 300, hint: -60, flag: 100, steal: 50, chest: 100, greet: 10, riddle: 20, pick: 10, pop: 40, review: 50, wrong: -20, riddleWrong: -10, rush: 50 };
 export const SHIELD = 60, WAITS = [20, 40, 60];   // s: a new flag is safe; before a quiz answered wrong once, twice, more often can be tried again
-export const POP_FIRST = 75e3, POP_EVERY = [80e3, 30e3], POP_TIME = 20, KEEP = 600e3;
+export const POP_FIRST = 75e3, POP_EVERY = [80e3, 30e3], POP_TIME = 20, POP_REST = 60e3, KEEP = 600e3;
 export const TITLES = [['h', '문화유산 박사'], ['n', '자연 탐험가'], ['l', '고장 살림꾼'], ['f', '깃발 대장'], ['c', '단짝 탐험가'], ['p', '특산물 수집가']];
 const BAD = ['꽝! 개구리가 튀어나왔어요', '꽝! 방귀 주머니가 터졌어요', '꽝! 도깨비가 장난을 쳤어요', '꽝! 먼지만 잔뜩 뒤집어썼어요'];
 const BAG = { plain: [10, 10, 10, 10, 10, 10, 10, 0, -10, -10], gold: [30, 30, 30, -20] };
-const NUMBERS = ['pts', 'wrong', 'hints', 'flags', 'steals', 'picks', 'boxes', 'duds', 'riddles', 'title'];
+const NUMBERS = ['pts', 'wrong', 'hints', 'flags', 'steals', 'picks', 'boxes', 'duds', 'riddles', 'title'], ENDING = ['why', 'time', 'doneN', 'parts', 'atEnd', 'reviewed', 'review', 'final'];
 
 /**
  * A question for the screen: {tag, text, options: [{text, ok}] in a random order, why}; html: the texts are the game's
@@ -37,10 +37,10 @@ export function createEngine({ link, play, me, room, now = () => performance.now
   const hunt = H ? buildHunt(play, { room: link.room, area: link.area, me, regs: link.regs }) : [];
   const F = !Z && X('f'), missionAt = X('e') ? surprises({ room: link.room, play, regs: link.regs, on: X, has: link.has, hunt }) : () => null;   // F: flags beside another way to play
   const st = { on: false, over: false, name: '', ch: 0, t0: 0, left: link.mins * 60, pausedAt: 0, pts: 0, wrong: 0, hints: 0, got: [], tries: new Map(), hi: 0, missionsDone: 0,
-    flags: 0, steals: 0, chests: {}, boxes: 0, duds: 0, picks: 0, riddles: 0, met: new Set(), solved: new Set(), title: -1, titles: new Set(), hintsFor: {}, boostEnd: 0, rushed: new Set(), ones: new Set(), atEnd: null, time: 0, final: null, review: null, why: '' };
+    flags: 0, steals: 0, chests: {}, boxes: 0, duds: 0, picks: 0, riddles: 0, met: new Set(), solved: new Set(), title: -1, titles: new Set(), hintsFor: {}, boostEnd: 0, rushed: new Set(), ones: new Set(), atEnd: null, time: 0, final: null, review: null, reviewed: null, why: '' };
   const land = new Map(), cool = new Map(), folkCool = new Map(), bags = { plain: [], gold: [] };   // land: place index -> {k, o, n, c, t}; cool, folkCool: until when (ms) a quiz waits
   const say = (text) => emit('say', { text });
-  let skew = 0, roomT0 = 0, rankSwitch = '', frozen = false, gatherSeen = null, goalKey = '', goalHit = false, missionN = -1, lastSaid = false, popAt = 0, riddleN = 0;
+  let skew = 0, roomT0 = 0, rankSwitch = '', frozen = false, gatherSeen = null, goalKey = '', goalHit = false, missionN = -1, lastSaid = false, popAt = 0, riddleN = 0, lastPlace = null, lastAt = -1e12;
   const popAsked = new Set(), retaken = new Set(), riddleOrder = shuffle([...EASY.map((q) => [q, '마을 사람 퀴즈']), ...FUNNY.map((q) => [q, '넌센스 퀴즈'])], seeded(link.room + me));
 
   // ---- the score. Land counts while it is held: a place nobody had is worth more than one taken from a friend
@@ -97,7 +97,7 @@ export function createEngine({ link, play, me, room, now = () => performance.now
   // ---- flags. The first in the class to solve a place plants one (flags/<place>); taking it writes flags/<place>_1, _2 …
   // once each and never changes them, so the highest number owns the place and two explorers can never both win the same turn
   const serverNow = () => wall() + skew;
-  const shieldLeft = (i) => { const a = land.get(i); return a?.t ? Math.max(0, Math.ceil(SHIELD - (serverNow() - a.t) / 1000)) : 0; };
+  const shieldLeft = (i) => { const a = land.get(i); return a?.t ? Math.max(0, Math.min(SHIELD, Math.ceil(SHIELD - (serverNow() - a.t) / 1000))) : 0; };   // never longer, whatever this device's clock says
   function heardFlags(tree) {
     let changed = false;
     const taken = [], top = new Map();
@@ -120,21 +120,37 @@ export function createEngine({ link, play, me, room, now = () => performance.now
     if (taken.length) say(taken.length > 1 ? `${what} ${taken.length}개를 뺏겼어요! 다시 찾으러 가요` : `${who} 님이 「${where}」 ${what}을 뺏어 갔어요! 다시 찾으러 가요`);
     emit('score'); emit('push'); retitle();
   }
+  const waiting = new Map(), LATE = '간발의 차이로 다른 친구가 먼저 꽂았어요';
   /** Plants this explorer's flag at p, or takes the one there. The points come once the room has taken it: one flag for one explorer. */
-  async function plant(p) {
-    const i = p.index, a = land.get(i), key = i + (a ? '_' + (a.k + 1) : '');
+  async function plant(p, again = false) {
+    const i = p.index, a = land.get(i), k = a ? a.k + 1 : 0, key = i + (a ? '_' + k : '');
+    waiting.delete(p);
     if (a?.o === me) return;
     if (shieldLeft(i)) { say(`${a.n} 님이 방금 꽂은 깃발이에요. 조금 뒤에 다시 와요`); return; }
     try {
       const r = await room.put('flags/' + key, { n: st.name, c: st.ch, o: me, t: SERVER_TIME });
       if (!st.on) return;
-      if (!r.ok) { say('간발의 차이로 다른 친구가 먼저 꽂았어요'); return; }
-      st.flags++; if (a) st.steals++;
-      const v = (a ? POINTS.steal : POINTS.flag) * (times('flag', p) - (Z ? 1 : 0)), got = Z ? `내 땅 ${held() + 1}개` : '';   // land pays while it is held, only what a mission adds is paid at once
-      heardFlags({ [key]: { n: st.name, c: st.ch, o: me, t: serverNow() } });
-      if (v) add(v);
-      say([a ? `${a.n || '친구'} 님 ${Z ? '땅' : '깃발'}을 뺏었어요!` : Z ? '깃발을 꽂았어요!' : '처음 찾았어요! 깃발을 꽂고', [v && `+${v}점`, got].filter(Boolean).join(' · ')].join(' '));
-    } catch { if (st.on) say('깃발을 꽂지 못했어요. 인터넷 연결을 확인하고 다시 도전해요'); }
+      if (!r.ok) { say(LATE); return; }
+      planted(p, a, key);
+    } catch { if (st.on) { waiting.set(p, { a, k, key, at: now() }); if (!again) say('인터넷이 끊겨 깃발을 아직 못 꽂았어요. 연결되면 바로 꽂아요'); } }
+  }
+  function planted(p, a, key) {
+    st.flags++; if (a) st.steals++;
+    const v = (a ? POINTS.steal : POINTS.flag) * (times('flag', p) - (Z ? 1 : 0));   // land pays while it is held, only what a mission adds is paid at once
+    heardFlags({ [key]: { n: st.name, c: st.ch, o: me, t: serverNow() } });
+    if (v) add(v);
+    const got = Z ? `내 땅 ${held()}개` : '';
+    say([a ? `${a.n || '친구'} 님 ${Z ? '땅' : '깃발'}을 뺏었어요!` : Z ? '깃발을 꽂았어요!' : '처음 찾았어요! 깃발을 꽂고', [v && `+${v}점`, got].filter(Boolean).join(' · ')].join(' '));
+  }
+  /** The connection is back: the flags won while it was gone. The write may have arrived after all, or a friend was there first. */
+  function plantWaiting() {
+    if (!st.on) return;
+    for (const [p, w] of [...waiting]) {
+      const a = land.get(p.index);
+      if (now() - w.at < 2000) continue;
+      waiting.delete(p);
+      if (a?.o === me && a.k === w.k) planted(p, w.a, w.key); else if ((a?.k ?? -1) === (w.a?.k ?? -1)) plant(p, true); else say(LATE);
+    }
   }
 
   // ---- a place's quiz
@@ -175,7 +191,7 @@ export function createEngine({ link, play, me, room, now = () => performance.now
   function stamp(p) {
     const lines = [];
     let gain = T ? POINTS.stamp : M ? POINTS.visit : 0, clue = false;
-    st.got.push(p);
+    st.got.push(p); lastPlace = p; lastAt = now();
     if (M) {
       const d = missionsDone();
       if (d > st.missionsDone) { gain += POINTS.mission * (d - st.missionsDone); st.missionsDone = d; lines.push(d >= missions.length ? '미션을 모두 마쳤어요!' : `미션 ${d}개 완료!`); }
@@ -269,6 +285,7 @@ export function createEngine({ link, play, me, room, now = () => performance.now
     if (d.t0 && !roomT0) roomT0 = +d.t0 || 0;
     if (Z || F) heardFlags(d.flags || {});
     heardChests(d.chests || {}); heardGoal(d.s || {}); heardSignals(d.ctl || {});
+    if (waiting.size) plantWaiting();
   }
 
   // ---- live ranks: among those with points, from the room's `p` (gone: ids whose reports stopped)
@@ -290,8 +307,9 @@ export function createEngine({ link, play, me, room, now = () => performance.now
     if (X('q')) {
       if (!popAt) popAt = now() + POP_FIRST;
       else if (now() >= popAt && !busy) {
-        let pool = st.got.filter((p) => !popAsked.has(p));
-        if (!pool.length) { popAsked.clear(); pool = st.got.slice(); }
+        const before = now() - lastAt < POP_REST ? st.got.filter((p) => p !== lastPlace) : st.got;   // not the question answered a moment ago
+        let pool = before.filter((p) => !popAsked.has(p));
+        if (!pool.length) { popAsked.clear(); pool = before.slice(); }
         if (!pool.length) popAt = now() + 20e3;
         else {
           const p = pool[Math.floor(random() * pool.length)];
@@ -305,6 +323,7 @@ export function createEngine({ link, play, me, room, now = () => performance.now
 
   // ---- start, leave and come back, end
   function start(name, ch) {
+    if (st.over) { Object.assign(st, { name: String(name).trim().slice(0, 6), ch }); return; }   // opened again after the end: only the result is still to be seen and saved
     Object.assign(st, { name: String(name).trim().slice(0, 6), ch, on: true, t0: now() - (link.mins * 60 - st.left) * 1000 });
     if (frozen) st.pausedAt = now();
     st.missionsDone = missionsDone();
@@ -320,6 +339,8 @@ export function createEngine({ link, play, me, room, now = () => performance.now
     emit('over', { why });
   }
   const reviewQuestions = () => (X('r') ? shuffle(st.got.slice(), random).slice(0, 3).map((p) => own(p, p.name)) : []);
+  /** So many of the review's `of` questions answered right so far (kept: a reload does not start the review anew). */
+  function reviewed(right, of) { st.reviewed = [right, of]; emit('push'); }
   function close(right = null, of = 0) {   // the review's result, then the score is final
     if (st.final !== null) return st.final;
     if (right) st.pts += right * POINTS.review;
@@ -331,6 +352,7 @@ export function createEngine({ link, play, me, room, now = () => performance.now
   function snapshot() {
     const o = { me, at: wall(), name: st.name, ch: st.ch, left: st.left, got: st.got.map((p) => p.index), tries: [...st.tries], cool: [...cool.keys()].map((i) => [i, left(cool.get(i))]).filter((c) => c[1]), boost: boostLeft(), rushed: [...st.rushed], ones: [...st.ones], titles: [...st.titles], chests: st.chests, met: [...st.met], solved: [...st.solved], hintsFor: st.hintsFor, riddleN };
     for (const k of NUMBERS) o[k] = st[k];
+    if (st.over) o.end = Object.fromEntries(ENDING.map((k) => [k, st[k]]));
     return o;
   }
   function restore(o) {
@@ -345,12 +367,13 @@ export function createEngine({ link, play, me, room, now = () => performance.now
     if (o.riddleN > 0) riddleN = o.riddleN;
     if (o.left > 0 && o.left <= link.mins * 60) st.left = o.left;
     st.name = String(o.name || ''); st.ch = o.ch | 0;
+    if (o.end?.atEnd && Array.isArray(o.end.parts)) { for (const k of ENDING) st[k] = o.end[k] ?? null; st.over = true; st.left = 0; }
     skipSolved();
   }
 
   const E = {
     st, link, me, play, missions, hunt, land, opened, goal: null, flags: { M, T, H, Z, F },
-    start, tick, finish, settle, close, reviewQuestions, heard, snapshot, restore,
+    start, tick, finish, settle, close, reviewed, reviewQuestions, heard, snapshot, restore,
     score, lands, held, parts, times, count: doneCount, surprise, lastMinute, boostLeft, arrive, progress, done, found, missionsDone, clue, askHint,
     offer, question, answer, openBox, pick, greet, riddleFor, riddleWait, riddleAnswer, popAnswer, openChest, ranks, ranksShown, shieldLeft,
     get frozen() { return frozen; }, get skew() { return skew; },

@@ -8,7 +8,7 @@
 // game controller (2D goToPlace): ctl.goTo heads for a place (a story-only one opens its story, P19; a place already
 // in reach opens as a visit, P24; 죽도 goes by the ferry). It is modal (ui/dom.js openModal) and every way out
 // goes through ctx.onClose -> ctl.close(). Copy is the 2D game's (app2d/game.js showTravel, showNearby, app2d/search.js).
-import { el, openModal, closeModal } from './dom.js';
+import { el, openModal, closeModal, refill } from './dom.js';
 import { createSearch, createNearby, symbolIcon, nearbyPlaces } from './search.js';
 import { heroImage } from './place-dialog.js';
 import { BOUNDS, M_LON, M_LAT, project } from '../frame.js';
@@ -307,7 +307,7 @@ export function createMapDialog(doc, ctx) {
     onView: (t) => { zoomLabel.textContent = Math.round(t.zoom * 100) + '%'; zoomOut.disabled = t.zoom <= ZOOM_MIN; zoomIn.disabled = t.zoom >= ZOOM_MAX; },
   });
   const search = createSearch(panes.search, { doc, all, go });
-  const nearby = createNearby(panes.nearby, { doc, all, from, found: () => ctx.getState().discovered, reachable: ctx.reachable, go, sound });
+  const nearby = createNearby(panes.nearby, { doc, all, from, found: () => ctx.getState().discovered, reachable: ctx.reachable, go, sound, coins: ctx.coins });
   zoomIn.onclick = () => { sound.play('click'); map.zoomBy(STEP); };
   zoomOut.onclick = () => { sound.play('click'); map.zoomBy(1 / STEP); };
   $('map-reset').onclick = () => { sound.play('click'); map.showAll(); };
@@ -327,13 +327,13 @@ export function createMapDialog(doc, ctx) {
       el('h4', {}, p.name), el('p', {}, p.blurb),
       el('button', { type: 'button', className: 'btn btn-grad', dataset: { travel: p.id }, onclick: () => go(p) }, '이야기 만나기 →')));
   const storyBox = stories.length ? el('details', { className: 'map-more map-stories', id: 'map-stories' }, el('summary', {}, '우리 고장의 문화 이야기'), el('div', { className: 'story-grid' }, stories.map(card))) : null;
-  side.replaceChildren(el('h3', {}, '지역 목록'), districtButtons, heading, results, legend, storyBox,
+  refill(side, el('h3', {}, '지역 목록'), districtButtons, heading, results, legend, storyBox,
     el('button', { type: 'button', className: 'btn', id: 'map-back', onclick: () => { sound.play('click'); close(); } }, '계속 탐방하기'));
 
   function fill() {
     const list = nearbyPlaces(ctx.places, { district, from: from() });
     heading.textContent = `${district || '전체 지역'} · ${list.length}곳`;
-    results.replaceChildren(...list.map((p) => el('button', { type: 'button', className: 'county-place', dataset: { countyPlace: p.id }, onclick: () => go(p) },
+    refill(results, ...list.map((p) => el('button', { type: 'button', className: 'county-place', dataset: { countyPlace: p.id }, onclick: () => go(p) },
       symbolIcon(doc, p), el('span', { className: 'cp-text' }, el('strong', {}, p.name), el('small', {}, `${p.area} · ${p.category}`)), el('span', { className: 'cp-go', 'aria-hidden': 'true' }, '↗'))));
   }
   function pick(area) {

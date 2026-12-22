@@ -6,7 +6,7 @@
 // and every way out (the primary button, Escape) goes through ctx.onClose -> ctl.close(). The rules stay in the pure
 // modules (game/missions.js missionCards, shop.js, app2d/core.js purchase); main.js applies every effect (ctx below).
 // Copy is the 2D game's (app2d/game.js showMissions, showShop, showHelp settings and reset).
-import { el, openModal, closeModal } from './dom.js';
+import { el, openModal, closeModal, refill } from './dom.js';
 import { shopView, pressItem, chooseCharacter } from './shop.js';
 import { createJournal } from './journal.js';
 import { download, saveFile, SAVE_NAME, SAVE_FAILED } from '../game/files.js';
@@ -95,7 +95,7 @@ export function createMenu(doc, ctx) {
   function renderMissions() {
     if (ctx.ctl.dayTick(Date.now())) ctx.changed();   // a new KST day brings new missions
     const v = missionCards(state(), ctx.places), pane = panes.missions;
-    keepFocus(pane, () => pane.replaceChildren(
+    keepFocus(pane, () => refill(pane,
       el('p', { className: 'lead' }, '첫 탐방과 미션은 무작위로 골라요. 출발한 뒤 다른 장소 안내를 열지 않고 목표에 도착하면 ', el('strong', {}, `직행 보너스 ${v.bonus}금화`), '! 길을 지나가거나 NPC에게 도움을 묻는 것은 괜찮아요.'),
       el('div', { className: 'mis-list' }, v.cards.map((c) => el('article', { className: 'mis-card', dataset: { status: c.status } },
         el('span', { className: 'mis-num', 'aria-hidden': 'true' }, c.number),
@@ -103,9 +103,9 @@ export function createMenu(doc, ctx) {
           el('small', { className: 'mis-kick' }, c.kicker),
           el('h4', {}, c.name),
           el('p', {}, [c.area, c.blurb].filter(Boolean).join(' · ')),
-          el('button', { type: 'button', className: 'btn' + (c.status === 'done' ? '' : ' btn-grad'), disabled: c.status === 'done', dataset: { mission: c.id }, onclick: () => start(c.id) }, c.action))))),
+          el('button', { type: 'button', className: 'btn' + (c.status === 'active' ? ' btn-grad' : ''), disabled: c.status === 'done', dataset: { mission: c.id }, onclick: () => start(c.id) }, c.action))))),
       el('p', { className: 'note' }, '미션 도착은 직접 이동했을 때 기록해요. 수첩에서 이야기를 다시 읽는 것은 도착으로 세지 않아요. 미션별 보너스는 하루 한 번이에요.'),
-      v.allDone ? el('button', { type: 'button', className: 'btn btn-grad', id: 'new-missions', dataset: { renew: '1' }, onclick: renew }, '새 미션 받기') : null,
+      v.allDone ? el('button', { type: 'button', className: 'btn btn-grad', id: 'new-missions', dataset: { renew: '1' }, onclick: renew }, '새 미션 받기') : '',
       // P23: 장소 찾기 opens the county map at its search view (closing the menu without a resume in between)
       el('div', { className: 'mis-tools' }, el('button', { type: 'button', className: 'btn', id: 'open-search', dataset: { search: '1' }, onclick: () => { ctx.ctl.sound.play('click'); ctx.ctl.open('search'); } }, '장소 찾기')),
     ));
@@ -171,7 +171,7 @@ export function createMenu(doc, ctx) {
           onclick: () => buy(c.id),
         }, c.equipped ? '착용 해제' : c.owned ? '착용하기' : el('span', { className: 'price' }, el('i', { className: 'coin', 'aria-hidden': 'true' }), String(c.price))))))];
     }
-    keepFocus(pane, () => pane.replaceChildren(cats, ...list, el('p', { className: 'status', id: 'shop-status', role: 'status' }, $('shop-status')?.textContent || '')));
+    keepFocus(pane, () => refill(pane, cats, ...list, el('p', { className: 'status', id: 'shop-status', role: 'status' }, $('shop-status')?.textContent || '')));
     $('wallet').textContent = String(s.coins);
   }
   function wear(id) {
@@ -194,7 +194,8 @@ export function createMenu(doc, ctx) {
   // teacher's way back beside it: this page's address with ?view=3d (the frozen 2D has no link back, ruling Q2)
   const groups = [...panes.settings.querySelectorAll('[data-setting]')];
   for (const g of groups) for (const b of g.querySelectorAll('[data-value]')) b.onclick = () => { ctx.setting(g.dataset.setting, b.dataset.value); ctx.ctl.sound.play('click'); syncSettings(); };
-  $('opt-volume').oninput = (e) => ctx.setting('volume', Number(e.target.value));
+  const volumeBar = () => $('opt-volume').style.setProperty('--volume', $('opt-volume').value);   // the filled part of the track (theme.css)
+  $('opt-volume').oninput = (e) => { volumeBar(); ctx.setting('volume', Number(e.target.value)); };
   $('opt-voice').onchange = (e) => ctx.setting('voice', e.target.value);
   $('voice-test').onclick = () => ctx.ctl.narrator.speak(VOICE_TEST);
   for (const b of panes.settings.querySelectorAll('[data-open]')) b.onclick = () => ctx.ctl.open(b.dataset.open, b.dataset.section ? { section: b.dataset.section } : {});
@@ -202,12 +203,12 @@ export function createMenu(doc, ctx) {
   $('open-2d').onclick = () => { ctx.lite?.(); };   // no preventDefault: the link opens ./2d/ itself
   // the address wraps only after the host (…github.io/ | hongseong-adventure/?view=3d), never at the hyphen in the path
   // nor inside ?view=3d (a teacher copies it by eye), as the 선생님 tab's 열람 line does (help.js addressNote)
-  $('lite-addr').replaceChildren(...[addressNote(backAddress(win.location?.href))].flat());
+  refill($('lite-addr'), ...[addressNote(backAddress(win.location?.href))].flat());
   const synth = win.speechSynthesis;
   if (synth?.addEventListener) synth.addEventListener('voiceschanged', () => { if (openNow && tab === 'settings') fillVoices(); });
   function fillVoices() {
     const sel = $('opt-voice'), list = synth ? koreanVoices(synth.getVoices?.() || []) : [];
-    sel.replaceChildren(el('option', { value: 'auto' }, 'Google 한국어 우선 (자동)'), ...list.map((v) => el('option', { value: v.voiceURI }, v.name)));
+    refill(sel, el('option', { value: 'auto' }, 'Google 한국어 우선 (자동)'), ...list.map((v) => el('option', { value: v.voiceURI }, v.name)));
     const want = ctx.settings().voice;
     sel.value = [...sel.options].some((o) => o.value === want) ? want : 'auto';
     sel.disabled = $('voice-test').disabled = !synth;
@@ -216,7 +217,7 @@ export function createMenu(doc, ctx) {
   function syncSettings() {
     const v = ctx.settings();
     for (const g of groups) for (const b of g.querySelectorAll('[data-value]')) b.setAttribute('aria-pressed', String(b.dataset.value === String(v[g.dataset.setting])));
-    $('opt-volume').value = String(v.volume);
+    $('opt-volume').value = String(v.volume); volumeBar();
     fillVoices();
   }
 

@@ -195,6 +195,42 @@ test('the clock: a pop quiz now and then, double points in the last minute, then
   assert.equal(g.E.close(2, 3), g.E.score()); assert.equal(g.E.score(), 500); assert.equal(g.E.close(3, 3), 500, 'the review counts once');
 });
 
+test('a pop quiz is never the question answered a moment ago', () => {
+  for (let k = 0; k < 12; k++) {
+    const g = engine({ modes: 't', extras: ['q'], mins: 15 }); g.start();
+    const [a, b] = g.E.play, pops = () => g.out.filter((o) => o[0] === 'pop').map((o) => o[1].question.tag);
+    g.go(1); g.go(70); g.E.answer(a, true); g.go(10); assert.deepEqual(pops(), [], 'only the place answered 10 s ago: nothing yet');
+    g.go(15); g.E.answer(b, true); g.go(8); assert.equal(pops().length, 1); assert.ok(pops()[0].includes(a.name), pops()[0]);
+  }
+});
+
+test('a flag won while the network was away is planted once it is back, and never paid twice', async () => {
+  let net = false; const g = engine({ modes: 't', extras: ['f'], answer: (p) => { if (p.startsWith('flags/') && !net) throw new Error('offline'); return ok; } }); g.start();
+  const [a, b, c] = g.E.play, late = 1e12 - 200e3;
+  g.E.answer(a, true); await tick(); assert.equal(g.E.score(), 100, 'the stamp'); assert.match(g.said().at(-1), /연결되면 바로 꽂아요/); assert.equal(g.E.offer(a).ok, false);
+  g.go(3); g.E.heard({}); await tick(); assert.equal(g.E.score(), 100, 'still away'); assert.equal(g.said().length, 1, 'said once');
+  net = true; g.go(3); g.E.heard({}); await tick(); assert.deepEqual([g.E.score(), g.E.st.flags, g.E.held()], [200, 1, 1]);
+  g.go(3); g.E.heard({}); await tick(); assert.equal(g.E.score(), 200, 'once');
+  // the write arrived although its answer did not; and a friend who was there first keeps the flag
+  net = false; g.E.answer(b, true); g.E.answer(c, true); await tick(); net = true; g.go(3); const puts = g.puts.length;
+  g.E.heard({ flags: { [b.index]: { n: '누리', c: 3, o: 'me00000000', t: late }, [c.index]: { n: '하늘', c: 1, o: 'other00000', t: late } } }); await tick();
+  assert.deepEqual([g.E.score(), g.E.st.flags, g.E.held(), g.puts.length], [500, 2, 2, puts]); assert.match(g.said().at(-1), /다른 친구가 먼저/); assert.equal(g.E.offer(c).ok, true, 'and it can be taken with another question');
+});
+
+test('the result outlives a closed tablet: the end, the review so far and the score come back', async () => {
+  const g = engine({ modes: 't', extras: ['r'], mins: 5 }); g.start(); for (const p of g.E.play.slice(0, 3)) g.E.answer(p, true);
+  g.go(301); assert.equal(g.E.st.over, true); g.E.reviewed(1, 3);
+  const h = engine({ modes: 't', extras: ['r'], mins: 5 }); h.E.restore(JSON.parse(JSON.stringify(g.E.snapshot()))); h.start('누리');
+  assert.deepEqual([h.E.st.on, h.E.st.over, h.E.st.why, h.E.st.time, h.E.st.doneN, h.E.st.reviewed], [false, true, 'time', 300, 3, [1, 3]]);
+  assert.equal(h.E.close(...h.E.st.reviewed), 350); assert.equal(h.E.close(3, 3), 350); assert.deepEqual(h.E.st.parts, g.E.st.parts);
+  assert.equal(engine({ modes: 't' }).E.snapshot().end, undefined);
+});
+
+test('a flag is guarded for a minute at the most, also on a device whose clock is wrong', () => {
+  const g = engine({ modes: 'z', extras: [] }); g.start(); const [a] = g.E.play;
+  g.E.heard({ flags: { [a.index]: { n: '하늘', c: 1, o: 'other00000', t: 1e12 + 600e3 } } }); assert.equal(g.E.shieldLeft(a.index), SHIELD);
+});
+
 // ---- 돌발 미션
 const ALL = EXTRAS.map((e) => e[0]), room0 = 1e12 + 1000;
 const missionsOf = ({ modes = 't', regs = ['홍성읍'], extras = ALL, room = 'HSTESTA', me = 'me00000000' } = {}) => {

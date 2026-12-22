@@ -8,7 +8,7 @@
 // 자료 출처 in 설정 opens the help at that tab (P26).
 // About (the 'about' kind) is the 2D showAbout from RELEASE. Copy is the 2D game's (app2d/game.js showHelp, showAbout)
 // unless the 3D app works differently; every link is a button-sized chip (44 px), web links open in a new tab.
-import { el, openModal, closeModal } from './dom.js';
+import { el, openModal, closeModal, refill } from './dom.js';
 import { RELEASE } from '#game/release.js';
 import credits from '#game/assets/photo-credits.json' with { type: 'json' };
 
@@ -58,7 +58,7 @@ export function createPanelDialog(doc, { id, kind = id, root, returnFocus, onClo
 /** The footer of the 안내 dialogs: 메뉴로 돌아가기 (the menu at 설정, where they are opened) and 계속 탐방하기. */
 function backFooter(d, ctx, id) {
   const done = button('계속 탐방하기', { id: `${id}-done`, primary: true, onClick: () => d.close() });
-  d.footer.replaceChildren(button('메뉴로 돌아가기', { id: `${id}-menu`, onClick: () => ctx.ctl.open('menu', { tab: 'settings' }) }), spacer(), done);
+  refill(d.footer, button('메뉴로 돌아가기', { id: `${id}-menu`, onClick: () => ctx.ctl.open('menu', { tab: 'settings' }) }), spacer(), done);
   return done;
 }
 
@@ -235,7 +235,7 @@ export function createHelpDialog(doc, ctx) {
     ] : view === 'settings' ? shortcuts()
       : view === 'teacher' ? [section('반 전체가 함께 하기', P(TOGETHER), el('div', { className: 'links' }, el('a', { className: 'btn', id: 'help-class', href: './teacher.html', target: '_blank', rel: 'noopener' }, '학급 접속 만들기'))), section('선생님을 위한 안내', ...TEACHER.map(([label, text]) => (label ? P(el('strong', {}, label), ' ', addressNote(text)) : P(text))))]
         : sources();
-    d.body.replaceChildren(...parts);
+    refill(d.body, ...parts);
   }
   function select(v) {
     view = HELP_VIEWS.some(([k]) => k === v) ? v : 'how';

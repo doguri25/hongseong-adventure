@@ -17,13 +17,17 @@ export function createPresence({ room, me, now = () => performance.now(), wall =
   let joined = false, lastSend = -1e9, lastFull = -1e9, lastAt = '', lastWho = '', fullOnly = false, sending = false;
   const path = 'p/' + me;
 
-  /** The first report, then the server's clock against ours -> ms to add to our clock (0 when unknown). */
+  /** The first report, then the server's clock against ours (clock()). */
   async function join(at, who) {
     const { n, c } = who;
     try { await room.put(path, { ...at, n, c, t: -1, e: 0, ts: wall() }); } catch { /* the reports go on */ }
     joined = true;
+    return clock();
+  }
+  /** What to add to this device's clock for the server's, or null while the server cannot be asked. */
+  async function clock() {
     try { const r = await room.patch(path, { ts: SERVER_TIME }), v = r.ok ? await r.json() : null; if (typeof v?.ts === 'number') return v.ts - wall(); } catch { /* unknown */ }
-    return 0;
+    return null;
   }
   function report(at, who, force = false) {
     if (!joined) return false;
@@ -75,7 +79,7 @@ export function createPresence({ room, me, now = () => performance.now(), wall =
     }
   }
   return {
-    friends, gone, join, report, heard, prune, step,
+    friends, gone, join, clock, report, heard, prune, step,
     get joined() { return joined; }, set joined(v) { joined = v; },
     leave() { joined = false; return room.del(path).catch(() => {}); },
   };

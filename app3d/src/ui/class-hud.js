@@ -1,7 +1,7 @@
 // What class play adds to the HUD: 점수 and 도장 (or 보물, 내 땅) in the two chips, the three greetings under them, the
 // names over the explorers' heads, the strip of a 돌발 미션 in the mission card, the sheet over everything while the teacher has stopped the class, and the confetti.
 import * as THREE from 'three';
-import { el } from './dom.js';
+import { el, refill } from './dom.js';
 import { TITLES } from '../class/engine.js';
 import { clock } from '../class/options.js';
 
@@ -14,16 +14,16 @@ export function createClassHud(doc, { link, onEmote, onGuide }) {
   doc.documentElement.classList.add('class-play');
 
   const coin = $('coins').parentNode, found = $('found').parentNode;
-  coin.replaceChildren('점수 ', $('coins'));
+  refill(coin, '점수 ', $('coins'));
   const what = el('span'), tail = el('span', { id: 'class-goal' });
-  found.replaceChildren(what, ' ', $('found'), tail);
+  refill(found, what, ' ', $('found'), tail);
   $('home-btn').title = '우리 반'; $('home-btn').setAttribute('aria-label', '우리 반 열기'); $('found-btn').title = '우리 반';
   $('mission').setAttribute('aria-label', '우리 반 활동'); $('mission-toggle').setAttribute('aria-label', '우리 반 활동 카드');
 
   const emotes = el('div', { className: 'hud-row cls-emotes', role: 'group', 'aria-label': '친구들에게 인사', hidden: true }, EMOTES.map(([k, label]) => el('button', { type: 'button', className: 'chip', dataset: { emote: String(k) }, onclick: () => onEmote(k) }, label)));
   if (link.on('n') && link.on('o')) doc.querySelector('.hud-tl').append(emotes);
 
-  const kick = el('span'), time = el('span', { className: 'time' }), line = el('b', { role: 'status' }), way = el('button', { type: 'button', className: 'btn', id: 'event-go', hidden: true, onclick: () => goal && onGuide(goal) }, '길 안내');
+  const kick = el('span'), time = el('span', { className: 'time' }), line = el('b', { role: 'status' }), way = el('button', { type: 'button', className: 'btn', id: 'event-go', hidden: true, onclick: () => goal && onGuide(goal) }, '가기');
   const strip = el('div', { className: 'cls-event', id: 'class-event', hidden: true }, el('div', { className: 'txt' }, el('small', {}, kick, ' ', time), line), way);
   let goal = null;
   $('mission').append(strip);

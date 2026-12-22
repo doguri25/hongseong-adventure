@@ -7,6 +7,7 @@
 // simulation; main.js decides what to show.
 import { createGauge, speedNumber, factorLabel } from './gauge.js';
 import { createNotice } from './notice.js';
+import { refill } from './dom.js';
 
 const CAMERA_LABEL = { tilt: '비스듬히', follow: '뒤따라' };
 const MODE_LABEL = { walk: '걷기', bike: '자전거', car: '자동차', supercar: '슈퍼카', slowplane: '느린 비행기', plane: '비행기', boat: '배' };
@@ -48,6 +49,12 @@ export function createHud(doc, handlers = {}, { storage } = {}) {
   const call = (name, ...a) => () => handlers[name]?.(...a);
   const text = (el, v) => { if (el.textContent !== v) el.textContent = v; };
   const win = doc.defaultView || globalThis;
+
+  // the focus ring is for the keyboard: html.touch (ui/theme.css) hides it from the first touch until a key moves the focus
+  const touch = (on) => doc.documentElement?.classList.toggle('touch', on);
+  touch(!!win.matchMedia?.('(pointer: coarse)').matches);
+  doc.addEventListener('pointerdown', (e) => touch(e.pointerType === 'touch'), true);
+  doc.addEventListener('keydown', (e) => { if (/^(Tab|Enter| |Arrow|Home|End|Page)/.test(e.key || '')) touch(false); }, true);
 
   $('home-btn').onclick = call('onHome');
   $('found-btn').onclick = call('onJournal');
@@ -127,7 +134,10 @@ export function createHud(doc, handlers = {}, { storage } = {}) {
   return {
     loading(step, fraction) {
       text($('loading-step'), step);
-      if (Number.isFinite(fraction)) $('loading-bar').firstElementChild.style.width = Math.round(Math.max(0, Math.min(1, fraction)) * 100) + '%';
+      if (!Number.isFinite(fraction)) return;
+      const f = Math.max(0, Math.min(1, fraction)), towns = doc.querySelectorAll('#loading-map > path');
+      $('loading-bar').firstElementChild.style.width = Math.round(f * 100) + '%';
+      towns.forEach((t, i) => t.classList.toggle('on', i < Math.round(f * towns.length)));   // 읍·면 by 읍·면
     },
     loaded() { $('loading').hidden = true; syncMissionEdge(); },
     fatal(message) { $('loading').hidden = true; if (message) text($('fatal-text'), message); $('fatal').hidden = false; },
@@ -152,7 +162,7 @@ export function createHud(doc, handlers = {}, { storage } = {}) {
       if (shown === mode && $('vehicle-ico').firstChild) return;
       mode = shown;
       const src = doc.querySelector(`#travel [data-mode="${shown}"] svg`);
-      $('vehicle-ico').replaceChildren(src ? src.cloneNode(true) : '');
+      refill($('vehicle-ico'), src ? src.cloneNode(true) : '');
       vehicleBtn.setAttribute('aria-label', `탈것 바꾸기, 지금은 ${MODE_LABEL[shown] || shown}`);
     },
     closePicker() { setPicker(false); },
@@ -173,7 +183,7 @@ export function createHud(doc, handlers = {}, { storage } = {}) {
       if (key === missionKey) return;
       missionKey = key; mission = view;
       text($('mission-heading'), view.heading); text($('mission-title'), view.title); text($('mission-detail'), view.detail);
-      $('mission-dots').replaceChildren(...view.dots.map((d) => { const i = doc.createElement('i'); i.className = d; return i; }));
+      refill($('mission-dots'), ...view.dots.map((d) => { const i = doc.createElement('i'); i.className = d; return i; }));
       const bonus = $('mission-bonus');
       bonus.hidden = !(view.target && view.direct);
       text(bonus, `직행 보너스 +${view.bonus}`);

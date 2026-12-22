@@ -2,7 +2,7 @@
 // watch the ranking. As 충남 디오라마's teacher page; the room is kept in the address (#room.summary.search), so opening
 // the page again keeps the same game.
 import qrcode from 'qrcode-generator';
-import { el } from '../ui/dom.js';
+import { el, refill } from '../ui/dom.js';
 import { MODES, MODE_NOTES, EXTRAS, AREAS, MINUTES, areaName, modeName, roomCode, classSearch, classLink, clock } from '../class/options.js';
 import { openRoom } from '../net/room.js';
 import { loadScores, liveRows, rankOf, scoreId } from '../net/scores.js';
@@ -43,15 +43,15 @@ let room = '', live = null, paused = false, shown = '', cache = {}, rows = [], r
 const seen = new Map();
 const cacheKey = () => 'hongseong-live-' + room;
 
-function show(search, code) {   // the QR and everything beside it for this room
+function show(search, code, fresh = false) {   // the QR and everything beside it for this room
   const link = classLink(search), url = new URL('./', location.href); url.search = search; url.hash = '';
   room = code;
   const q = qrcode(0, 'M'); q.addData(url.href); q.make();
   $('qr').innerHTML = q.createSvgTag({ cellSize: 8, margin: 2, scalable: true, title: '게임 주소 QR 코드' });
   $('sum').textContent = `${link.area} · ${link.title} · ${link.mins}분`; $('code').textContent = '방 코드 ' + code; $('link').value = url.href;
   $('copy').disabled = false;
-  history.replaceState(null, '', `#${code}.${encodeURIComponent(search)}`);
-  $('area').replaceChildren(...link.regs.map((n) => el('option', {}, n)));
+  history[fresh ? 'pushState' : 'replaceState'](null, '', `#${code}.${encodeURIComponent(search)}`);   // Back goes to the room before
+  refill($('area'), ...link.regs.map((n) => el('option', {}, n)));
   live?.close(); seen.clear(); heard = {}; rows = []; rowsOk = true; paused = false; shown = '';
   try { cache = JSON.parse(localStorage.getItem(cacheKey())) || {}; } catch { cache = {}; }
   const mine = live = openRoom(code); openedAt = Date.now();
@@ -70,11 +70,16 @@ function show(search, code) {   // the QR and everything beside it for this room
 const ranksOn = () => shown === '1' || (shown !== '0' && classLink(new URL($('link').value).search).on('s'));
 function signals() { $('pause').textContent = paused ? '다시 시작' : '모두 멈춤'; $('pause').setAttribute('aria-pressed', String(paused)); $('ranks').textContent = ranksOn() ? '실시간 순위 숨기기' : '실시간 순위 보이기'; }
 
+/** The ids whose reports still come: a tablet that crashed leaves its record behind. */
+function present() {
+  const now = Date.now(), p = heard.p || {};
+  for (const id in p) { const ts = p[id]?.ts, s = seen.get(id); if (!s || s[0] !== ts) seen.set(id, [ts, now]); }
+  return Object.keys(p).filter((id) => now - seen.get(id)[1] < HERE);
+}
 function people() {
   if (!live) return;
   if (!live.loaded) { $('conn').textContent = Date.now() - openedAt < 9000 ? '학급 연결을 여는 중입니다.' : '학급 연결이 되지 않습니다. 인터넷 연결이나 학교망의 차단을 확인해 주세요. 연결이 안 되면 학생들은 서로 보이지 않고 혼자 활동합니다.'; return; }
-  const now = Date.now(), p = heard.p || {}; let n = 0;
-  for (const id in p) { const ts = p[id]?.ts, s = seen.get(id); if (!s || s[0] !== ts) seen.set(id, [ts, now]); if (now - seen.get(id)[1] < HERE) n++; }
+  const n = present().length;
   const stamps = Object.values(heard.s || {}).reduce((a, b) => a + (+b || 0), 0);
   $('conn').textContent = `지금 ${n}명이 접속해 있습니다. 반 전체 도장은 ${stamps}개입니다.${paused ? ' 모두 멈춰 있습니다.' : ''}`;
 }
@@ -95,23 +100,34 @@ async function read() {
   ranking();
 }
 function ranking() {
-  const all = liveRows(rows, heard.p, cache), here = new Set(Object.keys(heard.p || {}).map(scoreId)), left = (r) => r.live && !here.has(r.id);
+  const all = liveRows(rows, heard.p, cache), here = new Set(present().map(scoreId)), left = (r) => r.live && !here.has(r.id);
   const done = all.filter((r) => !r.live).length, gone = all.filter(left).length;
   $('st').textContent = all.length
     ? `${all.length}팀 · 탐방 중 ${all.length - done - gone}팀, 마친 팀 ${done}팀${gone ? `, 나간 팀 ${gone}팀` : ''}. 점수는 바뀔 때마다 바로 반영됩니다.${rowsOk ? '' : ' (저장된 기록은 불러오지 못해 접속 중인 태블릿 점수만 보입니다.)'}`
     : '아직 참여한 팀이 없습니다. 학생이 들어오면 바로 나타납니다.';
   const rank = rankOf(all);
-  $('rank').replaceChildren(...all.map((r, i) => el('li', {}, el('em', { dataset: { rank: String(rank[i]) } }, String(rank[i])), el('span', {}, r.name), el('b', {}, r.score + '점'), el('small', {}, left(r) ? '나감' : r.live ? '탐방 중' : clock(r.time)))));
+  refill($('rank'), ...all.map((r, i) => el('li', {}, el('em', { dataset: { rank: String(rank[i]) } }, String(rank[i])), el('span', {}, r.name), el('b', {}, r.score + '점'), el('small', {}, left(r) ? '나감' : r.live ? '탐방 중' : clock(r.time)))));
 }
-setInterval(people, 5000);
+setInterval(() => { people(); if (live) ranking(); }, 5000);
 
 // ---- the buttons
 async function signal(change) {
   try { const r = await live.patch('ctl', change); if (!r.ok) throw new Error(String(r.status)); return true; } catch { $('conn').textContent = LOST; return false; }
 }
+// a new QR is a new room: with pupils in this one, the button asks once more before it leaves them behind
+let sure = 0;
+const calm = () => { clearTimeout(sure); sure = 0; $('again').hidden = true; $('make').textContent = 'QR 만들기'; };
 $('make').onclick = () => {
+  const n = live ? present().length : 0;
+  if (n && !sure) {
+    $('again').textContent = `지금 방에 학생이 ${n}명 있습니다. 늦게 온 학생에게는 지금 QR을 그대로 보여 주면 됩니다. 새 QR을 만들면 새 방이 열리고, 지금 학생들은 옛 방에 남습니다.`;
+    $('again').hidden = false; $('make').textContent = '새 방으로 다시 만들기'; sure = setTimeout(calm, 12e3);
+    return;
+  }
+  calm();
+  if (live && paused) live.patch('ctl', { pause: false }).catch(() => {});   // nobody stays stopped in a room without a teacher
   const code = roomCode();
-  show(classSearch({ modes: pick.g.join(''), regs: areas(), mins: +pick.min[0], extras: EXTRAS.map((e) => e[0]).filter((k) => pick.x.includes(k)), room: code }), code);
+  show(classSearch({ modes: pick.g.join(''), regs: areas(), mins: +pick.min[0], extras: EXTRAS.map((e) => e[0]).filter((k) => pick.x.includes(k)), room: code }), code, !!room);
   $('qrbox').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 };
 $('copy').onclick = async () => {
@@ -127,6 +143,7 @@ $('gather').onclick = async () => {
 };
 
 // the same game again
+addEventListener('popstate', () => location.reload());
 const [code, kept] = location.hash.slice(1).split('.');
 if (/^[A-Z0-9]{4,12}$/.test(code || '') && kept) {
   let link = null, search = '';

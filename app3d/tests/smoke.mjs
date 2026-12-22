@@ -246,8 +246,8 @@ async function checkMenu(page, name, spec, shot) {
   await page.evaluate(() => { window.__hs3d.world.state.coins = 500; window.__hs3d.menu.refresh(); });
   for (const tab of ['missions', 'vehicles', 'wardrobe', 'journal', 'settings']) {
     await page.evaluate((t) => document.getElementById('tab-' + t).click(), tab);
-    const sel = await page.evaluate((t) => ({ selected: document.getElementById('tab-' + t).getAttribute('aria-selected'), pane: !document.getElementById('pane-' + t).hidden, kids: document.getElementById('pane-' + t).children.length }), tab);
-    check(sel.selected === 'true' && sel.pane && sel.kids > 0, `${name}: menu tab ${tab} shows its pane (${sel.kids} items)`);
+    const sel = await page.evaluate((t) => ({ selected: document.getElementById('tab-' + t).getAttribute('aria-selected'), pane: !document.getElementById('pane-' + t).hidden, kids: document.getElementById('pane-' + t).children.length, stray: document.getElementById('menu').innerText.match(/.*\b(null|undefined|NaN)\b.*|\[object.*/)?.[0] }), tab);
+    check(sel.selected === 'true' && sel.pane && sel.kids > 0 && !sel.stray, `${name}: menu tab ${tab} shows its pane (${sel.kids} items${sel.stray ? ', stray words: ' + sel.stray : ''})`);
     if (tab === 'vehicles') {
       await page.waitForFunction(() => window.__hs3d.world.thumbs.size >= 6, null, { timeout: 60000, polling: 300 }).catch(() => {});
       const pics = await page.evaluate(() => [...document.querySelectorAll('#pane-vehicles canvas')].map((c) => {

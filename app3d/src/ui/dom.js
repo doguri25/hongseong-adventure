@@ -17,6 +17,9 @@ export function el(tag, attrs = {}, ...children) {
   return node;
 }
 
+/** node.replaceChildren for lists with gaps: null, undefined and false are left out (the DOM itself would write the word "null"). */
+export function refill(node, ...children) { node.replaceChildren(...children.flat().filter((c) => c !== undefined && c !== null && c !== false)); return node; }
+
 export function escapeHtml(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 }
@@ -41,7 +44,7 @@ export function openModal(dialogEl, { root, returnFocus, onClose } = {}) {
   if (open.has(dialogEl)) closeModal(dialogEl);
   const inerted = [];
   for (const child of Array.from(root?.children || [])) {
-    if (child === dialogEl || child.contains?.(dialogEl) || child.inert) continue;
+    if (child === dialogEl || child.contains?.(dialogEl) || child.inert || child.id === 'lost') continue;   // #lost (the graphics stopped) lies over every dialog: its button must answer
     child.inert = true; inerted.push(child);
   }
   const doc = dialogEl.ownerDocument || globalThis.document;

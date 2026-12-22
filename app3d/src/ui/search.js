@@ -7,7 +7,7 @@
 // 주변 찾기 is the 2D showNearby: the fifteen PLACE_FILTERS, the substring filter, nearest first, each row with its
 // distance, 발견 +N금화 and 찾아가기 / 안내 보기 / 이야기 보기; given a fixed list (the pins under one tap of the county map)
 // it shows only those. Copy is the 2D game's (app2d/search.js, app2d/game.js showNearby).
-import { el } from './dom.js';
+import { el, refill } from './dom.js';
 import { searchPlaces } from '#game/search.js';
 import { symbolKey, symbolFor } from '#game/place-icons.js';
 
@@ -15,6 +15,7 @@ import { symbolKey, symbolFor } from '#game/place-icons.js';
 export const PLACE_FILTERS = [['all', '전체'], ['government', '관공서'], ['post', '우체국'], ['bank', '은행'], ['school', '초·중·고·대학교'], ['mart', '마트'], ['shop', '일상 가게'], ['heritage', '역사 유적'], ['museum', '박물관·미술관'], ['festival', '축제·행사'], ['market', '시장'], ['specialty', '특산물·먹거리'], ['cafe', '카페'], ['nature', '공원·자연'], ['mapStories', '관광지도 이야기']];
 const SCHOOLS = ['elementary', 'middle', 'high', 'university'], MUSEUMS = ['museum', 'gallery'];
 const NEAR_LEAD = '가까운 장소부터 보여요. 장소를 고르면 지금 위치에서 이동해요. 도착하면 안내가 열려요. ‘관광지도 이야기’에는 위치를 더 확인하고 있는 장소도 있어요.';
+export const SEARCH_WORDS = ['학교', '도서관', '시장', '공원', '박물관', '사찰', '축제', 'ㅎㅅㅇ'];   // to begin with, under the empty box
 const SEARCH_LEAD = '장소 이름 일부나 초성을 입력하면 자동완성 목록이 나와요.';
 const SVG = 'http://www.w3.org/2000/svg';
 const QUIET = { play() {} };
@@ -93,7 +94,8 @@ export function createSearch(pane, ctx) {
   input.spellcheck = false;
   const clear = el('button', { type: 'button', className: 'search-clear', id: 'map-query-clear', 'aria-label': '검색어 지우기', onclick: () => { input.value = ''; close(); results = []; input.focus({ preventScroll: true }); } }, '×');
   const list = el('ul', { id: 'map-results', className: 'search-results', role: 'listbox', 'aria-label': '추천 장소', hidden: true });
-  pane.replaceChildren(el('p', { className: 'lead' }, SEARCH_LEAD), el('div', { className: 'search-box', role: 'search' }, el('div', { className: 'search-wrap' }, input, clear), list));
+  const words = el('div', { className: 'search-words', role: 'group', 'aria-label': '이런 말로 찾아봐요' }, el('span', {}, '이런 말로 찾아봐요'), SEARCH_WORDS.map((w) => el('button', { type: 'button', dataset: { word: w }, onclick: () => { input.value = w; render(); input.focus({ preventScroll: true }); } }, w)));
+  refill(pane, el('p', { className: 'lead' }, SEARCH_LEAD), el('div', { className: 'search-box', role: 'search' }, el('div', { className: 'search-wrap' }, input, clear), list), words);
 
   const isOpen = () => !list.hidden;
   function close() { list.hidden = true; input.setAttribute('aria-expanded', 'false'); input.removeAttribute('aria-activedescendant'); active = -1; highlight(); }
@@ -106,10 +108,10 @@ export function createSearch(pane, ctx) {
     results = searchPlaces(ctx.all, input.value);
     active = -1;
     input.removeAttribute('aria-activedescendant');
-    if (!input.value.trim()) { list.replaceChildren(); close(); return; }
+    if (!input.value.trim()) { refill(list); close(); return; }
     list.hidden = false; input.setAttribute('aria-expanded', 'true');
-    if (!results.length) { list.replaceChildren(el('li', { className: 'search-empty' }, '찾는 장소가 없어요. 이름을 짧게 써 볼까요?')); return; }
-    list.replaceChildren(...results.map((p, i) => el('li', {
+    if (!results.length) { refill(list, el('li', { className: 'search-empty' }, '찾는 장소가 없어요. 이름을 짧게 써 볼까요?')); return; }
+    refill(list, ...results.map((p, i) => el('li', {
       id: 'map-result-' + i, role: 'option', 'aria-selected': 'false', dataset: { place: p.id },
       onpointerdown: (e) => e.preventDefault(),   // keep the focus (and a phone's keyboard state) in the input
       onclick: () => choose(i),
@@ -139,7 +141,7 @@ export function createSearch(pane, ctx) {
   });
 
   return {
-    reset() { input.value = ''; results = []; composing = false; list.replaceChildren(); close(); },
+    reset() { input.value = ''; results = []; composing = false; refill(list); close(); },
     focus() { try { input.focus({ preventScroll: true }); } catch { /* hidden */ } },
     get input() { return input; },
   };
@@ -159,7 +161,7 @@ export function createNearby(pane, ctx) {
   const input = el('input', { type: 'search', id: 'nearby-search', className: 'near-search', placeholder: '장소·축제·먹거리 이름 찾기', 'aria-label': '장소 이름 검색', autocomplete: 'off', enterKeyHint: 'search', oninput: () => render() });
   input.spellcheck = false;
   const list = el('div', { className: 'place-list', id: 'nearby-list' });
-  pane.replaceChildren(title, el('p', { className: 'lead' }, NEAR_LEAD), filters, input, list);
+  refill(pane, title, el('p', { className: 'lead' }, NEAR_LEAD), filters, input, list);
 
   function row(p, from, found) {
     const near = !p.remote && !!ctx.reachable?.(p), d = from && p.point ? Math.hypot(p.point[0] - from[0], p.point[1] - from[1]) : 0;
@@ -169,7 +171,7 @@ export function createNearby(pane, ctx) {
       el('div', { className: 'row-text' },
         el('span', { className: 'row-tag', dataset: { county: p.county === '홍성군' ? 'home' : 'other' } }, `${p.category} · ${p.area}`),
         el('h4', {}, p.name, found.has(p.id) ? el('span', { className: 'found', title: '발견한 장소' }, ' ✓') : null),
-        el('p', {}, p.address || p.area, el('br'), `${p.remote ? '이야기로 만나기 · 좌표 확인 중' : distanceLabel(d) + ' 거리'} · 발견 +${p.coins}금화`)),
+        el('p', {}, p.address || p.area, el('br'), `${p.remote ? '이야기로 만나기 · 좌표 확인 중' : distanceLabel(d) + ' 거리'}${ctx.coins === false ? '' : ` · 발견 +${p.coins}금화`}`)),
       el('button', { type: 'button', className: 'btn btn-grad go', dataset: { go: p.id }, 'aria-label': `${p.name} ${label}`, onclick: () => ctx.go(p) }, label + ' →'));
   }
   function render() {
@@ -179,7 +181,7 @@ export function createNearby(pane, ctx) {
     for (const b of filters.children) b.setAttribute('aria-pressed', String(b.dataset.nearFilter === view.filter));
     const from = ctx.from?.() || null, found = new Set(ctx.found?.() || []);
     const places = nearbyPlaces(ctx.all, { filter: fixed ? 'all' : view.filter, query: fixed ? '' : input.value, from, only: view.only });
-    list.replaceChildren(...(places.length ? places.map((p) => row(p, from, found)) : [el('p', { className: 'empty-note' }, '이름이나 장소 종류를 바꾸어 찾아보세요.')]));
+    refill(list, ...(places.length ? places.map((p) => row(p, from, found)) : [el('p', { className: 'empty-note' }, '이름이나 장소 종류를 바꾸어 찾아보세요.')]));
   }
 
   return {

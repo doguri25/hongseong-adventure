@@ -4,7 +4,7 @@
 // second step before the file replaces this device's progress). A card closes the menu: a found or story-only (remote)
 // place opens its place dialog as a replay, which is not an arrival; any other place is set as the walk target. The
 // equipped 수첩 colour (wardrobe JOURNALS) edges the stats and the cards, as the 2D journal slot does. Copy is the 2D game's.
-import { el } from './dom.js';
+import { el, refill } from './dom.js';
 import { resultText, saveFile, readSaveFile, download, SAVE_NAME, RESULT_NAME, MAX_SAVE_BYTES, SAVE_FAILED } from '../game/files.js';
 import { PLACES } from '#game/content.js';
 import { STAMPS, JOURNALS } from '#game/wardrobe.js';
@@ -67,7 +67,7 @@ export function createJournal(doc, ctx) {
       el('div', { className: 'row' },
         el('button', { type: 'button', className: 'btn btn-grad', id: 'confirm-import', onclick: () => accept() }, '이 기록으로 이어하기'),
         el('button', { type: 'button', className: 'btn btn-ghost', id: 'cancel-import', onclick: () => { closeAsk(); loadBtn.focus({ preventScroll: true }); } }, '취소')));
-    pane.replaceChildren(
+    refill(pane,
       el('p', { className: 'lead' }, '알고 있던 장소도 자세히 보면 새로워요. 오늘의 발견을 모아 우리 고장을 소개해 보세요.'),
       el('dl', { className: 'tally' }, found, quiz, xp),
       filters, list,
@@ -98,7 +98,7 @@ export function createJournal(doc, ctx) {
   function renderCards(s) {
     const a = doc.activeElement, keep = a && ui.list.contains(a) ? a.dataset.place : null;
     const cards = journalCards(s, filter);
-    ui.list.replaceChildren(...(cards.length ? cards.map((c) => el('button', { type: 'button', className: 'j-card', dataset: { place: c.id, found: c.found ? 'yes' : 'no' }, onclick: () => press(c) },
+    refill(ui.list, ...(cards.length ? cards.map((c) => el('button', { type: 'button', className: 'j-card', dataset: { place: c.id, found: c.found ? 'yes' : 'no' }, onclick: () => press(c) },
       el('span', { className: 'j-head' }, el('span', { className: 'j-tag' }, c.tag), c.stamp ? el('span', { className: 'j-stamp' }, c.stamp) : null),
       el('b', {}, c.name),
       el('span', { className: 'j-desc' }, c.desc))) : [el('p', { className: 'j-empty' }, '아직 발견한 장소가 없어요. 충남도서관부터 찾아가 볼까요?')]));
@@ -144,7 +144,7 @@ export function createJournal(doc, ctx) {
     if (!r.ok) { closeAsk(); say(READ_ERROR[r.reason] || READ_ERROR.json, true); return; }
     incoming = r.state;
     say('');
-    ui.askText.replaceChildren(`파일에는 ${incoming.discovered.length}곳의 발견 기록이 있어요.`, el('br'), '현재 기기의 기록을 이 파일로 바꿀까요?');
+    refill(ui.askText, `파일에는 ${incoming.discovered.length}곳의 발견 기록이 있어요.`, el('br'), '현재 기기의 기록을 이 파일로 바꿀까요?');
     ui.ask.hidden = false;
     doc.getElementById('confirm-import').focus({ preventScroll: true });
     ui.ask.scrollIntoView?.({ block: 'nearest' });

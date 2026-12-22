@@ -76,6 +76,7 @@ test('wheel zoom clamps, shift tilts; keys map and actions', () => {
   assert.ok(Math.abs(c.read().view.pitchAdj - 5) < 1e-9);
   fire(env, 'keydown', { code: 'KeyW', target: {} }); assert.equal(c.read().y, 1);
   fire(env, 'keyup', { code: 'KeyW' }); assert.equal(c.read().y, 0);
+  env.document.querySelector = () => ({}); let kept = true; fire(env, 'keydown', { code: 'ArrowDown', preventDefault: () => { kept = false; } }); fire(env, 'keydown', { code: 'KeyE' }); assert.ok(kept, 'an open dialog scrolls with the arrows'); delete env.document.querySelector;
   fire(env, 'keydown', { code: 'KeyE' }); fire(env, 'keydown', { code: 'Digit3' });
   fire(env, 'keydown', { code: 'KeyE', target: { tagName: 'INPUT' } });
   assert.deepEqual(calls.actions, ['interact', 'mode:car']);

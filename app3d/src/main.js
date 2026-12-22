@@ -371,7 +371,7 @@ async function boot() {
   });
   // 홍성군 전체 지도 with 장소 찾기 and 주변 찾기 (P23): the controller's map, search and nearby kinds
   G.mapDialog = createMapDialog(document, {
-    root: $('app'), returnFocus: canvas, places, list: CLASS ? places : undefined, districts: world.districts, image: minimap.image || MINIMAP_IMAGE,
+    root: $('app'), returnFocus: canvas, places, list: CLASS ? places : undefined, coins: !CLASS, districts: world.districts, image: minimap.image || MINIMAP_IMAGE,
     getState: () => state, player: () => player, where: whereLabel, reachable, ctl, onClose: () => ctl.close(),
   });
 
@@ -908,7 +908,7 @@ function visit() {
 }
 
 function action(a) {
-  if (!live() || G.ctl.paused()) return;
+  if (!live() || G.ctl.paused() || G.klass?.frozen) return;   // the teacher has stopped the class: the keys too
   if (a === 'interact') { if (nearNpc()) talk(); else if (ferryOption()) ferry(); else visit(); }
   else if (a === 'camera') toggleCamera();
   else if (a === 'time') cycleTime();

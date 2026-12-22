@@ -44,6 +44,12 @@ export class ClassThings {
     this.field = field; this.reduced = reduced; this.group = new THREE.Group(); this.group.name = 'class-things'; scene.add(this.group);
     this.boxes = []; this.chests = []; this.picks = []; this.flags = []; this.dirty = true; this.at = -1;
     const solid = new THREE.MeshLambertMaterial({ vertexColors: true }), light = new THREE.MeshBasicMaterial({ map: shine([[0, 0.75], [0.35, 0.3], [1, 0]]), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false, toneMapped: false });
+    // a pillar shows the way from afar: next to the camera it thins out instead of covering the picture
+    const thin = (m) => { m.onBeforeCompile = (s) => {
+      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying float vAway;').replace('#include <project_vertex>', '#include <project_vertex>\nvAway = smoothstep(60., 420., -mvPosition.z);');
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vAway;').replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.a *= mix(.12, 1., vAway);');
+    }; return m; };
+    thin(light);
     const ring = new THREE.MeshBasicMaterial({ color: 0xffd45e, transparent: true, opacity: 0.75, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
     const pillar = (r, h) => new THREE.CylinderGeometry(r * 0.75, r, h, 12, 1, true).translate(0, h / 2, 0);
     const inst = (name, geo, mat, n, shadow = false) => { const m = this[name] = new THREE.InstancedMesh(geo, mat, n); m.name = name; m.count = 0; m.frustumCulled = false; m.castShadow = shadow; this.group.add(m); return m; };
@@ -60,7 +66,7 @@ export class ClassThings {
     const cloth = new THREE.PlaneGeometry(24, 15, 8, 1).translate(12.6, 45, 0), p = cloth.attributes.position;
     for (let i = 0; i < p.count; i++) p.setZ(i, Math.sin((p.getX(i) / 24) * Math.PI * 2) * 1.6);
     cloth.computeVertexNormals();
-    const gold = light.clone(); gold.color.set(0xffd45e);
+    const gold = thin(light.clone()); gold.color.set(0xffd45e);
     this.beacon = new THREE.Mesh(mergeGeometries([pillar(20, 1500), new THREE.CylinderGeometry(ARRIVE, ARRIVE, 90, 48, 1, true).translate(0, 25, 0)]), gold); this.beacon.name = 'mission-beacon'; this.beacon.visible = false; this.beacon.renderOrder = 4; this.group.add(this.beacon);
     inst('mCloth', cloth, new THREE.MeshLambertMaterial({ side: THREE.DoubleSide }), 240, true);
   }

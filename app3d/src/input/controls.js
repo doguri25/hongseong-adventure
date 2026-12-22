@@ -101,7 +101,7 @@ export function createControls(target, { onTap, onAction, onStick } = {}, env = 
 
   const typing = e => { const t = e.target?.tagName; return t === 'INPUT' || t === 'TEXTAREA' || t === 'SELECT' || e.target?.isContentEditable; };
   function keydown(e) {
-    if (typing(e) || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (typing(e) || e.ctrlKey || e.metaKey || e.altKey || env.document?.querySelector?.('.scrim:not([hidden])')) return;   // an open dialog has the keys: the arrows scroll it
     const c = e.code;
     if (KEYMAP[c]) { keys.add(KEYMAP[c]); e.preventDefault?.(); }
     else if (LIFT[c] && (c !== 'Space' || !/^(BUTTON|A|SUMMARY)$/.test(e.target?.tagName || ''))) { keys.add(LIFT[c]); if (c === 'Space') e.preventDefault?.(); }   // Space on a button presses it

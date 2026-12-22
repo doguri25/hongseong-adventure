@@ -9,7 +9,7 @@
 // recordQuestVisit (app2d/quests.js); a visit finds the place when it is physical or the place is story-only (P19, the
 // 2D visit). Pages, questions and options are HTML from the game's content (trusted repository content); every other
 // text goes in through textContent. Copy is the 2D game's (app2d/game.js renderPlace, renderQuiz, renderReward).
-import { el as h, openModal, closeModal } from './dom.js';
+import { el as h, openModal, closeModal, refill } from './dom.js';
 import { renderSources } from './sources.js';
 import { discover, answer, quizCoins } from '#game/core.js';
 import { recordQuestVisit } from '#game/quests.js';
@@ -139,7 +139,7 @@ export function createPlaceDialog(doc, ctx = {}) {
   const button = (label, { id, primary = false, tool = false, disabled = false, onClick }) => h('button', { type: 'button', className: 'btn' + (primary ? ' primary' : '') + (tool ? ' tool' : ''), id, disabled, onclick: onClick }, label);
   function show(name, ...parts) {
     panel.dataset.view = name;
-    footer.replaceChildren(...parts.filter(Boolean));
+    refill(footer, ...parts.filter(Boolean));
     body.scrollTop = 0;
   }
 
@@ -148,7 +148,7 @@ export function createPlaceDialog(doc, ctx = {}) {
     const s = symbolFor(p), icon = doc.createElementNS(SVG, 'svg'), path = doc.createElementNS(SVG, 'path');
     icon.setAttribute('viewBox', '0 0 24 24'); icon.setAttribute('aria-hidden', 'true'); path.setAttribute('d', s.path); icon.append(path);
     const tag = $('place-tag');
-    tag.replaceChildren(h('span', { className: 'sym' }, icon), `${p.area} · ${s.label}`);
+    refill(tag, h('span', { className: 'sym' }, icon), `${p.area} · ${s.label}`);
     tag.style.setProperty('--symbol-color', s.color);
     $('place-name').textContent = p.name;
     $('place-blurb').textContent = p.blurb || '';
@@ -165,13 +165,13 @@ export function createPlaceDialog(doc, ctx = {}) {
     const p = view.place, n = p.pages.length, last = view.page >= n - 1;
     const speech = h('div', { className: 'speech', tabIndex: 0, role: 'region', 'aria-label': '장소 설명' });
     speech.innerHTML = p.pages[view.page];   // trusted repository content (app2d/content.js)
-    body.replaceChildren(
+    refill(body,
       h('div', { className: 'meta' }, h('img', { className: 'guide', src: GUIDE, alt: '', decoding: 'async' }), h('span', { className: 'speaker' }, '길잡이 · 다정 선생님'), h('span', { className: 'page-num' }, `${view.page + 1} / ${n}`)),
       speech,
       h('p', { className: 'reward', id: 'place-reward' }, game ? gameLine(p) : rewardLine(getState(), p, view)));
     show('story',   // the tools under the page, then ← 이전 and the next step at the foot
       canSpeak ? button('▷ 설명 읽기', { id: 'read-aloud', tool: true, onClick: () => read(speech) }) : null,
-      canSpeak && typeof narrator.label === 'string' ? h('span', { className: 'voice-status', id: 'voice-status' }, narrator.label) : null,
+      canSpeak && typeof narrator.label === 'string' ? h('span', { className: 'voice-status', id: 'voice-status' }, voiceLabel()) : null,
       button(p.schoolStory ? '학교 사진·자료' : '사진·자료 출처', { id: 'place-sources', tool: true, onClick: sources }),
       h('span', { className: 'break' }),
       button('← 이전', { id: 'previous-story', disabled: view.page === 0, onClick: () => turn(-1) }),
@@ -217,11 +217,15 @@ export function createPlaceDialog(doc, ctx = {}) {
     if (narrator.speaking) narrator.cancel(); else narrator.speak(speech.textContent);
     refreshVoice();
   }
+  // a device without a Korean voice: the 2D's label would go on looking for one for ever
+  let lookedLong = false;
+  setTimeout(() => { lookedLong = true; if (view.open) refreshVoice(); }, 4000)?.unref?.();
+  function voiceLabel() { return lookedLong && narrator.voice === null ? '한국어 음성 없음' : narrator.label; }
   function refreshVoice() {
     const b = $('read-aloud');
     if (b && view.open) b.textContent = narrator.speaking ? '■ 읽기 멈추기' : '▷ 설명 읽기';
     const label = $('voice-status');
-    if (label && typeof narrator.label === 'string') label.textContent = narrator.label;
+    if (label && typeof narrator.label === 'string') label.textContent = voiceLabel();
   }
 
   // ---- 사진·자료 출처 / 학교 사진·자료 (ui/sources.js), back to the same page
@@ -240,14 +244,14 @@ export function createPlaceDialog(doc, ctx = {}) {
     const p = view.place;
     if (!game.offer(p).ok) { renderStory(); return; }   // a friend's flag came first
     const q = game.quiz(p), feedback = h('p', { className: 'feedback', id: 'quiz-feedback', role: 'status', hidden: true });
-    body.replaceChildren(h('div', { className: 'quiz' }, ...quizParts(h, q, (right) => {
+    refill(body, h('div', { className: 'quiz' }, ...quizParts(h, q, (right) => {
       const r = game.answer(p, right);
       onAnswer?.({ correct: right, gain: r.gain });
       sound.play(right ? 'correct' : 'retry');
       feedback.hidden = false; feedback.dataset.tone = right ? 'ok' : 'no';
-      feedback.replaceChildren(right ? `정답이에요!${r.gain ? ` +${r.gain}점` : ''}` : `아쉬워요.${r.gain ? ` ${r.gain}점` : ''}`, h('span', { className: 'line' }, right || !q.hint ? q.why : `힌트: ${q.hint}`), ...r.lines.map((l) => h('span', { className: 'line' }, l)));
+      refill(feedback, right ? `정답이에요!${r.gain ? ` +${r.gain}점` : ''}` : `아쉬워요.${r.gain ? ` ${r.gain}점` : ''}`, h('span', { className: 'line' }, right || !q.hint ? q.why : `힌트: ${q.hint}`), ...r.lines.map((l) => h('span', { className: 'line' }, l)));
       const on = button('계속 탐방하기', { id: 'continue-walk', primary: right, onClick: () => { click(); close(); } });
-      if (right) footer.replaceChildren(spacer(), on); else footer.replaceChildren(p.pages?.length ? button('이야기 다시 보기', { id: 'reread', onClick: reread }) : '', spacer(), on, retry(p));
+      if (right) refill(footer, spacer(), on); else refill(footer, p.pages?.length ? button('이야기 다시 보기', { id: 'reread', onClick: reread }) : '', spacer(), on, retry(p));
       focus(on);
       feedback.scrollIntoView?.({ block: 'nearest' });
     }), feedback));
@@ -263,7 +267,7 @@ export function createPlaceDialog(doc, ctx = {}) {
   function renderQuiz() {
     const p = view.place, state = getState(), q = p.quiz;
     if (!state.discovered.includes(p.id)) {   // seen from afar (a pin far away): the quiz waits for a real visit
-      body.replaceChildren(h('div', { className: 'quiz' }, h('span', { className: 'q-kick' }, '발견 퀴즈'), h('p', { className: 'lead' }, `${p.name}에 직접 찾아가면 발견 수첩에 기록되고 퀴즈를 풀 수 있어요.`)));
+      refill(body, h('div', { className: 'quiz' }, h('span', { className: 'q-kick' }, '발견 퀴즈'), h('p', { className: 'lead' }, `${p.name}에 직접 찾아가면 발견 수첩에 기록되고 퀴즈를 풀 수 있어요.`)));
       show('quiz', button('이야기 다시 보기', { id: 'reread', onClick: reread }), spacer(),
         button('여기로 가기', { id: 'go-there', primary: true, onClick: () => { if (onGo) onGo(p); else close(); } }));
       focus($('go-there'));
@@ -277,7 +281,7 @@ export function createPlaceDialog(doc, ctx = {}) {
       text.innerHTML = html;   // trusted repository content
       return h('button', { type: 'button', dataset: { answer: String(i) }, onclick: (e) => choose(e.currentTarget, i, options, feedback) }, h('b', { 'aria-hidden': 'true' }, String(i + 1)), text);
     }));
-    body.replaceChildren(h('div', { className: 'quiz' },
+    refill(body, h('div', { className: 'quiz' },
       h('span', { className: 'q-kick' }, state.solved.includes(p.id) ? '발견 퀴즈 · 복습' : `발견 퀴즈 · 보너스 ${quizCoins(p)}금화`),
       question, options, feedback));
     show('quiz', button('이야기 다시 보기', { id: 'reread', onClick: reread }), spacer(), button('나중에 풀기', { id: 'later', onClick: () => { click(); close(); } }));
@@ -302,7 +306,7 @@ export function createPlaceDialog(doc, ctx = {}) {
     feedback.textContent = q.explain || '정답이에요!';
     view.result = r;
     onChange?.();
-    footer.replaceChildren(spacer(), button('수첩에 정리하기 →', { id: 'quiz-finish', primary: true, onClick: renderReward }));
+    refill(footer, spacer(), button('수첩에 정리하기 →', { id: 'quiz-finish', primary: true, onClick: renderReward }));
     focus($('quiz-finish'));
   }
 
@@ -317,7 +321,7 @@ export function createPlaceDialog(doc, ctx = {}) {
   function renderReward() {
     const p = view.place, state = getState(), t = visitTotals(view.reward, view.mission, view.result), m = view.mission;
     const num = (key, value, unit) => h('div', { className: 'num', dataset: { num: key } }, h('b', {}, `+${value}`), h('small', {}, unit));
-    body.replaceChildren(h('div', { className: 'rv' },
+    refill(body, h('div', { className: 'rv' },
       spark(),
       h('h3', {}, t.coins ? '우리 고장을 한 걸음 더 알아냈어요!' : '이야기를 다시 떠올렸어요!'),
       h('p', {}, h('strong', {}, p.name), '의 이야기가 발견 수첩에 차곡차곡 쌓였어요.', h('br'),

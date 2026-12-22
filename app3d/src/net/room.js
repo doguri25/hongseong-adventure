@@ -2,7 +2,8 @@
 // out. `data` is the room's tree as last heard: {p, s, flags, chests, t0, ctl}. As 충남 디오라마's Room.
 import { net } from './config.js';
 
-export const POLL = 1200;
+export const POLL = 1200, WAIT = 10e3;   // WAIT: a request without an answer by then has failed (weak Wi-Fi can leave one hanging for ever)
+export const limit = () => globalThis.AbortSignal?.timeout?.(WAIT);
 
 /** Put `v` at 'a/b/c' in `data` (null takes it out; '/' replaces everything), the way the stream's events say. */
 export function setAt(data, path, v) {
@@ -20,7 +21,7 @@ export function setAt(data, path, v) {
  * Response (its `ok` says whether the rules took the write).
  */
 export function openRoom(room, env = globalThis) {
-  const base = `${net().rtdb}/rooms/${room}`, data = {}, subs = [], call = (...a) => env.fetch(...a);
+  const base = `${net().rtdb}/rooms/${room}`, data = {}, subs = [], call = (url, o) => env.fetch(url, { ...o, signal: limit() });
   let es = null, poll = null, loaded = false, busy = false, shut = false;
   const fire = () => { loaded = true; for (const f of subs) f(data); };
   const read = async () => {
@@ -42,6 +43,7 @@ export function openRoom(room, env = globalThis) {
     es.onopen = stopPoll;
     es.onerror = () => { if (es.readyState === 2 || !loaded) es.close(); startPoll(); };   // else it reconnects by itself
   } catch { startPoll(); }
+  env.setTimeout?.(() => { if (!loaded && !shut) { es?.close(); startPoll(); } }, WAIT - 2000);   // a stream that opens but brings nothing (some school networks hold it back)
   const send = (method, path, v) => call(`${base}/${path}.json`, { method, headers: { 'Content-Type': 'application/json' }, body: v === undefined ? undefined : JSON.stringify(v), keepalive: true });
   return {
     data, get loaded() { return loaded; },

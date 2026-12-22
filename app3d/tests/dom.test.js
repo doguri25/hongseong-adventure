@@ -1,11 +1,21 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { el, escapeHtml, fits44, overlaps, openModal, closeModal } from '../src/ui/dom.js';
+import { readFileSync, readdirSync } from 'node:fs';
+import { el, refill, escapeHtml, fits44, overlaps, openModal, closeModal } from '../src/ui/dom.js';
 
 test('escapeHtml escapes the five HTML specials and coerces non-strings', () => {
   assert.equal(escapeHtml(`<a href="x">Tom & 'Jerry'</a>`), '&lt;a href=&quot;x&quot;&gt;Tom &amp; &#39;Jerry&#39;&lt;/a&gt;');
   assert.equal(escapeHtml(12), '12');
   assert.equal(escapeHtml(null), '');
+});
+
+test('refill leaves the gaps out, and every screen fills its panes with it', () => {
+  const got = [], node = { replaceChildren: (...c) => got.push(...c) };
+  assert.equal(refill(node, 'a', null, undefined, false, ['b', null], '', 0), node);
+  assert.deepEqual(got, ['a', 'b', '', 0], 'the DOM would write the words null, undefined and false');
+  for (const dir of ['../src/ui/', '../src/teacher/', '../src/class/']) for (const f of readdirSync(new URL(dir, import.meta.url)).filter((n) => n.endsWith('.js') && n !== 'dom.js')) {
+    assert.ok(!readFileSync(new URL(dir + f, import.meta.url), 'utf8').includes('.replaceChildren('), `${f}: use refill`);
+  }
 });
 
 test('fits44 needs both sides at least 44', () => {
@@ -67,6 +77,11 @@ test('openModal inerts the other children, focuses the first control and closeMo
   assert.equal(s.loading.inert, true, 'a sibling that was already inert stays inert');
   assert.equal(s.canvas.focused, 1, 'focus returns to the canvas');
   assert.equal(s.doc.handlers.length, 0, 'the Escape handler is removed');
+});
+
+test('the button of the stopped-graphics screen still answers when a dialog opens under it', () => {
+  const s = scene(), lost = fakeNode('lost', { id: 'lost' }); s.root.children.push(lost);
+  openModal(s.dialog, { root: s.root, returnFocus: s.canvas }); assert.equal(lost.inert, false); assert.equal(s.hud.inert, true); closeModal(s.dialog);
 });
 
 test('Escape calls onClose once while open and nothing after close', () => {
