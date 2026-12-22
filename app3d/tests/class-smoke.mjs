@@ -23,12 +23,13 @@ const check = (good, text) => { if (good) { ok++; console.log('ok   ' + text); }
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (f, ms = 15000) => { const end = Date.now() + ms; for (;;) { const v = await f(); if (v || Date.now() > end) return v; await wait(200); } };
 const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+// a 401 for what is written once (the first in the class wins: t0, flags, chests) is the service's ordinary answer to the second
 const errors = [], seenErrors = new Set(), report = (e) => { if (!seenErrors.has(e)) { seenErrors.add(e); errors.push(e); } };
 async function page(db, name, url, options) {
   const c = await browser.newContext({ locale: 'ko-KR', ...options });
   await c.addInitScript((n) => { globalThis.__HS_NET = n; }, db.net);
   const p = await c.newPage(); p.name = name;
-  p.on('pageerror', (e) => report(`${name}: ${e.stack || e}`)); p.on('console', (m) => { if (m.type() === 'error' && !/WebGL|GPU|404/.test(m.text())) report(`${name}: ${m.text().slice(0, 300)}`); });
+  p.on('pageerror', (e) => report(`${name}: ${e.stack || e}`)); p.on('console', (m) => { if (m.type() === 'error' && !/WebGL|GPU|404/.test(m.text()) && !(/401/.test(m.text()) && /\/(t0|flags\/\w+|chests\/[^/]+)\.json/.test(decodeURIComponent(m.location().url)))) report(`${name}: ${m.text().slice(0, 300)}`); });
   await p.goto(url); return p;
 }
 const ready = (p) => p.waitForFunction(() => window.__hs3d?.ready, null, { timeout: 150000, polling: 300 });
@@ -86,7 +87,9 @@ async function lesson() {
   const seen = await until(() => inGame(A, '(G, K) => { const f = [...K.presence.friends.values()][0]; return f && f.shown && Math.hypot(f.x - G.player.x, f.y - G.player.y) < 90 ? { n: f.n, c: f.c } : null; }'), 20000);
   check(seen?.n === '바다' && seen.c === 25, 'A sees 바다 the raccoon in green-blue beside them'); check(await A.locator('.cls-tag:not([hidden])').count() === 2, 'both names stand over the heads');
   check((await inGame(A, '(G, K) => K.minimapFriends.length')) === 1, 'and the friend is a dot on the small map');
-  await B.click('[data-emote="3"]'); check(!!(await until(async () => (await A.textContent('.cls-tags')).includes('여기야!'), 9000)), '「여기야!」 shows over the friend'); await shot(A, 'together');
+  // it stands for 3.5 s: with software drawing on a busy machine a frame of A can outlast that, so B may press again; the report itself must go out at the first press
+  let press = 0, saw = false; for (; press < 3 && !saw; press++) { await B.click('[data-emote="3"]'); saw = !!(await until(async () => (await A.textContent('.cls-tags')).includes('여기야!'), 6000)); if (!press) check(db.log.some(([m, q, v]) => m === 'PATCH' && q.includes('/p/') && v?.e === 3), 'a greeting is reported at once'); }
+  check(saw, `「여기야!」 shows over the friend (press ${press})`); await shot(A, 'together');
   const chest = await inGame(A, '(G, K) => { const c = K.things.chests[0]; window.__hs3d.teleport(c.x + 22, c.y + 8); return [c.x, c.y, c.key]; }');
   check(!!(await until(async () => (await A.textContent('#toast')).includes('친구와 둘이'), 15000)), 'a chest tells a lone explorer to call a friend'); await shot(A, 'chest-1');
   await inGame(B, '(G, K, c) => window.__hs3d.teleport(c[0] - 22, c[1] + 8)', chest);
