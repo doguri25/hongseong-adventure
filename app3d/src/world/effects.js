@@ -25,7 +25,7 @@ export const SPARKLE = { count: 40, life: 1.2, low: 2, high: 30, rise: [10, 30],
 // Car dust: car and supercar on the ground above `from` x speedMax leave a puff every `gap` m, from the two rear corners
 // in turn, up to `stray` m off to a side; each grows size[0] -> size[1] m (give or take `vary`) and fades from `alpha` over `life` s, drifting up
 // rise[0]..rise[1] m/s and up to `spread` m/s sideways. Colour: `color` (sRGB).
-export const DUST = { gap: 4, from: 0.35, life: 0.9, size: [14, 34], vary: 0.4, alpha: 0.4, color: '#d8c8a4', rise: [1, 6], spread: 6, stray: 2.5 };
+export const DUST = { gap: 4, from: 0.35, life: 0.9, size: [22, 38], vary: 0.35, alpha: 0.3, color: '#d8c8a4', rise: [1, 6], spread: 6, stray: 4 };
 // Plane cloud trail: flying above `from` x speedMax, each wingtip leaves a white puff every gap[mode] m, growing
 // size[mode][0] -> size[mode][1] m and fading from `alpha` over `life` s, left in the air where it was made.
 export const TRAIL = { gap: { slowplane: 6, plane: 14 }, from: 0.5, life: 1.6, size: { slowplane: [8, 20], plane: [14, 36] }, vary: 0.2, alpha: 0.6 };
