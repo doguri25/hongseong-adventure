@@ -112,6 +112,8 @@ async function lesson() {
   const one = await visit(A, true); check(one.said.startsWith('정답이에요! +'), `a right answer at ${one.name}: "${one.said.slice(0, 60)}"`); await shot(A, 'quiz'); await A.click('#continue-walk'); await idle(A);
   check(!!(await until(() => db.at(`rooms/${room}/flags/p${one.index}`) || Object.keys(db.at(`rooms/${room}/flags`) || {}).length)), 'the first in the class plants a flag there');
   check(!!(await until(async () => (await A.textContent('#found-btn')).replace(/\s+/g, ' ').includes('도장 1 · 반 1/'), 6000)), 'the HUD counts the stamp and the class goal: ' + (await A.textContent('#found-btn')).trim()); await wait(700); await shot(A, 'flag');
+  const flags = (p) => p.evaluate(() => [...document.querySelectorAll('.cls-flag:not([hidden]) span')].map((n) => n.textContent)), beside = (p, id) => inGame(p, '(G, K, id) => { const p = G.places.find((p) => p.id === id); window.__hs3d.teleport(p.x + 24, p.y + 24); }', id);
+  check(!!(await until(async () => (await flags(A)).includes('내 깃발'), 6000)), 'over the flag A planted: ' + (await flags(A)).join(', '));
   const was = await inGame(A, '(G, K) => K.E.score()'), two = await visit(A, false); check(two.said.startsWith('아쉬워요. -20점') && two.said.includes('힌트: '), `a wrong answer at ${two.name} costs 20 points and gives a hint: "${two.said.slice(0, 80)}"`);
   check((await inGame(A, '(G, K) => K.E.score()')) === was - 20 && !(await A.locator('#place-dialog .options .correct').count()), 'the score is 20 less and the right answer stays hidden');
   check(await A.isDisabled('#quiz-again') && /^\d+초 뒤에 다시 풀기$/.test(await A.textContent('#quiz-again')), 'the next try counts down: ' + await A.textContent('#quiz-again')); await wait(900); await shot(A, 'wrong');
@@ -120,9 +122,12 @@ async function lesson() {
   await A.click(`#place-dialog .options button >> nth=${await inGame(A, '(G, K, id) => K.game.quiz(G.places.find((p) => p.id === id)).options.findIndex((o) => o.ok)', two.id)}`); check((await A.textContent('#quiz-feedback')).startsWith('정답이에요! +'), 'right this time: the stamp is there after all'); await A.click('#continue-walk'); await idle(A);
 
   // the flag A planted first is taken by B, for less
+  await beside(B, one.id); check(!!(await until(async () => (await flags(B)).includes('하늘'), 9000)), 'B reads over the flag who planted it: ' + (await flags(B)).join(', ')); await wait(500); await shot(B, 'flag-name');
   await inGame(B, '(G, K) => { for (const o of K.E.land.values()) o.t = Date.now() - 90000; }'); const mark = await inGame(B, '(G, K) => K.E.score()'), take = await visit(B, true, `(G, K, p) => p.id === ${JSON.stringify(one.id)}`); await shot(B, 'steal'); await B.click('#continue-walk');
   check(!!(await until(() => inGame(B, '(G, K) => K.E.st.steals === 1'), 8000)), `B takes A's flag at ${take.name}`); const won = (await inGame(B, '(G, K) => K.E.score()')) - mark; check([70, 150, 350, 370, 450].includes(won), `for 50 points beside the place's own (${won})`);
   check(!!(await until(async () => (await A.textContent('#toast')).includes('깃발을 뺏어 갔어요'), 9000)), 'A is told: ' + await A.textContent('#toast')); await shot(A, 'flag-lost');
+  await beside(A, one.id); check(!!(await until(async () => { const f = await flags(A); return f.includes('바다') && !f.includes('내 깃발'); }, 9000)), 'over it now stands B\'s name: ' + (await flags(A)).join(', '));
+  await A.evaluate((id) => window.__hs3d.openPlace(id), one.id); await wait(400); check((await A.isVisible('#place-flag')) && (await A.textContent('#place-flag')) === '바다 님 깃발', 'and the place says whose flag it has: ' + await A.textContent('#place-flag')); await shot(A, 'flag-place'); await A.evaluate(() => window.__hs3d.closeDialogs()); await idle(A);
   const back = await inGame(A, '(G, K, id) => K.E.offer(G.places.find((p) => p.id === id))', one.id); check(!back.ok && /초 뒤에 도전/.test(back.text), 'and can take it back once its minute is over: ' + back.text);
   check(!!(await until(async () => /하늘\s*\d+점/.test(await T.textContent('#rank')) && /바다/.test(await T.textContent('#rank')), 9000)), 'the teacher\'s ranking shows both with their points');
 

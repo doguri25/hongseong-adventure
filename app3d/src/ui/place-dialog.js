@@ -120,7 +120,7 @@ export function quizParts(h, q, answered, id = 'quiz-question') {
  *   sound               {play(kind)}: click (pages and views), retry, correct, coin (P21; ctl.sound)
  *   narrator            {speak(text), cancel(), speaking?, label?} (P21; ctl.narrator)
  *   game                class play's rules for a place (class/play.js), in place of the discoveries and rewards:
- *                       {offer(place) -> {ok, text, button}, read(place) -> was its story read before, quiz(place) ->
+ *                       {offer(place) -> {ok, text, button}, owner(place) -> whose flag stands there, {name, mine, color} | null, read(place) -> was its story read before, quiz(place) ->
  *                       {tag, text, options: [{text, ok}], why, hint, html}, answer(place, right) -> {gain, lines, wait}}
  */
 export function createPlaceDialog(doc, ctx = {}) {
@@ -130,6 +130,14 @@ export function createPlaceDialog(doc, ctx = {}) {
   const scrim = $('place-dialog'), panel = $('place-panel'), body = $('place-body'), footer = $('place-footer');
   const img = $('place-img'), win = doc.defaultView || globalThis;
   const canSpeak = 'speechSynthesis' in win;
+  const flagBy = game?.owner ? h('span', { className: 'tag flag-by', id: 'place-flag', hidden: true }, h('i', { 'aria-hidden': 'true' }), h('span')) : null;
+  if (flagBy) $('place-tag').after(flagBy);
+  function planter(p) {   // class play: who planted the flag here
+    const o = flagBy && game.owner(p); if (!flagBy) return;
+    const text = o ? (o.mine ? '내 깃발이 꽂혀 있어요' : `${o.name} 님 깃발`) : '';
+    if (flagBy.lastChild.textContent !== text) flagBy.lastChild.textContent = text;
+    flagBy.hidden = !o; if (o) flagBy.style.setProperty('--flag', o.color);
+  }
   const view = { open: false, place: null, page: 0, physical: false, reward: null, mission: null, result: null };
 
   const click = () => sound.play('click');
@@ -149,7 +157,7 @@ export function createPlaceDialog(doc, ctx = {}) {
     icon.setAttribute('viewBox', '0 0 24 24'); icon.setAttribute('aria-hidden', 'true'); path.setAttribute('d', s.path); icon.append(path);
     const tag = $('place-tag');
     refill(tag, h('span', { className: 'sym' }, icon), `${p.area} · ${s.label}`);
-    tag.style.setProperty('--symbol-color', s.color);
+    tag.style.setProperty('--symbol-color', s.color); planter(p);
     $('place-name').textContent = p.name;
     $('place-blurb').textContent = p.blurb || '';
     const url = heroImage(p);
@@ -182,7 +190,7 @@ export function createPlaceDialog(doc, ctx = {}) {
   }
   // class play: what the place offers changes while its story is open (a wait runs out, a friend plants a flag)
   let ticking = 0;
-  const every = (ms, f) => { clearInterval(ticking); ticking = setInterval(() => { if (view.open) f(); else clearInterval(ticking); }, ms); };
+  const every = (ms, f) => { clearInterval(ticking); ticking = setInterval(() => { if (!view.open) { clearInterval(ticking); return; } planter(view.place); f(); }, ms); };
   function follow(p, last) {
     let was = JSON.stringify([game.offer(p).ok, game.offer(p).button]);
     every(300, () => {

@@ -7,7 +7,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { toRender } from '../frame.js';
 import { ARRIVE } from '../class/surprise.js';
 
-const FAR = { box: 3200, chest: 4200, pick: 1100, flag: 5000 };   // m from the camera
+const FAR = { box: 3200, chest: 4200, pick: 1100, flag: 5000, name: 2000 };   // m from the camera; name: whose flag it is
+const POLE = 58, FOOT = 12, NAMES = 12;   // m: over the top of the pole, where the name goes, and how low on it it may slide; the nearest flags that have one
 export const PAIR = 55;   // m: how near a shared chest two must stand
 const C = new THREE.Color(), M = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(1, 1, 1), UP = new THREE.Vector3(0, 1, 0), WHITE = new THREE.Color(0xffffff);
 
@@ -42,7 +43,7 @@ const shine = (stops) => {   // a strip of light, bright at the foot
 export class ClassThings {
   constructor(scene, field, { reduced = false } = {}) {
     this.field = field; this.reduced = reduced; this.group = new THREE.Group(); this.group.name = 'class-things'; scene.add(this.group);
-    this.boxes = []; this.chests = []; this.picks = []; this.flags = []; this.dirty = true; this.at = -1;
+    this.boxes = []; this.chests = []; this.picks = []; this.flags = []; this.named = []; this.dirty = true; this.at = -1;
     const solid = new THREE.MeshLambertMaterial({ vertexColors: true }), light = new THREE.MeshBasicMaterial({ map: shine([[0, 0.75], [0.35, 0.3], [1, 0]]), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false, toneMapped: false });
     // a pillar shows the way from afar: next to the camera it thins out instead of covering the picture
     const thin = (m) => { m.onBeforeCompile = (s) => {
@@ -73,7 +74,7 @@ export class ClassThings {
   _spot(o) { const [X, Z] = toRender(o.x, o.y); return Object.assign(o, { X, Z, Y: this.field.renderY(o.x, o.y), turn: ((o.x * 7 + o.y * 13) % 628) / 100 }); }
   /** boxes [{x, y, gold}], chests [{key, area, x, y}], picks [{x, y, name, color}]: once, at the start. */
   place({ boxes = [], chests = [], picks = [] }) { this.boxes = boxes.map((b) => this._spot(b)); this.chests = chests.map((b) => this._spot(b)); this.picks = picks.map((b) => this._spot(b)); this.dirty = true; }
-  /** flags [{x, y, color}]: all of them, whenever they change. */
+  /** flags [{x, y, color, name, mine}]: all of them, whenever they change. this.named: those near enough for a name, nearest first, with top = [X, Y, Z], foot (that Y low on the pole) and away (m). */
   setFlags(flags) { this.flags = flags.map((f) => this._spot(f)); this.dirty = true; }
   /** Where a mission calls to, {x, y}, or null. */
   setBeacon(at) { this.beacon.visible = !!at; if (at && (at.x !== this.goal?.x || at.y !== this.goal?.y)) { this.goal = at; const o = this._spot({ ...at }); this.beacon.position.set(o.X, o.Y, o.Z); } }
@@ -83,13 +84,13 @@ export class ClassThings {
 
   update(cam, t) {
     const [x, , z] = cam.position, near = (o, r) => (o.X - x) ** 2 + (o.Z - z) ** 2 < r * r;
-    if (this.dirty || t - this.at > 0.5) { this.dirty = false; this.at = t; this._fill(near); }
+    if (this.dirty || t - this.at > 0.5) { this.dirty = false; this.at = t; this._fill(near, x, z); }
     if (this.reduced || !this.shownPicks?.length) return;
     this.shownPicks.forEach((o, i) => { this._put(this.mFood, i, o, o.turn + t * 1.4, 0.6 + Math.sin(t * 2.4 + o.turn) * 0.6); });   // the food turns and bobs over its basket
     this.mFood.instanceMatrix.needsUpdate = true;
   }
   _put(mesh, i, o, turn = o.turn, up = 0) { mesh.setMatrixAt(i, M.compose(P.set(o.X, o.Y + up, o.Z), Q.setFromAxisAngle(UP, turn), S)); }
-  _fill(near) {
+  _fill(near, x, z) {
     const fill = (mesh, list, each) => { const n = Math.min(list.length, mesh.instanceMatrix.count); for (let i = 0; i < n; i++) each(mesh, i, list[i]); mesh.count = n; mesh.visible = n > 0; mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true; };
     const put = (m, i, o) => this._put(m, i, o), tint = (color) => (m, i, o) => { this._put(m, i, o); m.setColorAt(i, typeof color === 'function' ? C.set(color(o)) : color); };
     const boxes = this.boxes.filter((b) => !b.gone && near(b, FAR.box)), chests = this.chests.filter((b) => near(b, FAR.chest)), shut = chests.filter((c) => !c.opened);
@@ -101,5 +102,8 @@ export class ClassThings {
     fill(this.mBag, this.shownPicks, put); fill(this.mFood, this.shownPicks, tint((o) => o.color));
     const flags = this.flags.filter((f) => near(f, FAR.flag));
     fill(this.mPole, flags, put); fill(this.mCloth, flags, tint((f) => f.color ?? WHITE));
+    this.named = flags.filter((f) => f.name && near(f, FAR.name));
+    for (const f of this.named) { f.away = Math.hypot(f.X - x, f.Z - z); f.top ||= [f.X, f.Y + POLE, f.Z]; f.foot = f.Y + FOOT; }
+    this.named.sort((a, b) => a.away - b.away); this.named.length = Math.min(this.named.length, NAMES);
   }
 }

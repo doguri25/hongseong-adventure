@@ -156,7 +156,7 @@ export function createClassPlay({ G, link, hud, shell, notify, teleport, retrip,
       const p = places.find((x) => x.index === i);
       minimapFlags.set(p.id, css(flagColor(o.c)));
       if (!q) { flagSpots.set(i, q = standable(services, [p.x + 34, p.y + 16]) || [p.x, p.y]); }
-      list.push({ x: q[0], y: q[1], color: flagColor(o.c) });
+      const { name, mine } = E.owner(p); list.push({ x: q[0], y: q[1], color: flagColor(o.c), name, mine });
     }
     things.setFlags(list);
   }
@@ -252,6 +252,7 @@ export function createClassPlay({ G, link, hud, shell, notify, teleport, retrip,
   const found = (p) => { if (!G.state.discovered.includes(p.id)) G.state.discovered.push(p.id); };   // the class's own save: the pins on the maps
   const game = {   // the place dialog's rules (ui/place-dialog.js ctx.game)
     offer: (p) => E.offer(p),
+    owner(p) { const o = E.owner(p); return o && { ...o, color: css(flagColor(o.c)) }; },
     read: (p) => st.over || st.got.includes(p) || st.tries.has(p.index) || quizzes.has(p),
     quiz(p) { if (!quizzes.has(p)) quizzes.set(p, E.question(p)); return quizzes.get(p); },
     answer(p, right) { quizzes.delete(p); const r = E.answer(p, right); if (st.got.includes(p)) found(p); settleDue = true; return r; },
@@ -317,7 +318,7 @@ export function createClassPlay({ G, link, hud, shell, notify, teleport, retrip,
       for (const f of presence.friends.values()) { f.rank = ranks.get(f.id); near.push(f); }
       near.sort((a, b) => a.away - b.away); people.push(...near);
     }
-    ui.tags(people, camera, innerWidth, innerHeight);
+    ui.tags(people, begun ? things.named : [], camera, innerWidth, innerHeight);
   }
 
   return {

@@ -127,6 +127,7 @@ html.q-low .panel, html.q-low .dialog { background-color: rgba(12, 14, 28, .96);
 #place-footer .btn.tool { padding: 6px 14px; font-size: 14px; background: rgba(255, 255, 255, .05); }
 .dialog .tag { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; }
 .dialog .tag .sym { flex: none; width: 20px; height: 20px; margin-left: -6px; border-radius: 50%; display: grid; place-items: center; background: var(--symbol-color, var(--accent)); }
+.dialog .tag[hidden] { display: none; }
 .dialog .tag svg { width: 14px; height: 14px; fill: none; stroke: #fff; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 /* story: the guide's line, the page count, the page in a speech card */
 .dialog .meta .guide { flex: none; width: 40px; height: 40px; border-radius: 50%; object-fit: cover; object-position: 50% 10%; background: #2a2f55; border: 2px solid rgba(255, 255, 255, .5); }

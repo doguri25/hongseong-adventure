@@ -87,12 +87,13 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 test('도장 모으기: 100 a place, 100 more for the first flag there, 50 for one taken from a friend', async () => {
   const g = engine({ modes: 't', extras: ['f', 'w'] }); g.start();
   const [a, b, c] = g.E.play, at = 1e12 + 1000;
-  assert.match(g.E.offer(a).text, /처음 맞히면 깃발을 꽂고 100점/);
+  assert.match(g.E.offer(a).text, /처음 맞히면 깃발을 꽂고 100점/); assert.equal(g.E.owner(a), null, 'nobody\'s yet');
   assert.equal(g.E.answer(a, true).gain, 100); await tick(); assert.equal(g.E.score(), 200, 'and the flag');
   assert.deepEqual(g.puts.find((p) => p[0] === 'flags/' + a.index)[1], { n: '누리', c: 3, o: 'me00000000', t: { '.sv': 'timestamp' } });
-  assert.equal(g.E.answer(a, true).gain, 0, 'once'); assert.equal(g.E.offer(a).ok, false);
+  assert.equal(g.E.answer(a, true).gain, 0, 'once'); assert.equal(g.E.offer(a).ok, false); assert.deepEqual(g.E.owner(a), { name: '누리', mine: true, c: 3 });
   // a friend's flag just planted: the stamp only; an older one: taken with the same answer
   g.E.heard({ flags: { [b.index]: { n: '하늘', c: 1, o: 'other00000', t: at }, [c.index]: { n: '하늘', c: 1, o: 'other00000', t: at - 90e3 } } });
+  assert.deepEqual(g.E.owner(b), { name: '하늘', mine: false, c: 1 }, 'whose flag it is, by the nickname');
   assert.match(g.E.offer(b).text, /지금은 도장만/); assert.equal(g.E.answer(b, true).gain, 100); await tick(); assert.equal(g.E.score(), 300);
   assert.match(g.E.offer(c).text, /하늘 님 깃발이 있어요. 맞히면 뺏고 50점/); g.E.answer(c, true); await tick();
   assert.equal(g.puts.at(-1)[0], `flags/${c.index}_1`); assert.equal(g.E.score(), 450); assert.deepEqual([g.E.st.flags, g.E.st.steals, g.E.held()], [2, 1, 2]);

@@ -400,6 +400,8 @@ export function createEngine({ link, play, me, room, now = () => performance.now
     get frozen() { return frozen; }, get skew() { return skew; },
     /** The server's clock against this device's, and the room's start (t0), once known. */
     setClock({ skew: s, t0 } = {}) { if (Number.isFinite(s)) skew = s; if (t0 > 0) roomT0 = t0; }, get roomStart() { return roomT0; },
+    /** Whose flag stands at place `p`: {name (the nickname they came in with), mine, c (their character)} | null. */
+    owner(p) { const a = land.get(p.index); return a ? { name: a.n || '친구', mine: a.o === me, c: a.c } : null; },
     /** For the class panel: who holds the most flags. */
     landTop() { const by = new Map(); for (const o of land.values()) if (o.o) by.set(o.o, { n: (by.get(o.o)?.n || 0) + 1, w: o.n }); return [...by].sort((a, b) => b[1].n - a[1].n).slice(0, 3).map(([id, v]) => ({ name: id === me ? '나' : v.w, n: v.n })); },
     journal: () => st.got.map((p) => ({ area: areaOf(p), group: GROUPS[groupOf(p)], name: p.name, text: p.blurb || plain(p.pages?.[0] || '') })),
