@@ -286,7 +286,7 @@ async function boot() {
   const villagers = buildNpcs(places, navigator).filter((n) => !CLASS || CLASS.regs.includes(n.district));
   const props = new Props(scene, field, features, collider, graph, QUALITY[qstate.props].props, { hole: buildings.hole, townRings: buildings.townRings, roads });
   const greenery = new Greenery(scene, field, createGreenery({
-    field, density: props.density, clearance: roadClearance(features, { all: true }).clearance, collider, isWater: props.isWater, edges: graph.edges, widths: ROAD_WIDTH,
+    field, density: props.density, clearance: roadClearance(features, { all: true }).clearance, collider, isWater: props.isWater, shore: props.shore, edges: graph.edges, widths: ROAD_WIDTH,
     homes: [...homes, ...buildingList.filter((b) => b.ring.length >= 4)], keep: [...placePoints.map((p) => [p.x, p.y]), ...villagers.map((n) => n.point)],
   }), { wind: props.wind, hole: buildings.hole, budget: QUALITY[qstate.props].props });
 

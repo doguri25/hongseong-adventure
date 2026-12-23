@@ -9,7 +9,7 @@ import { CX, CY } from '../frame.js';
 import { roadClearance } from '../sim/roads.js';
 import { injectHole } from './buildings.js';
 import { advance } from './slices.js';
-import { lampSpots, createForestDensity, createUrbanTest, createWaterTest } from '../sim/lampspots.js';
+import { lampSpots, createForestDensity, createUrbanTest, createWaterTest, createShoreTest } from '../sim/lampspots.js';
 
 const CHUNK = 2000, S = 1.25, LAMP_REFILL = 120;
 // the high-quality budget; render/quality.js QUALITY[*].props carries one per quality
@@ -100,7 +100,7 @@ export class Props {
     this.scene = scene; this.field = field; this.chunks = new Map();
     this.budget = { ...DEFAULT_BUDGET, ...budget };
     const clearance = (roads || roadClearance(features)).clearance;
-    this.isWater = createWaterTest(features, field);
+    this.isWater = createWaterTest(features, field); this.shore = createShoreTest(features);
     this.density = createForestDensity(field, features, { clearance, collider, isWater: this.isWater });
     this.treeMat = clouded(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: true }));
     // caps that can never be seen are left off (trunk ends sit in the ground and inside the crown, the cone's base faces
@@ -235,7 +235,7 @@ export class Props {
     for (let n = 0; n < cap * 2.5 && pts.length < cap; n++) {
       if (n % 150 === 149) yield;
       const x = x0 + rand() * CHUNK, y = y0 + rand() * CHUNK, r = rand(), v = this.density(x, y);
-      if (v < 0.05 || rand() > v || this.field.heightAt(x, y) < 0.5) continue;
+      if (v < 0.05 || rand() > v || this.field.heightAt(x, y) < 0.5 || this.shore(x, y)) continue;
       pts.push([x, y, r, v]);
     }
     const isPine = (p) => (p[3] > 0.5 ? p[2] < 0.62 : p[2] < 0.15);

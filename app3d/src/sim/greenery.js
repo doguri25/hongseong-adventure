@@ -9,8 +9,8 @@ const hash = (n) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return
 const key = (i, j) => (i + 5000) * 100000 + j + 5000;
 
 /** field: heightAt/slopeAt; density: the woods (sim/lampspots.js); clearance: m to any road, lane, stream or rail;
- *  collider: blocked(x, y, pad); isWater; edges: [{hw, pts, half?}]; homes: [{ring, kind}]; keep: points to leave open. */
-export function createGreenery({ field, density, clearance, collider, isWater, edges = [], homes = [], keep = [], widths = {} }) {
+ *  collider: blocked(x, y, pad); isWater; shore(x, y): too near the water for a tree (sim/lampspots.js); edges: [{hw, pts, half?}]; homes: [{ring, kind}]; keep: points to leave open. */
+export function createGreenery({ field, density, clearance, collider, isWater, shore = isWater, edges = [], homes = [], keep = [], widths = {} }) {
   const bucket = (map, x, y, v) => { const k = key(Math.floor(x / CELL), Math.floor(y / CELL)); if (!map.has(k)) map.set(k, []); map.get(k).push(v); };
   const segs = new Map(), byHome = new Map(), kept = new Map();
   edges.forEach((e, n) => {
@@ -33,7 +33,7 @@ export function createGreenery({ field, density, clearance, collider, isWater, e
   /** The same, cut into pieces of well under a millisecond (world/slices.js). */
   function* pieces(i, j, step = 14) {
     const x0 = i * CELL, y0 = j * CELL, k = key(i, j), out = Object.fromEntries(KINDS.map((n) => [n, []])), near = kept.get(k) || [];
-    const put = (kind, x, y, size, tone) => out[kind].push([x, y, size, hash(x * 3.1 + y) * 6.283, tone ?? hash(x + y * 0.37)]);
+    const put = (kind, x, y, size, tone) => ((kind === 'pine' || kind === 'broad') && shore(x, y)) || out[kind].push([x, y, size, hash(x * 3.1 + y) * 6.283, tone ?? hash(x + y * 0.37)]);
     const inside = (x, y) => x >= x0 && x < x0 + CELL && y >= y0 && y < y0 + CELL;
     const open = (x, y, road, wall) => clearance(x, y) >= road && !collider.blocked(x, y, wall) && !isWater(x, y) && near.every((p) => Math.hypot(p[0] - x, p[1] - y) > 13);
     const N = Math.round(CELL / step), s = CELL / N;

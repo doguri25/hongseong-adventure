@@ -2,6 +2,7 @@
 import { Grid } from './grid.js';
 import { inRing, bboxOf } from './collider.js';
 import { roadClearance } from './roads.js';
+import { STREAM_WIDTH, isStream, isPond } from './water.js';
 
 const GAPS = { primary: 34, secondary: 36, tertiary: 38, secondary_link: 36, tertiary_link: 38, residential: 44, unclassified: 44 };
 const MAX_LAMPS = 2600;
@@ -27,6 +28,34 @@ export function createWaterTest(features, field) {
   const waters = features.filter((f) => (f.kind === 'water' || waterTags(f.tags || {})) && f.points.length >= 3);
   const index = new Grid(waters, 512);
   return (x, y) => !!(field && field.heightAt(x, y) < 0.2) || !!index.find(x, y, (f) => inFeature(f, x, y));
+}
+
+// Where no tree stands: in the water, on the beach, or so near the water that its crown would hang over it (owner,
+// 2026-12-23). m from the water's edge; also on the open sand and in the marshes.
+export const TREELESS = { sea: 40, lake: 20, pond: 12, stream: 10 };
+export function createShoreTest(features) {
+  const C = 64, grid = new Map(), key = (i, j) => i * 100003 + j, bare = [], seg = [];   // seg: x, y, dx, dy, reach² of every edge of water; grid: cell -> where in seg those begin that reach into it
+  const edge = (a, b, reach) => {
+    const s = seg.length; seg.push(a[0], a[1], b[0] - a[0], b[1] - a[1], reach * reach);
+    for (let i = Math.floor((Math.min(a[0], b[0]) - reach) / C); i <= Math.floor((Math.max(a[0], b[0]) + reach) / C); i++)
+      for (let j = Math.floor((Math.min(a[1], b[1]) - reach) / C); j <= Math.floor((Math.max(a[1], b[1]) + reach) / C); j++) { const k = key(i, j), l = grid.get(k); if (l) l.push(s); else grid.set(k, [s]); }
+  };
+  for (const f of features) {
+    const t = f.tags || {}, stream = isStream(f), water = !stream && f.points.length > 2 && (f.kind === 'water' || waterTags(t));
+    if (!stream && !water) { if (['wetland', 'beach', 'sand'].includes(t.natural) && closed(f)) bare.push(f); continue; }
+    const reach = stream ? STREAM_WIDTH[t.waterway] / 2 + TREELESS.stream : TREELESS[t.water === 'sea' ? 'sea' : isPond(f) ? 'pond' : 'lake'];
+    if (water) bare.push(f);
+    for (const line of [f.points, ...(f.holes || [])]) for (let k = 1; k < line.length; k++) edge(line[k - 1], line[k], reach);
+  }
+  const index = new Grid(bare, 512);
+  return (x, y) => {
+    const list = grid.get(key(Math.floor(x / C), Math.floor(y / C)));
+    if (list) for (const s of list) {
+      const px = x - seg[s], py = y - seg[s + 1], dx = seg[s + 2], dy = seg[s + 3], l = dx * dx + dy * dy, t = l ? Math.max(0, Math.min(1, (px * dx + py * dy) / l)) : 0, ex = px - dx * t, ey = py - dy * t;
+      if (ex * ex + ey * ey < seg[s + 4]) return true;
+    }
+    return !!index.find(x, y, (f) => inFeature(f, x, y));
+  };
 }
 
 // Tree density 0..1: steep high ground, wood / scrub / park polygons, zero on roads, buildings, water and built-up landuse.

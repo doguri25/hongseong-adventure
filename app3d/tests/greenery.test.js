@@ -6,6 +6,7 @@ import { TILE, PATCHES, CROPS, fieldsIn, toWorld, toTile, fieldWeight } from '..
 import { createGreenery, CELL, KINDS } from '../src/sim/greenery.js';
 import { Greenery, greeneryShapes } from '../src/world/greenery.js';
 import { createCollider } from '../src/sim/collider.js';
+import { createShoreTest } from '../src/sim/lampspots.js';
 import { roadClearance, ROAD_WIDTH } from '../src/sim/roads.js';
 import { QUALITY } from '../src/render/quality.js';
 import { CX, CY } from '../src/frame.js';
@@ -68,4 +69,15 @@ test('light shapes, and a smaller reach on lighter qualities', () => {
   assert.deepEqual(Object.keys(n), KINDS); assert.ok(n.pine < 30 && n.broad <= 50 && n.tuft < 10 && n.bale <= 32 && n.cabbage <= 20 && n.cow <= 84, JSON.stringify(n));
   const { high: h, medium: m, low: l } = Object.fromEntries(Object.entries(QUALITY).map(([k, q]) => [k, q.props]));
   assert.ok(h.near > m.near && m.near > l.near && h.step < m.step && m.step < l.step && !l.nearShadow);
+});
+
+test('no tree in the water, on the beach or with its crown over the water: the sea, a lake, a stream', () => {
+  const box = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]], bounds = (p) => [Math.min(...p.map((q) => q[0])), Math.min(...p.map((q) => q[1])), Math.max(...p.map((q) => q[0])), Math.max(...p.map((q) => q[1]))];
+  const f = (kind, tags, points, holes = []) => ({ kind, tags, points, holes, bounds: bounds(points) });
+  const island = box(-300, 200, -100, 400), list = [f('water', { natural: 'water', water: 'sea' }, box(-1000, -1000, 0, 3000), [island]), f('water', { natural: 'water', water: 'reservoir', name: '저수지' }, box(400, 0, 700, 300)), f('waterway', { waterway: 'stream' }, [[1000, -500], [1000, 2000]]), f('landuse', { natural: 'beach' }, box(0, 1000, 200, 1100))];
+  const shore = createShoreTest(list), yes = [[-500, 100], [39, 100], [-110, 300], [550, 150], [381, 150], [1000, 500], [1014, 500], [190, 1050]], no = [[41, 100], [-200, 300], [379, 150], [1015, 500], [100, 1200]];
+  for (const p of yes) assert.equal(shore(...p), true, `too near the water: ${p}`); for (const p of no) assert.equal(shore(...p), false, `free for a tree: ${p}`);
+  const w = world({ density: () => 1, shore, clearance: () => 99, collider: createCollider([]), isWater: () => false, keep: [] }), G = createGreenery(w); let trees = 0;
+  for (const [i, j] of [[0, 0], [1, 0], [2, 0], [-1, 0], [0, 3]]) { const c = G.cell(i, j); for (const [x, y] of [...c.pine, ...c.broad]) { trees++; assert.equal(shore(x, y), false, `${x}, ${y}`); } }
+  assert.ok(trees > 500, `${trees} trees elsewhere`);
 });
