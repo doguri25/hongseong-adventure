@@ -1,14 +1,12 @@
 // What the rider, the driver and the pilot see of their own vehicle in the 1인칭 view (sim/camera.js, mode 'first'): the
-// handlebars and the basket, the wheel, the dashboard and the bonnet, the yoke and the dials, the jet's sticks and
-// screens. Each is built on its first use, in metres about the eye at (0, 0, 0): -Z ahead, the horizon at y 0.
+// handlebars and the basket, the wheel, the dashboard and the bonnet, the yoke and the dials, the jet's stick and
+// screens; no arms and no hands (owner, 2026-12-23). Each is built on its first use, in metres about the eye at (0, 0, 0): -Z ahead, the horizon at y 0.
 //
 // It is drawn before everything else and into the first DEEP of the depth range: no tree or wall can stick into it,
 // what lies behind it is not worked out at all, and the picture effects take it for a thing right before the lens.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { merged } from './merge.js';
-import { LOOKS } from './figure/looks.js';
-import { outfitColors, mixHex } from './outfit.js';
 
 export const SCALE = 8, DEEP = 0.02;   // the world's people and cars are larger than life; so is this
 const TAU = Math.PI * 2, V = (a) => new THREE.Vector3(...a), clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -30,8 +28,8 @@ function sheet(f, nu = 24, nv = 12) {
   for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) p.push(...f(i / nu, j / nv));
   for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) { const a = j * (nu + 1) + i, b = a + 1, c = a + nu + 1, d = c + 1; ix.push(a, b, c, b, d, c); }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setIndex(ix); g.computeVertexNormals();
-  const N = g.attributes.normal; let up = 0; for (let i = 0; i < N.count; i++) up += N.getY(i);
-  if (up < 0) { for (let i = 0; i < ix.length; i += 3) [ix[i], ix[i + 1]] = [ix[i + 1], ix[i]]; g.setIndex(ix); g.computeVertexNormals(); }   // drawn toward the eye or away from it, its face is up
+  const N = g.attributes.normal; let up = 0; for (let i = 0; i < N.count; i++) up += N.getY(i) + N.getZ(i);
+  if (up < 0) { for (let i = 0; i < ix.length; i += 3) [ix[i], ix[i + 1]] = [ix[i + 1], ix[i]]; g.setIndex(ix); g.computeVertexNormals(); }   // drawn toward the eye or away from it, its face is up, or toward the eye
   return g;
 }
 
@@ -67,31 +65,19 @@ function faces(names, ground = '#10181f') {
 const needle = (r, color = 0xff6a4d) => { const g = new THREE.Group(); g.add(mesh(box(r * 0.09, r * 0.95, 0.004, 0.002).translate(0, r * 0.32, 0), lit(color)), mesh(disc(r * 0.13, 0.008, 20), mat(0x222a30, 0.5))); return g; };
 const bezel = (r, at, material) => mesh(ring(r, r * 0.09), material, at);
 
-/* ---- the hands: a sleeve to the wrist, the hand closed about what it holds (at 0, 0, 0), the thumb on this side ---- */
-function hand(side, look, elbow, { tilt = 0 } = {}) {
-  const g = new THREE.Group(), skin = soft(look.skin), to = V(elbow).applyAxisAngle(new THREE.Vector3(0, 0, 1), -tilt), wrist = to.clone().normalize().multiplyScalar(0.075);
-  const palm = mesh(new THREE.SphereGeometry(0.043, 20, 14).scale(1.05, 1.0, 0.95), skin, [0, 0, 0.012]); g.add(palm);
-  for (let i = 0; i < 4; i++) g.add(mesh(new THREE.CapsuleGeometry(0.0135, 0.034, 4, 10).rotateX(0.5), skin, [side * (0.031 - i * 0.021), 0.027 - Math.abs(i - 1.4) * 0.003, -0.02]));
-  g.add(mesh(new THREE.CapsuleGeometry(0.0145, 0.036, 4, 10).rotateZ(side * 1.15), skin, [-side * 0.036, 0.004, 0.035]));
-  g.add(mesh(rod([[wrist.x * 0.4, wrist.y * 0.4, wrist.z * 0.4], wrist.toArray(), [to.x * 0.5, to.y * 0.5, to.z * 0.5]], 0.028, 8), skin));
-  const cuff = to.clone().normalize().multiplyScalar(look.short ? 0.24 : 0.1);
-  g.add(mesh(rod([cuff.toArray(), cuff.clone().lerp(to, 0.5).toArray(), to.toArray()], 0.046, 10, 16), soft(look.sleeve)), mesh(new THREE.TorusGeometry(0.043, 0.0105, 8, 24).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), to.clone().normalize())), soft(look.cuff), cuff.toArray()));
-  g.rotation.z = tilt; g.userData.hand = side; return g;
-}
 const at = (o, p) => { o.position.set(...p); return o; };
 
-/* ---- the vehicles: { still: what does not move, turning: what follows the hands, parts: {name: group} } ---- */
-function bike(look) {
+/* ---- the vehicles: { still: what does not move, turning: what the hands turn, parts: {name: group} } ---- */
+function bike() {
   const still = new THREE.Group(), turning = new THREE.Group(), frame = lacquer(0x58b98a), metal = chrome(), grip = soft(0x4a3326), wicker = soft(0xd99a4e), dark = soft(0xb0742f);
   const wheel = new THREE.Group();
   // the bars turn about the stem: the group's own (0, 0, 0)
   turning.add(mesh(rod([[0, -0.3, 0.02], [0, -0.1, 0.0], [0, 0.015, -0.01]], 0.022, 8), frame), mesh(box(0.075, 0.05, 0.06, 0.02), metal, [0, 0.01, -0.005]));
   for (const k of [1, -1]) {
     turning.add(mesh(rod([[0, 0.012, -0.005], [k * 0.12, 0.035, -0.03], [k * 0.25, 0.03, 0.0], [k * 0.345, 0.0, 0.085]], 0.0125, 26), metal));
-    turning.add(mesh(rod([[k * 0.292, 0.018, 0.034], [k * 0.33, 0.006, 0.07], [k * 0.366, -0.008, 0.107]], 0.0195, 8), grip));
+    turning.add(mesh(rod([[k * 0.292, 0.018, 0.034], [k * 0.33, 0.006, 0.07], [k * 0.366, -0.008, 0.107]], 0.0195, 8), grip), mesh(new THREE.SphereGeometry(0.0205, 14, 10), grip, [k * 0.366, -0.008, 0.107]));
     turning.add(mesh(rod([[k * 0.2, 0.03, -0.025], [k * 0.26, 0.02, -0.035], [k * 0.33, -0.002, 0.02]], 0.0062, 10, 8), metal));   // the brake lever
     turning.add(mesh(rod([[k * 0.2, 0.028, -0.02], [k * 0.13, -0.03, -0.09], [k * 0.02, -0.17, -0.06]], 0.0045, 14, 6), grip));   // its cable
-    turning.add(at(hand(k, look, [k * 0.13, -0.24, 0.36], { tilt: -k * 0.16 }), [k * 0.328, 0.016, 0.066]));
   }
   turning.add(mesh(new THREE.SphereGeometry(0.031, 20, 10, 0, TAU, 0, Math.PI / 2), metal, [0.165, 0.048, -0.018]), mesh(new THREE.SphereGeometry(0.008, 10, 8), mat(0xe5483a, 0.4), [0.165, 0.081, -0.018]));   // the bell
   // the basket before the bars: woven rows, two rims, a map rolled up in it
@@ -106,7 +92,7 @@ function bike(look) {
 }
 
 // the inside of a car, the driver on the left: shared by both, each with its own colours, wheel and dials
-function car(look, sport) {
+function car(sport) {
   const still = new THREE.Group(), turning = new THREE.Group(), paint = lacquer(sport ? 0xf2c300 : 0xf2a8b5), dash = soft(sport ? 0x1d2126 : 0x39424d), low = soft(sport ? 0x15181c : 0xcdbb9a), trim = sport ? mat(0xe5483a, 0.45) : mat(0xe9dcc0, 0.6), dark = mat(0x16191d, 0.6), metal = chrome();
   const C = 0.37, W = 0.86, F = faces(['speed', 'power', 'gear', 'map']);   // the car's middle, half its width inside
   // the bonnet: a low dome falling away to the front, with its two creases (the sports car: the mudguards stand up on either side)
@@ -114,7 +100,9 @@ function car(look, sport) {
   if (sport) for (const k of [-1, 1]) still.add(mesh(box(0.16, 0.012, 0.3, 0.006), dark, [C + k * 0.3, -0.404, -1.55], [-0.04, 0, 0]));   // the vents
   for (const x of [-0.12, 0.5]) still.add(mesh(rod([[x + 0.34, -0.335, -1.02], [x, -0.322, -1.05], [x - 0.12, -0.33, -1.03]], 0.0065, 10, 6), dark));   // the wipers at rest
   // the dashboard: its top, a hood over the dials, the face with its vents, the screen between the seats
-  still.add(mesh(sheet((u, v) => { const x = C + (u * 2 - 1) * W, hood = (sport ? 0.1 : 0.08) * Math.exp(-((x / 0.22) ** 4)) * Math.min(1, v * 1.7); return [x, -0.265 - 0.012 * (1 - v) + hood * 1 - 0.09 * Math.max(0, v - 0.86) / 0.14 * (hood > 0.02 ? 0.35 : 1), -1.02 + v * 0.4]; }, 90, 16), dash));
+  const hump = (x) => (sport ? 0.1 : 0.08) * Math.exp(-((x / 0.22) ** 4));
+  still.add(mesh(sheet((u, v) => { const x = (u - 0.5) * 0.8, top = -0.268 + hump(x); return [x, top + (-0.45 - top) * v, -0.692]; }, 48, 2), dark));   // what is under the hood
+  still.add(mesh(sheet((u, v) => { const x = C + (u * 2 - 1) * W, hood = hump(x) * Math.min(1, v * 1.7); return [x, -0.265 - 0.012 * (1 - v) + hood * 1 - 0.09 * Math.max(0, v - 0.86) / 0.14 * (hood > 0.02 ? 0.35 : 1), -1.02 + v * 0.4]; }, 90, 16), dash));
   still.add(mesh(box(W * 2, 0.34, 0.1, 0.04), dash, [C, -0.49, -0.69]), mesh(box(W * 2, 0.022, 0.03, 0.01), trim, [C, -0.405, -0.635]), mesh(box(W * 2, 0.3, 0.14, 0.05), low, [C, -0.66, -0.66]), mesh(box(W * 2, 0.9, 0.05, 0.02), dash, [C, -1.1, -0.72]), mesh(box(W * 2, 0.05, 1.2, 0.02), dark, [C, -1.3, -0.1]));
   still.add(mesh(box(0.4, 0.16, 0.05, 0.03), dark, [0, -0.29, -0.7]));
   for (const [x, w] of [[-0.36, 0.13], [0.3, 0.09], [0.78, 0.13]]) { still.add(mesh(box(w, 0.055, 0.02, 0.012), dark, [x, -0.352, -0.634])); for (let i = -1; i < 2; i++) still.add(mesh(box(w - 0.02, 0.005, 0.012, 0.002), mat(0x59626b, 0.6), [x, -0.352 + i * 0.015, -0.622])); }
@@ -132,9 +120,8 @@ function car(look, sport) {
   for (const a of sport ? [Math.PI / 2, -Math.PI / 2, Math.PI] : [Math.PI / 2 + 0.12, -Math.PI / 2 - 0.12, Math.PI]) { const e = at2(a, 0.98); turning.add(mesh(rod([[0, 0, 0.004], [e[0] * 0.5, e[1] * 0.5, -0.004], e], 0.0135, 8, 8), sport ? mat(0x4b545c, 0.35, 0.7) : metal)); }
   turning.add(mesh(disc(0.056, 0.03, 32), dark, [0, 0, 0.004]), mesh(ring(0.03, 0.004, 28), metal, [0, 0, 0.021]));
   if (sport) turning.add(mesh(box(0.024, 0.036, 0.036, 0.006), trim, [0, r, 0]));
-  for (const k of [1, -1]) turning.add(at(hand(k, look, [k * 0.13, -0.26, 0.3], { tilt: -k * 0.75 }), at2(k * 0.98)));
   const parts = Object.fromEntries(dials.filter((d) => d[1] !== 'gear').map(([x, name, R]) => [name, at(needle(R, 0xffffff), [x, -0.262, Z + 0.007])]));
-  return { still, turning, parts, textures: [F.texture], at: [0, sport ? -0.312 : -0.318, -0.53], lean: [-0.42, 0, 0], tall: [0, -0.035, -0.03], turns: 1.05 };
+  return { still, turning, parts, textures: [F.texture], at: [0, sport ? -0.312 : -0.318, -0.53], lean: [-0.42, 0, 0], tall: [0, -0.035, -0.03], turns: 1.7 };
 }
 
 // the ball of the artificial horizon: blue above, earth below, a white line between
@@ -142,7 +129,7 @@ const horizonBall = (r) => { const g = new THREE.Group(); g.add(mesh(new THREE.S
 const wings = (r, at) => { const g = new THREE.Group(); for (const k of [-1, 1]) g.add(mesh(box(r * 0.5, r * 0.07, 0.004, 0.002), lit(0xffc93a), [k * r * 0.5, 0, 0])); g.add(mesh(disc(r * 0.06, 0.004, 12), lit(0xffc93a))); g.position.set(...at); return g; };
 
 // the slow plane: a yellow nose (it has no propeller), a cream panel with four round dials, the yoke, the wing overhead
-function slowplane(look) {
+function slowplane() {
   const still = new THREE.Group(), turning = new THREE.Group(), yellow = lacquer(0xf4c430), blue = lacquer(0x2d5ea8), white = lacquer(0xfbfaf4), panel = mat(0x54402f, 0.45, 0, 0.5), hood = soft(0x2b2f33), metal = chrome(), dark = mat(0x16191d, 0.6), F = faces(['speed', 'height', 'compass']);
   still.add(mesh(sheet((u, v) => { const a = (u - 0.5) * Math.PI * 1.1, r = 0.56 * (1 - 0.62 * v ** 2.2); return [Math.sin(a) * r * 1.15, -0.9 + Math.cos(a) * r * 0.92 - 0.02 * v, -0.95 - v * 1.35]; }, 40, 20), yellow));
   still.add(mesh(sheet((u, v) => { const a = (u - 0.5) * 0.36, r = 0.565 * (1 - 0.62 * v ** 2.2); return [Math.sin(a) * r * 1.15, -0.9 + Math.cos(a) * r * 0.92 - 0.02 * v, -0.95 - v * 1.35]; }, 8, 20), blue), mesh(new THREE.SphereGeometry(0.075, 20, 14), metal, [0, -0.72, -2.32]));
@@ -158,14 +145,13 @@ function slowplane(look) {
   still.add(mesh(box(9, 0.12, 1.15, 0.05), white, [0, 0.58, -0.15]), mesh(box(1.1, 0.03, 0.05, 0.012), white, [0, 0.42, -0.72]));
   // the yoke: a half wheel with two horns
   turning.add(mesh(rod([[0.17, 0.09, 0], [0.178, 0.0, 0], [0.12, -0.05, 0], [0, -0.055, 0], [-0.12, -0.05, 0], [-0.178, 0.0, 0], [-0.17, 0.09, 0]], 0.0165, 60), dark), mesh(box(0.1, 0.06, 0.03, 0.014), dark, [0, -0.05, 0]), mesh(disc(0.018, 0.3, 16), metal, [0, -0.05, -0.16]));
-  for (const k of [1, -1]) turning.add(at(hand(k, look, [k * 0.12, -0.27, 0.3], { tilt: -k * 1.25 }), [k * 0.175, 0.045, 0]));
   const card = new THREE.Group(); card.add(F.round('compass', R, [0, 0, 0]));
   return { still, turning, textures: [F.texture], at: [0, -0.4, -0.5], lean: [-0.1, 0, 0], tall: [0, 0.0, -0.12], turns: 0.6, pull: 0.05,
     parts: { speed: at(needle(R, 0xffffff), [...spots.speed, Z + 0.006]), height: at(needle(R, 0xffffff), [...spots.height, Z + 0.006]), horizon: at(horizonBall(R * 0.97), [...spots.horizon, Z - 0.03]), compass: at(card, [...spots.compass, Z + 0.002]) }, fixed: mesh(box(0.008, 0.03, 0.004, 0.002), lit(0xffc93a), [spots.compass[0], spots.compass[1] + R * 0.8, Z + 0.01]) };
 }
 
 // the jet: a long white nose, two wide screens under a dark hood, the stick at the right hand and the power at the left
-function plane(look) {
+function plane() {
   const still = new THREE.Group(), turning = new THREE.Group(), white = lacquer(0xf6f7f9), blue = lacquer(0x2266c4), hood = soft(0x23282e), panel = mat(0x39424d, 0.6), dark = mat(0x0c1116, 0.35, 0, 1), metal = chrome(), orange = mat(0xf07a2a, 0.4), F = faces(['speed', 'height', 'compass', 'map'], '#0a1a26');
   still.add(mesh(sheet((u, v) => { const a = (u - 0.5) * Math.PI * 1.1, r = 0.66 * (1 - 0.8 * v ** 2); return [Math.sin(a) * r, -1.0 + Math.cos(a) * r - 0.06 * v, -0.95 - v * 2.3]; }, 40, 20), white), mesh(sheet((u, v) => { const a = (u - 0.5) * 0.5, r = 0.665 * (1 - 0.8 * v ** 2); return [Math.sin(a) * r, -1.0 + Math.cos(a) * r - 0.06 * v, -0.95 - v * 2.3]; }, 8, 20), blue));
   still.add(mesh(sheet((u, v) => { const x = (u * 2 - 1) * 0.8; return [x, -0.25 - 0.2 * Math.abs(x / 0.8) ** 3 - 0.2 * (1 - v) ** 1.3, -1.0 + v * 0.4]; }, 48, 6), hood), mesh(rod(Array.from({ length: 13 }, (_, i) => { const s = i / 6 - 1; return [s * 0.8, -0.255 - 0.2 * Math.abs(s) ** 3, -0.605]; }), 0.018, 60, 8), hood), mesh(box(1.5, 1.6, 0.05, 0.03), panel, [0, -1.1, -0.68]), mesh(box(1.5, 0.05, 1.2, 0.02), hood, [0, -1.5, -0.2]));
@@ -177,48 +163,34 @@ function plane(look) {
   const bow = (z, w, h) => mesh(rod(Array.from({ length: 15 }, (_, i) => { const a = (i / 14 - 0.5) * Math.PI; return [Math.sin(a) * w, -0.36 + Math.cos(a) * h, z + 0.18 * (1 - Math.cos(a))]; }), 0.022, 50, 8), white);
   still.add(bow(-0.86, 0.68, 0.98), bow(0.5, 0.74, 1.0)); for (const k of [-1, 1]) still.add(mesh(box(0.14, 0.09, 1.9, 0.03), hood, [k * 0.72, -0.38, 0.05]), mesh(box(0.1, 0.5, 1.9, 0.04), panel, [k * 0.74, -0.66, 0.05]));
   // the stick and the power lever, one in each hand
-  turning.add(mesh(rod([[0, -0.2, 0.0], [0, -0.08, 0.0], [0, 0.07, -0.012]], 0.0195, 10), dark), mesh(new THREE.SphereGeometry(0.012, 12, 10), orange, [0, 0.092, -0.006]), at(hand(1, look, [0.12, -0.24, 0.28], { tilt: -1.3 }), [0, 0.022, 0]));
-  const lever = new THREE.Group(); lever.add(mesh(rod([[0, -0.2, 0.02], [0, -0.06, 0], [0, 0.0, 0]], 0.012, 8), metal), mesh(box(0.1, 0.034, 0.045, 0.016), orange), at(hand(-1, look, [-0.1, -0.22, 0.3], { tilt: 0.1 }), [0, 0.02, 0]));
+  turning.add(mesh(rod([[0, -0.2, 0.0], [0, -0.08, 0.0], [0, 0.07, -0.012]], 0.0195, 10), dark), mesh(new THREE.SphereGeometry(0.012, 12, 10), orange, [0, 0.092, -0.006]));
+  const lever = new THREE.Group(); lever.add(mesh(rod([[0, -0.2, 0.02], [0, -0.06, 0], [0, 0.0, 0]], 0.012, 8), metal), mesh(box(0.1, 0.034, 0.045, 0.016), orange));
   const card = new THREE.Group(); card.add(F.round('compass', 0.078, [0, 0, 0]));
   return { still, turning, textures: [F.texture], at: [0.31, -0.42, -0.5], lean: [-0.25, 0, 0], tall: [0, 0.0, -0.36], tilt: 0.28, pull: 0.12,
     parts: { speed: at(needle(0.043, 0xffffff), [-0.335, -0.385, Z + 0.006]), height: at(needle(0.043, 0xffffff), [-0.067, -0.385, Z + 0.006]), horizon: at(horizonBall(R * 0.96), [-0.2, -0.385, Z - 0.03]), compass: at(card, [0.29, -0.385, Z + 0.004]), lever: at(lever, [-0.31, -0.4, -0.5]) }, fixed: mesh(box(0.008, 0.026, 0.004, 0.002), lit(0xffc93a), [0.29, -0.385 + 0.07, Z + 0.01]) };
 }
 
-const BUILD = { bike, car: (l) => car(l, false), supercar: (l) => car(l, true), slowplane, plane };
+const BUILD = { bike, car: () => car(false), supercar: () => car(true), slowplane, plane };
 export const hasCockpit = (mode) => !!BUILD[mode];
-
-/** The colours of the hands and sleeves of a character in the outfit being worn. */
-export function handsOf(character, outfit) {
-  const look = LOOKS[character] || LOOKS.explorer, p = { ...look.palette, ...outfitColors(outfit, look.palette) }, fur = p.fur !== undefined;
-  const dim = (c, k) => mixHex(c, 0x000000, k);   // close to the eye in full sun, pale cloth would glare
-  return { skin: dim(p.skin ?? p.fur, 0.1), sleeve: dim(fur ? p.fur : p.shirt, fur ? 0.05 : 0.2), cuff: dim(fur ? p.furDark : p.vest, 0.1), short: character === 'boy' };
-}
 
 export class Cockpit {
   constructor(scene) {
     this.group = new THREE.Group(); this.group.name = 'cockpit'; this.group.rotation.order = 'YXZ'; this.group.visible = false; scene.add(this.group);
-    this.made = new Map(); this.rig = null; this.steer = 0; this.look = null; this.key = ''; this.lines = {};
-  }
-
-  /** Whose hands: a change of the character or the outfit takes the made ones down (they come back on their next use). */
-  dress(character, outfit) {
-    const key = `${character}|${outfit}`; if (key === this.key) return; this.key = key; this.look = handsOf(character, outfit);
-    for (const r of this.made.values()) { this.group.remove(r.group); r.group.traverse((o) => o.isMesh && o.geometry.dispose()); r.textures.forEach((t) => t.dispose()); } this.made.clear(); this.rig = null;
+    this.made = new Map(); this.rig = null; this.steer = 0;
   }
 
   _make(mode) {
-    const d = BUILD[mode](this.look), group = new THREE.Group(), textures = d.textures || [], first = (o) => {
+    const d = BUILD[mode](), group = new THREE.Group(), textures = d.textures || [], first = (o) => {
       o.traverse((m) => { if (!m.isMesh) return; m.renderOrder = -20; m.castShadow = m.receiveShadow = false; m.frustumCulled = false; m.onBeforeRender = (r) => r.getContext().depthRange(0, DEEP); m.onAfterRender = (r) => r.getContext().depthRange(0, 1); });
       return o;
     };
-    const one = (o) => { const p = o.position.clone(), g = new THREE.Group(); o.position.set(0, 0, 0); g.add(...merged(o).children); g.position.copy(p); g.rotation.copy(o.rotation); return g; };
-    const hands = d.turns ? d.turning.children.filter((o) => o.userData.hand) : []; for (const h of hands) d.turning.remove(h);   // on a wheel the hands go round with it, the arms do not
+    const one = (o) => { const p = o.position.clone(), g = new THREE.Group(); o.position.set(0, 0, 0); g.add(...merged(o).children); g.position.copy(p); return g; };
     if (d.fixed) d.still.add(d.fixed);
-    const turning = one(d.turning), hold = new THREE.Group(), parts = {}; turning.rotation.order = 'YXZ'; hold.position.set(...d.at); hold.rotation.set(...d.lean); for (const h of hands) { const m = one(h); m.userData.tilt = h.rotation.z; turning.add(m); } hold.add(turning);   // hold: how the wheel stands; within it, it turns
+    const turning = one(d.turning), hold = new THREE.Group(), parts = {}; turning.rotation.order = 'YXZ'; hold.position.set(...d.at); hold.rotation.set(...d.lean); hold.add(turning);   // hold: how the wheel stands; within it, it turns
     if (d.still.children.length) group.add(one(d.still)); group.add(hold);
     for (const [k, o] of Object.entries(d.parts)) { parts[k] = one(o); (d.inTurning?.includes(k) ? turning : group).add(parts[k]); }
     group.visible = false; this.group.add(first(group));
-    const r = { mode, group, turning, hold, parts, textures, d, hands: turning.children.filter((o) => o.userData.tilt !== undefined) }; this.made.set(mode, r); return r;
+    const r = { mode, group, turning, hold, parts, textures, d }; this.made.set(mode, r); return r;
   }
 
   /** The way the hands turn the vehicle (-1 left .. 1 right), its speed and power (0..1), its height, slope, bank, heading. */
@@ -229,7 +201,7 @@ export class Cockpit {
     // a phone held upright sees less to the sides and more below: the whole stands a little farther off and lower
     const tall = clamp((1.15 - aspect) / 0.55, 0, 1), jog = mode === 'bike' && !reduced ? Math.sin(phase * 2) * 0.0035 * Math.min(1, speed * 3) : 0; r.group.position.set(d.tall[0] * tall, d.tall[1] * tall + jog, d.tall[2] * tall);
     this.steer += (steer - this.steer) * (1 - Math.exp(-9 * dt)); const s = this.steer, T = r.turning;
-    if (mode === 'bike') T.rotation.y = -s * 0.42; else if (mode === 'plane') T.rotation.set(-lift * 0.16, 0, -s * d.tilt); else { T.rotation.z = -s * d.turns; for (const h of r.hands) h.rotation.z = h.userData.tilt + s * d.turns * 0.85; }
+    if (mode === 'bike') T.rotation.y = -s * 0.42; else if (mode === 'plane') T.rotation.set(-lift * 0.16, 0, -s * d.tilt); else T.rotation.z = -s * d.turns;
     if (d.pull) T.position.z = lift * d.pull * (mode === 'plane' ? 0.1 : 1);   // up: the yoke comes toward the pilot
     const P = r.parts, dial = (k) => (135 - 270 * clamp(k, 0, 1)) * Math.PI / 180;
     if (P.speed) P.speed.rotation.z = dial(speed);

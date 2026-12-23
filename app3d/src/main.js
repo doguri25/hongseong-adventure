@@ -500,7 +500,7 @@ function tick(dt, t, still = dt, draw = true) {
   // actors and world layers
   G.actors.update(player, cr, still, t, field);
   if (cr.first) {
-    G.actors.hideOwn(player.mode); G.cockpit.dress(G.actors.character, G.actors.outfitId);
+    G.actors.hideOwn(player.mode);
     G.cockpit.update(player.mode, cr.position, cr.seat, { steer: cr.steer, lift: cr.lift, speed: player.speed / speedMax(player), climb: cr.seat.pitch, bank: cr.seat.roll, height: G.flyH, heading: player.heading, phase: player.phase, aspect: camera.aspect }, dt, G.cam.calm);
   } else G.cockpit.hide();
   G.npcLayer.update(player, t, cr, still);
