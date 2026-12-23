@@ -2376,7 +2376,7 @@ async function checkMotion(page, name, spec) {
 
   if (desktop) {
     // ---- the walk straight up the screen, the road 22.5° right of it: the explorer goes its own way, not the road's
-    await page.evaluate(() => { const R = window.__motionRoad; window.__motion.place(R.start, R.dir - Math.PI / 8); });
+    await page.evaluate(() => { const R = window.__motionRoad; window.__motion.place(R.start, R.dir - Math.PI / 8); const p = window.__hs3d.world.player; p.facing = p.heading = R.dir + Math.PI / 8; });   // 45° off the way, whatever went before: what is left of that turn after 0.3 s counts
     await startLog(); await frames(3);
     await page.keyboard.down('KeyW');
     await gameTime(3.3);
@@ -2842,6 +2842,7 @@ async function run(browser, site, spec) {
     });
   }
   }
+  if (PART === 'late') await page.evaluate(() => { const d = window.__hs3d.world.state.discovered; if (!d.includes('library')) d.push('library'); });   // as the checks left out here do
   await checkLiteCard(page, name, spec, shot);
   if (spec.motion) {
     await checkNoBlank(page, name);
