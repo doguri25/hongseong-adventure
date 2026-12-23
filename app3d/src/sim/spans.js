@@ -70,6 +70,7 @@ export class Spans {
       const down = (s) => s.water === null && s.top - s.ground < 0.3;
       let i0 = 0, i1 = st.length - 1; while (i0 < i1 - 1 && down(st[i0]) && down(st[i0 + 1])) i0++; while (i1 > i0 + 1 && down(st[i1]) && down(st[i1 - 1])) i1--;
       const pts = st.slice(i0, i1 + 1);
+      if (!pts.some((q) => q.water !== null)) continue;   // a trickle between two stations
       for (const l of [pts, [...pts].reverse()]) {   // the road ends before the deck is down (it goes on as another): steeper then
         const e = l[0], w = l.find((s) => s.water !== null), far = Math.abs(w.d - e.d), low = Math.max(e.ground + 0.12, w.water + 0.4);
         if (e.water === null && e.top > low + 0.2) for (const s of l) { const d = Math.abs(s.d - e.d); if (d < far) s.top = Math.min(s.top, low + (w.top - low) * d / far); }
