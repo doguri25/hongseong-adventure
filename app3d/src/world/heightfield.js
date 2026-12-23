@@ -80,13 +80,41 @@ export function carveWater(field, { sea, lakes = [] } = {}) {
     let shore = Infinity;
     for (const p of f.points) shore = Math.min(shore, field.heightAt(p[0], p[1]));
     if (!Number.isFinite(shore)) continue;
-    const floor = shore - 1.6;
+    const floor = shore - 1.6, inside = new Set();
     fillRings(field, [f.points, ...(f.holes || [])], (j, i0, i1) => {
-      for (let i = i0; i <= i1; i++) if (data[j * w + i] > floor) data[j * w + i] = floor;
+      for (let i = i0; i <= i1; i++) { inside.add(j * w + i); if (data[j * w + i] > floor) data[j * w + i] = floor; }
     });
+    fitLake(field, [f.points, ...(f.holes || [])], inside, shore);
     levels.push({ feature: f, level: shore });
   }
   return levels;
+}
+
+// The same for a lake: its nodes nearest the bank go as far under the level as the land beyond stands over it, so that the
+// ground dips under the water on the lake's own outline. (All of them at one depth, the waterline ran up to a cell inside
+// it, a staircase with a wide strip of bare bed round it.)
+const BANK_SLOPE = 0.08, DEEPEST = 16;
+function fitLake(field, rings, inside, level) {
+  const { w, h, cell, data } = field, band = cell * 1.5, near = new Map();
+  for (const r of rings) for (let k = 0; k < r.length; k++) {
+    const [ax, ay] = r[k], [bx, by] = r[(k + 1) % r.length], dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy; if (!l) continue;
+    const i0 = Math.max(0, Math.floor((Math.min(ax, bx) - band) / cell)), i1 = Math.min(w - 1, Math.ceil((Math.max(ax, bx) + band) / cell));
+    const j0 = Math.max(0, Math.floor((Math.min(ay, by) - band) / cell)), j1 = Math.min(h - 1, Math.ceil((Math.max(ay, by) + band) / cell));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const x = i * cell, y = j * cell, t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l)), d = Math.hypot(x - ax - dx * t, y - ay - dy * t), n = j * w + i;
+      if (d < band && d < (near.get(n) ?? Infinity)) near.set(n, d);
+    }
+  }
+  for (const [n, d] of near) if (!inside.has(n)) data[n] = Math.max(data[n], level + 0.02 * d);   // the bank is never under the water
+  for (const [n, d] of near) {
+    if (!inside.has(n)) continue;
+    const i = n % w, j = (n - i) / w; let sum = 0, count = 0;
+    for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) {
+      const ii = i + a, jj = j + b, m = jj * w + ii;
+      if (ii >= 0 && jj >= 0 && ii < w && jj < h && !inside.has(m) && near.has(m)) { sum += (data[m] - level) / Math.max(near.get(m), 0.5); count++; }
+    }
+    if (count) data[n] = level - Math.min(DEEPEST, Math.max(0.1, Math.max(BANK_SLOPE, sum / count) * d));
+  }
 }
 
 // ---- shore ramp (run after the sea carve, before lakes) ----

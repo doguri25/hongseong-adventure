@@ -235,10 +235,11 @@ test('a flag waiting for the network outlives a reload; a server that is busy do
   status = 401; h.E.answer(b, true); await tick(); assert.match(h.said().at(-1), /다른 친구가 먼저/); assert.equal(h.E.st.flags, 1);
 });
 
-test('the review pays in full, also to someone whose wrong answers cost more than they had', () => {
+test('the review pays in full, also to someone whose land was taken after a wrong answer had cost points', async () => {
   const g = engine({ modes: 'z', extras: ['w', 'r'], mins: 5 }); g.start(); const [a, b] = g.E.play;
-  g.E.answer(a, false); g.go(300 - 200); g.E.answer(b, true); g.go(201); assert.equal(g.E.st.over, true);
-  const before = g.E.score(); assert.equal(g.E.close(1, 1), before + POINTS.review);
+  g.E.answer(a, true); await tick(); g.E.answer(b, false); assert.equal(g.E.score(), 80);
+  g.go(90); g.E.heard({ flags: { [a.index + '_1']: { n: '하늘', c: 1, o: 'other00000', t: 1e12 + 91e3 } } }); assert.equal(g.E.score(), 0, 'nothing left, and a debt nobody sees');
+  g.go(301); assert.equal(g.E.st.over, true); assert.equal(g.E.close(1, 1), POINTS.review);
 });
 
 test('the result outlives a closed tablet: the end, the review so far and the score come back', async () => {

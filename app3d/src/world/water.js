@@ -49,12 +49,13 @@ const HEAD = `uniform vec3 uSea, uShallow; float wFoam, wClear; vec3 wN;
 `;
 const COLOR = `
   wateryAt();
+  bool calm = abs(wAt.y) > .02;   // a lake, not the sea: no swells and no surf, and it is soon deep
   float at = shoreOff(); if (at < -2.6) { gl_FragColor = vec4(0.0); return; }   // over land there is none
   float off = max(0.0, at), big = texture2D(uAirNoise, wAt.xz / 700.0 + uFlow * .002).r, near = smoothstep(150.0, 20.0, off);
   vec2 slope = (ripple(vec2(.016, .009), 37.0).xy + textureGrad(uWaves, wAt.zx / 61.0 - vec2(.011, -.008) * uFlow, wDx.yx / 61.0, wDy.yx / 61.0).yx - 1.0) * .30 + (ripple(vec2(-.003, .0035), 390.0).xy - 0.5) * .30;
-  float deep = smoothstep(8.0, 290.0, off + (big - 0.5) * 170.0 * smoothstep(0.0, 120.0, off));
+  float deep = calm ? smoothstep(4.0, 130.0, off + (big - 0.5) * 40.0 * smoothstep(0.0, 50.0, off)) * .8 : smoothstep(8.0, 290.0, off + (big - 0.5) * 170.0 * smoothstep(0.0, 120.0, off));
   float swell = 0.0; wFoam = 0.0;
-  if (off < 150.0) {
+  if (off < 150.0 && !calm) {
   // swells that rise and break as they come in, then run up the sand; the foam is a fine net, torn by a coarser noise
   float torn = textureGrad(uAirNoise, wAt.xz / 130.0 + uFlow * vec2(.003, -.002), wDx / 130.0, wDy / 130.0).g, part = textureGrad(uAirNoise, wAt.xz / 330.0 - uFlow * .003, wDx / 330.0, wDy / 330.0).r;
   float beat = off / 34.0 + uFlow * .085 + big * 3.4 + torn * 0.35, crest = fract(beat); swell = near * smoothstep(0.50, 0.92, crest) * smoothstep(1.0, 0.94, crest) * smoothstep(0.36, 0.6, part);
@@ -65,10 +66,10 @@ const COLOR = `
   wFoam = max(wFoam, smoothstep(wash + 4.0, wash - 0.5, off) * smoothstep(0.25, 0.95, froth + 0.5 * smoothstep(wash - 2.5, wash, off)) * 0.85);
   wFoam = min(wFoam, 1.0) / (1.0 + wFar / 4200.0);
   } }
-  slope *= 0.55 + 0.45 * smoothstep(0.0, 60.0, off); wN = normalize(vec3(slope.x, 1.0, slope.y));
+  slope *= (0.55 + 0.45 * smoothstep(0.0, 60.0, off)) * (calm ? .7 : 1.0); wN = normalize(vec3(slope.x, 1.0, slope.y));
   diffuseColor.rgb = mix(uShallow, uSea, deep) * (1.0 + 0.35 * swell);
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.96, 0.97), wFoam * 0.9);
-  wClear = (1.0 - smoothstep(-6.0, 72.0, off)) * (1.0 - wFoam * 0.92); wClear = mix(1.0, wClear, smoothstep(-2.6, -0.2, at));   // how much of the bed shows, and all of it where the land is no higher than the sea`;
+  wClear = (1.0 - smoothstep(-6.0, calm ? 13.0 : 72.0, off)) * (1.0 - wFoam * 0.92); wClear = mix(1.0, wClear, smoothstep(-2.6, -0.2, at));   // how much of the bed shows, and all of it where the land is no higher than the sea`;
 
 // Sea plane at Y = 0 plus flat lake meshes. lakeLevels = [{feature, level}] from carveWater. The bed shows through at the
 // shore, the colour follows the depth, ripples of three sizes run across each other and the swells break on the beach.

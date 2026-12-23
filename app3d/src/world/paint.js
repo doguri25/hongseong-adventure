@@ -24,7 +24,7 @@ export const LANDUSE = {
 // What the bed of the water looks like: the water itself is drawn over it (world/water.js) or, for the streams and ponds,
 // in the ground's own shader, which reads from the picture's alpha how deep it is there: 1 is land, SHALE the deepest.
 export const SHALE = 0.45;
-const BEDS = { sea: ['#5d7568', [[70, '#76876f'], [44, '#93987a'], [24, '#ada583'], [10, '#bdb08a']], [[16, '#cfc19a'], [6, '#b9a980']]], lake: ['#4f5f49', [[26, '#66704f'], [12, '#85805c']], [[7, '#a9a37a'], [3, '#8d8560']]] };
+const BEDS = { sea: ['#5d7568', [[70, '#76876f'], [44, '#93987a'], [24, '#ada583'], [10, '#bdb08a']], [[16, '#cfc19a'], [6, '#b9a980']]], lake: ['#4f5f49', [[20, '#5f6d4f'], [8, '#747a55']], [[4, '#a3a474'], [1.5, '#8d8a60']]] };
 const STREAMS = [['river', 6], ['canal', 4], ['stream', 4], ['drain', 3], ['ditch', 3]].map(([kind, steps]) => ({ kind, w: STREAM_WIDTH[kind], steps, fade: 1 - Math.pow(SHALE, 1 / steps) }));
 const DECK = { concrete: ['#8f8a80', '#bdb8ac'], wood: ['#7c6243', '#b08c5e'] };
 export const MEADOW_COLOR = '#93b65e';

@@ -119,3 +119,14 @@ test('shoreRamp keeps land dry, sea wet, far nodes and the map border untouched'
   assert.equal(f.data[20 * n + 40], 5);    // far inland
   assert.equal(f.data[0 * n + 2], -2);     // far out at sea (x = 50, coast at 300)
 });
+
+test('carveWater: a lake fills its own outline, on a slope too, with no staircase of bare bed inside it', () => {
+  const N = 41, f = new HeightField({ w: N, h: N, cell: 25 }, Float32Array.from({ length: N * N }, (_, n) => 20 + (n % N) * 0.5 + Math.floor(n / N) * 0.2));   // rising 2 m in 100
+  const outline = Array.from({ length: 48 }, (_, k) => { const a = k / 48 * 2 * Math.PI, r = 170 + 45 * Math.sin(3 * a); return [507 + r * Math.cos(a), 493 + r * Math.sin(a)]; });
+  const [{ level }] = carveWater(f, { sea: null, lakes: [{ kind: 'water', tags: { natural: 'water', water: 'lake' }, points: outline, holes: [] }] }); let bare = 0, wet = 0;
+  outline.forEach((p, k) => {
+    const q = outline[(k + 1) % 48], m = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2], c = [507 - m[0], 493 - m[1]], l = Math.hypot(...c), at = (d) => f.heightAt(m[0] + c[0] / l * d, m[1] + c[1] / l * d);
+    if (at(6) > level) bare++; if (at(-9) <= level) wet++;
+  });
+  assert.ok(bare <= 4, bare + ' of 48 places 6 m inside the outline stand over the water'); assert.ok(wet <= 4, wet + ' of 48 places 9 m outside lie under it');
+});
