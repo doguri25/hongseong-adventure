@@ -1,8 +1,9 @@
 // The browser check of class play (학급 접속): a teacher's page and two students on the built site (dist/), against the
 // stand-in for the class services (fake-rtdb.mjs), so nothing leaves this machine.
-//   npm run build && SMOKE_OUT=<dir> SMOKE_ONLY=lesson,modes,call,phone,land,tablet node app3d/tests/class-smoke.mjs
+//   npm run build && SMOKE_OUT=<dir> SMOKE_ONLY=lesson,back,modes,call,phone,land,tablet node app3d/tests/class-smoke.mjs
 // lesson: 선생님 화면 → QR → both come in, see each other, greet, open a chest together, stamp, talk to a villager, are
 // stopped, called together, one reloads and one leaves, the end and the ranking. modes: 보물찾기 and 땅 뺏기 in one game.
+// back: a tab closed and opened again (이어서 하기, 결과 보기), the tablet passed on, a way gone on after a 돌발 퀴즈.
 // call: the 돌발 미션, from the notice to the place it calls to and the points there.
 // phone, land, tablet: the start, HUD, 우리 반 and end on a phone (both ways round) and a tablet; phone also the teacher's page. Exit code 1 when a check failed.
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath } from 'node:url'; import { createRequire } from 'node:module';
@@ -172,6 +173,35 @@ async function lesson() {
   await db.close();
 }
 
+// one tablet, its tab closed and opened again, and passed on to somebody else; and a way being gone when a quiz pops up
+async function back() {
+  const db = await start(), link = BASE + '?g=t&r=' + encodeURIComponent('홍성읍') + '&min=10&x=qr&room=HSBACKA', A = await page(db, 'A', link, { viewport: { width: 1366, height: 640 } });
+  // nothing here is about the picture of the land: it is not drawn, so that the parts follow each other quickly
+  const up = async (p) => { await ready(p); await p.evaluate(() => { window.__hs3d.world.renderer.render = () => {}; }); };
+  await up(A); check(!(await A.isVisible('#join-back')), 'a new tablet is asked for a name only'); await join(A, '하늘', 1, 2); await closeKlass(A); await idle(A); await visit(A, true); await A.click('#continue-walk'); await idle(A);
+  // the quiz comes up by itself on the way: afterwards the way goes on
+  await inGame(A, '(G, K) => { const far = K.E.play.filter((p) => K.E.offer(p).ok).sort((a, b) => Math.hypot(b.x - G.player.x, b.y - G.player.y) - Math.hypot(a.x - G.player.x, a.y - G.player.y))[0]; window.__far = far.id; window.__hs3d.ctl.close(); document.getElementById("mission-go").click(); }');
+  const way = await until(() => inGame(A, '(G) => G.travel.place?.id'), 6000); await A.evaluate(() => { const was = performance.now.bind(performance); performance.now = () => was() + 80e3; });
+  check(!!way && !!(await until(() => A.isVisible('#pop-panel'), 20000)), 'a 돌발 퀴즈 comes up on the way to ' + way); await A.click('#pop-panel .options button >> nth=0'); await A.click('#pop-done');
+  check((await until(() => inGame(A, '(G) => G.travel.place?.id'), 6000)) === way, 'and the way there goes on after it');
+  // the tab closed: the QR opens the same game again, for whoever holds the tablet
+  const had = await inGame(A, '(G, K) => ({ s: K.E.score(), me: K.E.snapshot().me, got: K.E.st.got.length })'), c = A.context(); await wait(2500); await A.close();
+  const again = async () => { const p = await c.newPage(); p.on('pageerror', (e) => report('again: ' + (e.stack || e))); await p.goto(link); await up(p); return p; };
+  const B = await again(); check(await B.isVisible('#join-back') && /하늘.*남아 있어요/.test(await B.textContent('.cls-back')), 'a closed tab: the game that is left is offered: ' + await B.textContent('.cls-back')); await shot(B, 'back-on');
+  await B.setViewportSize({ width: 360, height: 640 }); await wait(500); check(await B.evaluate(() => { const r = document.getElementById('join-go').getBoundingClientRect(), b = document.querySelector('.cls-back').getBoundingClientRect(); return r.bottom <= innerHeight + 1 && b.left >= 0 && b.right <= innerWidth; }), 'and fits on a phone'); await shot(B, 'back-phone'); await B.setViewportSize({ width: 1024, height: 600 });
+  await B.click('#join-back'); await B.waitForFunction(() => window.__hs3d.world.klass.E.st.on); const on = await inGame(B, '(G, K) => ({ s: K.E.score(), me: K.E.snapshot().me, got: K.E.st.got.length })'); check(on.s >= had.s && on.me === had.me && on.got === had.got, `이어서 하기 goes on: ${JSON.stringify(on)}`);
+  // to the end, and opened once more: the result is still there, and is not sent twice
+  await inGame(B, '(G, K) => { K.E.st.t0 -= (K.E.st.left - 0.4) * 1000; }'); await B.waitForSelector('#end-panel:visible'); for (let i = 0; i < 3 && await B.isVisible('#end-panel .options'); i++) { await B.click('#end-panel .options button >> nth=0'); await B.click('#end-next'); }
+  check(!!(await until(() => db.scores.length === 1)), 'the result is saved'); const final = await inGame(B, '(G, K) => K.E.st.final'); await wait(800); await B.reload(); await up(B);
+  check(/하늘.*끝났어요/.test(await B.textContent('.cls-back')) && (await B.textContent('#join-back')) === '결과 보기', 'opened again after the end: ' + await B.textContent('.cls-back')); await shot(B, 'back-end');
+  await B.click('#join-back'); await B.waitForSelector('#end-panel:visible'); await wait(1500); check((await B.textContent('#end-body')).includes(String(final)) && db.scores.length === 1, 'the result with its ' + final + ' points, saved once');
+  // somebody else's turn on the same tablet
+  await B.reload(); await up(B); await B.click('[data-kind="0"]'); await B.click('[data-color="5"]'); await B.fill('#join-name', '구름'); await B.click('#join-go');
+  const other = await until(() => inGame(B, '(G, K) => K?.E.st.on && { name: K.E.st.name, me: K.E.snapshot().me, s: K.E.score() }').catch(() => null), 60000); check(other && other.name === '구름' && other.me !== had.me && other.s === 0, 'another name starts as somebody new: ' + JSON.stringify(other));
+  await B.reload(); await up(B); const still = await inGame(B, '(G, K) => ({ on: K.E.st.on, name: K.E.st.name, me: K.E.snapshot().me })'); check(still.on && still.me === other.me, 'and a reload goes on by itself');
+  for (const x of browser.contexts()) await x.close(); await db.close();
+}
+
 async function modes() {
   const db = await start(), link = BASE + '?g=hz&r=' + encodeURIComponent('홍성읍') + '&min=10&x=nofcvpt&room=HSMODES', A = await page(db, 'A', link, { viewport: { width: 1024, height: 768 } }), B = await page(db, 'B', link, { viewport: { width: 480, height: 360 } });
   await Promise.all([ready(A), ready(B)]); await join(A, '누리', 1, 1); await join(B, '보라', 0, 7); await wait(500);
@@ -244,7 +274,7 @@ async function device(name, width, height, others) {   // others: more sizes of 
   await db.close();
 }
 
-try { for (const [n, f] of Object.entries({ lesson, modes, call, phone: () => device('phone', 390, 844, [[360, 640], [390, 664], [360, 740]]), land: () => device('land', 844, 390, [[667, 375], [640, 360], [740, 360]]), tablet: () => device('tablet', 820, 1180, [[768, 1024], [1180, 820]]) })) if (ONLY.includes(n)) await f(); } catch (e) { failed.push('stopped: ' + (e.stack || e)); console.log('FAIL stopped', e.stack || e); for (const c of browser.contexts()) for (const p of c.pages()) await shot(p, 'stopped-' + p.name).catch(() => {}); }
+try { for (const [n, f] of Object.entries({ lesson, back, modes, call, phone: () => device('phone', 390, 844, [[360, 640], [390, 664], [360, 740], [375, 553]]), land: () => device('land', 844, 390, [[667, 375], [640, 360], [740, 360]]), tablet: () => device('tablet', 820, 1180, [[768, 1024], [1180, 820], [1366, 640], [1024, 520]]) })) if (ONLY.includes(n)) await f(); } catch (e) { failed.push('stopped: ' + (e.stack || e)); console.log('FAIL stopped', e.stack || e); for (const c of browser.contexts()) for (const p of c.pages()) await shot(p, 'stopped-' + p.name).catch(() => {}); }
 for (const e of errors) console.log('page error', e);
 check(!errors.length, 'no page reports an error');
 await browser.close(); site.close(); site.closeAllConnections?.();
