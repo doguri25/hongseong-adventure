@@ -360,8 +360,8 @@ html.reduce-motion .mission .dots i.active { animation: none; }
   .skill .lbl { font-size: 16px; }
   .skill.main { width: 84px; height: 84px; }
   .skill.main .lbl { font-size: 21px; }
-  .travel { right: 0; bottom: calc(100% + 10px); padding: 5px; }
-  .travel button { min-width: 62px; }   /* three across stay right of the stick zone at 390 px */
+  .travel { right: 0; bottom: calc(100% + 10px); padding: 5px; column-gap: 1px; }
+  .travel button { min-width: 64px; }   /* three across stay right of the stick zone at 390 px */
   .notice b { font-size: 54px; }
   .notice span { font-size: 16px; }
   .dialog h2 { font-size: 21px; }
