@@ -18,6 +18,7 @@ export const isStream = (f) => !!STREAM_WIDTH[f.tags.waterway] && f.kind !== 'wa
 export const isPond = (f) => (f.kind === 'water' || f.tags.natural === 'water' || f.tags.landuse === 'reservoir' || f.tags.landuse === 'basin') && f.points.length > 3 && !blocksWater(f);
 const roadWidth = (f) => (f.kind === 'road' && ROAD_WIDTH[f.tags.highway]) || 0;
 
+const beside = (s, x, y, w) => x >= Math.min(s[0], s[2]) - w && x <= Math.max(s[0], s[2]) + w && y >= Math.min(s[1], s[3]) - w && y <= Math.max(s[1], s[3]) + w;   // quick: may it be within w m of s at all?
 const off = (s, x, y) => { const dx = s[2] - s[0], dy = s[3] - s[1], l = dx * dx + dy * dy, t = l ? Math.max(0, Math.min(1, ((x - s[0]) * dx + (y - s[1]) * dy) / l)) : 0; return Math.hypot(x - s[0] - dx * t, y - s[1] - dy * t); };
 const inside = (x, y, r) => { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const a = r[i], b = r[j]; if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
 
@@ -92,20 +93,22 @@ export class Streams {
 
   /** The river, stream, ditch or pond at (x, y), or null: also on its bridges and on every road. */
   at(x, y) {
-    const c = this._square(Math.floor(x / SQUARE), Math.floor(y / SQUARE)); let f = null;
-    for (const s of c.streams) if (off(s, x, y) <= s[4]) { f = s[5]; break; }
+    const c = this._square(Math.floor(x / SQUARE), Math.floor(y / SQUARE)); let f = null; if (!c.streams.length && !c.ponds.length) return null;
+    for (const s of c.streams) if (beside(s, x, y, s[4]) && off(s, x, y) <= s[4]) { f = s[5]; break; }
     if (!f) for (const p of c.ponds) if (x >= p.bounds[0] && x <= p.bounds[2] && y >= p.bounds[1] && y <= p.bounds[3] && inside(x, y, p.points)) { f = p; break; }
     if (!f || this._deck(c, x, y)) return null;
-    for (const s of c.roads) if (off(s, x, y) <= s[4]) return null;
+    for (const s of c.roads) if (beside(s, x, y, s[4]) && off(s, x, y) <= s[4]) return null;
     return f;
   }
 }
 
 export class Waters extends WaterGuard {
-  constructor(features) { super(features); this.streams = new Streams(features); }
+  constructor(features) { super(features); this.streams = new Streams(features); this.near = new Map(); }
+  // does the sea or a lake reach into p's square? Asked once for each: most have none, and a way across country asks of thousands of spots
+  _wide(p) { const i = Math.floor(p[0] / SQUARE), j = Math.floor(p[1] / SQUARE), k = key(i, j); let v = this.near.get(k); if (v === undefined) this.near.set(k, v = this.index.query([i * SQUARE, j * SQUARE, (i + 1) * SQUARE, (j + 1) * SQUARE]).length > 0); return v; }
   /** Is there a stream or a pond within some 14 m of the square round p? (if not, there is no need to look closely) */
   streamy(p) { const c = this.streams._square(Math.floor(p[0] / SQUARE), Math.floor(p[1] / SQUARE)); return c.streams.length > 0 || c.ponds.length > 0; }
   /** On the open sea or a lake: a plane can land beside a stream, not out there. */
-  open(p) { return super.blocked(p); }
-  blocked(p) { return super.blocked(p) || !!this.streams.at(p[0], p[1]); }
+  open(p) { return this._wide(p) && super.blocked(p); }
+  blocked(p) { return this.open(p) || !!this.streams.at(p[0], p[1]); }
 }

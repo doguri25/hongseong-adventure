@@ -36,6 +36,7 @@ function closest(r, x, y) {
   return [best, bx, by];
 }
 
+const NONE = [];
 export function createCollider(rings) {
   const C = 80, grid = new Map(), key = (i, j) => i * 100000 + j;
   const polys = rings.map((r) => ({ r, bb: bboxOf(r) }));
@@ -83,8 +84,9 @@ export function createCollider(rings) {
     },
     distance(ring, x, y) { return inRing(x, y, ring) ? 0 : closest(ring, x, y)[0]; },
     blocked(x, y, pad = 0) {
-      for (const n of near(x, y, pad + 1)) {
-        const p = polys[n];
+      const i0 = Math.floor((x - pad) / C), i1 = Math.floor((x + pad) / C), j0 = Math.floor((y - pad) / C), j1 = Math.floor((y + pad) / C);
+      for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) for (const n of grid.get(key(i, j)) || NONE) {
+        const p = polys[n], b = p.bb; if (x < b[0] - pad || x > b[2] + pad || y < b[1] - pad || y > b[3] + pad) continue;
         if (inRing(x, y, p.r) || (pad && closest(p.r, x, y)[0] < pad)) return true;
       }
       return false;

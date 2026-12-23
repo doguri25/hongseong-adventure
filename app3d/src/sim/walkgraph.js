@@ -43,6 +43,34 @@ export function createNavigator(features) {
   nav.segments = [];
   for (let k = 0; k < count; k++) { const x = spots[A[k]], y = spots[B[k]]; nav.segments.push({ a: A[k], b: B[k], bounds: [Math.min(x[0], y[0]), Math.min(x[1], y[1]), Math.max(x[0], y[0]), Math.max(x[1], y[1])] }); }
   nav.index = new Grid(nav.segments, 256);
+  // The 2D's search (core.js findRoute), step for step, over the lists above: no Map is made and no node of the county is
+  // touched that the search does not come by, so a press on 길 안내 no longer holds a frame up.
+  const cost = new Float64Array(n), prev = new Int32Array(n), mark = new Int32Array(n), done = new Int32Array(n); let run = 0, size = 0, F = new Float64Array(1024), U = new Int32Array(1024);
+  const push = (u, f) => {
+    if (size === F.length) { const f2 = new Float64Array(size * 2), u2 = new Int32Array(size * 2); f2.set(F); u2.set(U); F = f2; U = u2; }
+    let i = size++; while (i) { const j = (i - 1) >> 1; if (F[j] <= f) break; F[i] = F[j]; U[i] = U[j]; i = j; } F[i] = f; U[i] = u;
+  };
+  const drop = () => {   // takes the head away
+    const f = F[--size], u = U[size]; if (!size) return;
+    let i = 0; for (;;) { let j = i * 2 + 1; if (j >= size) break; if (j + 1 < size && F[j + 1] < F[j]) j++; if (F[j] >= f) break; F[i] = F[j]; U[i] = U[j]; i = j; } F[i] = f; U[i] = u;
+  };
+  const far = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+  function find(a, b) {
+    if ((a.a === b.a && a.b === b.b) || (a.a === b.b && a.b === b.a)) return [a.p, b.p];
+    run++; size = 0; let dest = -1, best = Infinity; const goal = b.p;
+    for (const i of [a.a, a.b]) { mark[i] = run; prev[i] = -1; cost[i] = far(a.p, spots[i]); push(i, cost[i] + far(spots[i], goal)); }
+    while (size) {
+      const u = U[0], f = F[0]; drop(); if (f >= best) break; if (done[u] === run) continue; done[u] = run; const g = cost[u];
+      if (u === b.a || u === b.b) { const c = g + far(spots[u], goal); if (c < best) { best = c; dest = u; } }
+      for (let j = from[u]; j < from[u + 1]; j++) { const k = list[j], v = A[k] === u ? B[k] : A[k], d = g + W[k]; if (mark[v] !== run || d < cost[v]) { mark[v] = run; cost[v] = d; prev[v] = u; push(v, d + far(spots[v], goal)); } }
+    }
+    if (dest < 0) return null;
+    const path = [goal]; for (let u = dest; u !== -1; u = prev[u]) path.push(spots[u]); path.push(a.p); return path.reverse();
+  }
+  nav.route = (start, goal, maxAccess = 300) => {
+    const a = nav.nearest(start), b = a && nav.nearest(goal, comp[a.a], maxAccess), points = b && find(a, b);
+    return points ? { points: points.filter((p, i) => i === 0 || far(p, points[i - 1]) > 0.01), access: b.p, gap: b.d } : null;
+  };
   // whether route(start, goal, maxAccess) would find a way, without looking for it
   nav.reaches = (start, goal, maxAccess = 300) => { const a = nav.nearest(start); return !!a && !!nav.nearest(goal, comp[a.a], maxAccess); };
   return nav;
