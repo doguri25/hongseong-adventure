@@ -39,7 +39,7 @@ export class Banks {
   // one square's pieces as rows of numbers, worked out once: 16 of the matrix and 3 of the colour for each
   _square(i, j) {
     const k = i + ',' + j, had = this.squares.get(k); if (had) return had;
-    const got = bankPieces(this.waters.streams, i, j, (x, y, pad) => this.collider.blocked(x, y, pad), (p) => this.waters.open(p)), y = (a, b) => this.field.renderY(a, b), m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), p = new THREE.Vector3(), s = new THREE.Vector3(), c = {};
+    const got = bankPieces(this.waters.streams, i, j, (x, y, pad) => this.collider.blocked(x, y, pad), (p) => this.waters.open(p), (x, y) => this.waters.spans?.topAt(x, y) != null), y = (a, b) => this.field.renderY(a, b), m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), p = new THREE.Vector3(), s = new THREE.Vector3(), c = {};
     const rows = (list, put) => { const a = new Float32Array(list.length * 16), t = new Float32Array(list.length * 3); list.forEach((o, n) => { put(o).toArray(t, n * 3); m.toArray(a, n * 16); }); return { n: list.length, a, t }; };
     c.rails = rows(got.rails, ([ax, ay, bx, by, wood]) => { const h = y(ax, ay), g = y(bx, by), l = Math.hypot(bx - ax, by - ay) || 1; m.set((bx - ax) / PANEL, 0, -(by - ay) / l, ax - CX, (g - h) / PANEL, 1, 0, h, (by - ay) / PANEL, 0, (bx - ax) / l, ay - CY, 0, 0, 0, 1); return wood ? WOOD : RAIL; });
     c.reeds = rows(got.reeds, ([x, z, size, turn, tone]) => { m.compose(p.set(x - CX, y(x, z) - 0.3, z - CY), q.setFromAxisAngle(up, turn), s.set(size, size, size)); return REEDS[Math.floor(tone * REEDS.length)]; });

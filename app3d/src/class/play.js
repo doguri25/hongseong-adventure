@@ -90,7 +90,7 @@ export function createClassPlay({ G, link, hud, shell, notify, teleport, retrip,
   }
   function over() {
     keep();   // until the result is saved: a tablet closed during the review does not lose it
-    ui.playing(false); emo = 0; report(true);
+    ui.playing(false); emo = 0; trip = null; report(true);
     ctl.open('end');
   }
 
@@ -100,7 +100,7 @@ export function createClassPlay({ G, link, hud, shell, notify, teleport, retrip,
   function goTo(place) {   // beside it, everyone a few steps apart
     landed(); teleport(...spotBeside(place.point, stand(8), ([x, y]) => !G.npcLayer.npcs.some((n) => Math.hypot(n.point[0] - x, n.point[1] - y) < 45)));   // not on top of a villager
   }
-  function gather(area) { ctl.close(true); goTo(officeOf(places, area)); notify('모두 모여요!', '선생님이 불렀어요'); sound.play('discovery'); report(true); }
+  function gather(area) { trip = null; ctl.close(true); goTo(officeOf(places, area)); notify('모두 모여요!', '선생님이 불렀어요'); sound.play('discovery'); report(true); }
   /** Someone else's turn on this device: the page is loaded anew for them, as a new explorer of the class. */
   function anew(name, ch) {
     try { for (const k of ['sessionStorage', 'localStorage']) globalThis[k].removeItem(KEY); sessionStorage.setItem(KEY + NEXT, JSON.stringify({ name, ch, at: Date.now() })); } catch { /* blocked: then nothing was kept either */ }

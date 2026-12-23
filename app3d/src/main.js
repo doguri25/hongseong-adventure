@@ -23,6 +23,8 @@ import { LANDMARKS } from './data/landmarks.js';
 import { Props } from './world/props.js';
 import { Greenery } from './world/greenery.js';
 import { Banks } from './world/banks.js';
+import { SpanLayer } from './world/spans.js';
+import { Spans } from './sim/spans.js';
 import { createGreenery } from './sim/greenery.js';
 import { roadClearance, ROAD_WIDTH } from './sim/roads.js';
 import { PlaceLayer, mappedPlaces, loadLabelFonts } from './world/places.js';
@@ -275,7 +277,9 @@ async function boot() {
   const navigator = createNavigator(features);
   await step('물길을 살피는 중');
   const waterGuard = new Waters(features);
-  const services = { field, navigator, water: waterGuard, waterY: waterSurface(waterGuard, lakeLevels), graph, collider, bounds: MOVE_BOUNDS };
+  const waterY = waterSurface(waterGuard, lakeLevels), spans = waterGuard.spans = new Spans(features, waterY, (x, y) => field.renderY(x, y), (x, y) => waterGuard._wide([x, y]));
+  const footing = spans.footing(field);   // what one stands on: the ground, or a bridge over it
+  const services = { field: footing, navigator, water: waterGuard, waterY, graph, collider, bounds: MOVE_BOUNDS };
 
   await step('나무와 가로등을 심는 중');
   const villagers = buildNpcs(places, navigator).filter((n) => !CLASS || CLASS.regs.includes(n.district));
@@ -285,7 +289,7 @@ async function boot() {
     homes: [...homes, ...buildingList.filter((b) => b.ring.length >= 4)], keep: [...placePoints.map((p) => [p.x, p.y]), ...villagers.map((n) => n.point)],
   }), { wind: props.wind, hole: buildings.hole, budget: QUALITY[qstate.props].props });
 
-  const banks = new Banks(scene, field, waterGuard, collider, props.wind);
+  const banks = new Banks(scene, field, waterGuard, collider, props.wind), spanLayer = new SpanLayer(scene, spans);
 
   await step('탐험가와 탈것을 준비하는 중');
   const reduced = REDUCED || state.motion === false;
@@ -293,7 +297,7 @@ async function boot() {
   const actors = new Actors(scene, { character: state.character, outfit: state.equipped?.outfit, equipped: state.equipped, reduced, waterY: services.waterY });
   // the arrival sparkle (at the place layer's own spots), dust and trails: half as many on the low geometry budget
   const effects = new EffectsLayer(scene, { reduced, quality: qstate.props, places: placeLayer });
-  const npcLayer = new NpcLayer(scene, villagers, assets, field, { reduced });
+  const npcLayer = new NpcLayer(scene, villagers, assets, footing, { reduced });
   actors.sunShadow = npcLayer.sunShadow = qstate.shadow > 0;
 
   shaders.start();
@@ -302,7 +306,7 @@ async function boot() {
   ground.warm([sx, sy], 'walk');   // the start may lie beside the water or a wall the place was left at
   buildings.settle(sx, sy, qstate.props === 'low' ? 1200 : 2000);   // the town round the explorer; the rest follows between frames
   const player = createPlayer({ x: sx, y: sy, mode: 'walk', movementMode: state.movementMode, speedSetting: state.speed });
-  player.h = field.renderY(sx, sy);
+  player.h = footing.renderY(sx, sy);
   const held = new Set();
   arrivals(places, [sx, sy], [sx, sy], held, 'walk', collider);   // places in reach at the start do not reopen at once
   const cam = createCamera(extra.camera);
@@ -322,7 +326,7 @@ async function boot() {
   G = {
     audio, narrator, sound, travel: createTravel(), note: null,
     renderer, scene, camera, shaders, sky, lighting, ground, terrain, water, buildings, collider, props, greenery, banks, placeLayer, places, npcLayer, actors, effects, minimap,
-    field, features, graph, navigator, waterGuard, services, world, state, extra, player, cam, held, docks, byId, post,
+    field: footing, features, graph, navigator, waterGuard, spans, spanLayer, services, world, state, extra, player, cam, held, docks, byId, post,
     Q, qstate, autoKey, view: null, missionPoint: null, turn: null, voyage: null, timeKey: extra.time, running: false,
     frameTimes: [], lastCheck: 0, slow: slowWatch(), pausedAt: 0, momentUntil: 0, announcedAt: -1, fps: 0, passed: null, saveAt: 0, hudAt: 0, waterNoteAt: -1e9, passSoundAt: -1e9, flyH: 0, speedFx: 0, tapRing: null, rendered: false,
   };
@@ -505,6 +509,7 @@ function tick(dt, t, still = dt, draw = true) {
   focusPoint.set(cr.target[0], cr.target[1], cr.target[2]);
   G.greenery.update(camera.position, focusPoint, G.voyage ? 1e4 : G.flyH, QUALITY[G.qstate.props].props, until);
   G.banks.update(focusPoint, QUALITY[G.qstate.props].props.near, G.voyage ? 1e4 : G.flyH, until);
+  G.spanLayer.update(player.x, player.y);
   G.props.update(camera.position, QUALITY[G.qstate.props].props, focusPoint, until);
   G.buildings.update(camera.position, focusPoint, G.high, Math.max(until, performance.now() + 1.5));
   G.props.setWind(t, reducedMotion());
@@ -857,7 +862,7 @@ function tap(cx, cy) {
   const pinHit = G.placeLayer.pick(ndc, G.camera);
   // a pin: 찾아가기 as on the 2D map (P30): in reach it opens as a visit (held), else the guided trip there
   if (pinHit) { G.ctl.goTo(pinHit.place.id); return; }
-  const meshes = G.terrain.chunks.filter((c) => c.mesh).map((c) => c.mesh);
+  const meshes = [...G.terrain.chunks.filter((c) => c.mesh).map((c) => c.mesh), ...G.spanLayer.group.children];
   const hit = ray.intersectObjects(meshes, false)[0];
   if (!hit) return;
   const [x, y] = fromRender(hit.point.x, hit.point.z);

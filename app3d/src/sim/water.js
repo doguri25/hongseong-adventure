@@ -103,12 +103,16 @@ export class Streams {
 }
 
 export class Waters extends WaterGuard {
-  constructor(features) { super(features); this.streams = new Streams(features); this.near = new Map(); }
+  constructor(features) { super(features); this.streams = new Streams(features); this.near = new Map(); this.spans = null; }   // spans: sim/spans.js Spans, once there are some
   // does the sea or a lake reach into p's square? Asked once for each: most have none, and a way across country asks of thousands of spots
   _wide(p) { const i = Math.floor(p[0] / SQUARE), j = Math.floor(p[1] / SQUARE), k = key(i, j); let v = this.near.get(k); if (v === undefined) this.near.set(k, v = this.index.query([i * SQUARE, j * SQUARE, (i + 1) * SQUARE, (j + 1) * SQUARE]).length > 0); return v; }
   /** Is there a stream or a pond within some 14 m of the square round p? (if not, there is no need to look closely) */
   streamy(p) { const c = this.streams._square(Math.floor(p[0] / SQUARE), Math.floor(p[1] / SQUARE)); return c.streams.length > 0 || c.ponds.length > 0; }
   /** On the open sea or a lake: a plane can land beside a stream, not out there. */
-  open(p) { return this._wide(p) && super.blocked(p); }
-  blocked(p) { return this.open(p) || !!this.streams.at(p[0], p[1]); }
+  open(p) {
+    if (!this._wide(p)) return false;
+    const s = this.spans; if (!s) return super.blocked(p);
+    return s.topAt(p[0], p[1]) === null && (super.blocked(p) || (s.beside(p[0], p[1]) && !!this.waterAt(p)));   // over the water on the deck, and nowhere beside it
+  }
+  blocked(p) { if (this.spans && this.spans.topAt(p[0], p[1]) !== null) return false; return this.open(p) || !!this.streams.at(p[0], p[1]); }
 }

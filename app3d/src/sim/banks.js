@@ -9,15 +9,16 @@ const WOOD = new Set(['path', 'footway', 'steps', 'track', 'cycleway']);
 
 /**
  * -> {rails: [x0, y0, x1, y1, wood], reeds: [x, y, size, turn, tone], stones: [x, y, size, turn, tone]}
- * streams: sim/water.js Streams; blocked(x, y, pad): a building there; open([x, y]): the sea or a lake.
+ * streams: sim/water.js Streams; blocked(x, y, pad): a building there; open([x, y]): the sea or a lake;
+ * span(x, y): a bridge over wide water, with railings of its own (sim/spans.js).
  */
-export function bankPieces(streams, i, j, blocked = () => false, open = () => false) {
+export function bankPieces(streams, i, j, blocked = () => false, open = () => false, span = () => false) {
   const out = { rails: [], reeds: [], stones: [] };
   for (const b of streams.bridges(i, j)) {
     const wood = WOOD.has(b.kind), n = Math.max(1, Math.round((2 * b.len - 2) / PANEL)), v = b.half - 0.45;
     for (const side of [-1, 1]) for (let k = 0; k < n; k++) {
       const at = (t) => { const a = (t / n * 2 - 1) * (b.len - 1); return [b.x + b.ux * a - b.uy * v * side, b.y + b.uy * a + b.ux * v * side]; }, p = at(k), q = at(k + 1), m = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
-      if ([p, m, q].some((c) => streams.roadAt(c[0], c[1], b.f) || blocked(c[0], c[1], 1))) continue;   // another road runs on beside this one or turns off here
+      if ([p, m, q].some((c) => open(c) || span(c[0], c[1]) || streams.roadAt(c[0], c[1], b.f) || blocked(c[0], c[1], 1))) continue;   // another road runs on beside this one or turns off here
       out.rails.push([...(side > 0 ? [...p, ...q] : [...q, ...p]), wood]);
     }
   }
