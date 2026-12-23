@@ -2328,7 +2328,7 @@ async function checkMotion(page, name, spec) {
   const result = {};
 
   // ---- the stop: at 느리게 to a steady walk (95 % of 78 x 0.75 m/s), let go after a full stride with a leg well out, then stand
-  const stop = async (how) => {
+  const stop = async (how, tries = 3) => {
     await page.evaluate(() => { const W = window.__hs3d.world, R = window.__motionRoad; W.player.speedSetting = 0.75; window.__motion.place(R.start, R.dir - Math.PI / 4); });
     await startLog(); await frames(3);
     await page.evaluate((stick) => {
@@ -2367,6 +2367,8 @@ async function checkMotion(page, name, spec) {
       marches: after.length ? +turned(after).toFixed(4) : null, back: after.length ? steps(after, (e, q) => Math.max(0, e.stride - q.stride)).filter((d) => d > 1e-9).length : null,
       legAtEnd: +log[log.length - 1].leg.toFixed(3), unsynced: unsynced(log), frames: log.length,
     };
+    // where a frame takes a second the key may come up a frame late, with the legs together again: no stop in mid-stride, so once more
+    if (rel > 0 && Math.abs(r.legAtRelease) < 0.4 && tries > 1) { console.log(`  ${name}: let go with the leg ${r.legAtRelease} rad out, too late: again`); return stop(how, tries - 1); }
     check(rel > 0 && Math.abs(r.legAtRelease) >= 0.4 && k0 > rel && ks >= k0 && r.standAfter <= 0.4 && r.swingStopping <= r.swingRunning * 1.05 && r.marches === 0 && r.back === 0 && Math.abs(r.legAtEnd) < 0.05 && r.unsynced === 0,
       `${name}: let go mid-stride (${how === 'keys' ? 'the keyboard' : 'the touch stick'}; the leg ${r.legAtRelease} rad out at ${r.speed} m/s), the walker glides ${r.glideFrames} frames, then stands ${r.standAfter} s of game time after player.moving turns false (<= 0.4 s; ${r.fadeFrames} frames, ${r.realMs} ms of the clock), without a jump (the thigh ${r.swingStopping} rad a frame at most, running ${r.swingRunning}) or a step on the spot (${JSON.stringify(r)})`);
     return r;
@@ -2750,7 +2752,7 @@ function logFirstLoad(name, paths) {
   console.log(`  ${name} first load: ${files.length} files until __hs3d.ready, ${mb(raw)} (${raw} bytes) as served here, about ${mb(wire)} (${wire} bytes) with the text files gzipped; largest: ${big}`);
 }
 
-const PART = process.env.SMOKE_PART || '';   // 'play': only driving past a place, flying and the bottom-left corner (a minute a viewport)
+const PART = process.env.SMOKE_PART || '';   // 'play': only driving past a place, flying and the bottom-left corner (a minute a viewport); 'late': the title and then all from the low-fps card on
 async function run(browser, site, spec) {
   const { name, viewport, touch } = spec;
   const ctx = await browser.newContext({ viewport, hasTouch: touch, isMobile: touch, deviceScaleFactor: touch ? 2 : 1, locale: 'ko-KR' });
@@ -2827,6 +2829,7 @@ async function run(browser, site, spec) {
     const k = await page.evaluate(() => ({ n: window.__keysWhileLoading || 0, q: window.__hs3d.info().quality.mode }));
     check(k.n > 0 && errors.length === 0, `${name}: ${k.n} action keys pressed while loading were ignored without errors (quality ${k.q})`);
   }
+  if (PART !== 'late') {
   if (!await checkJournal(page, name, spec, shot)) { check(errors.length === 0, `${name}: no pageerror (${errors.join(' | ').slice(0, 400)})`); await ctx.close(); return; }
   await checkMap(page, name, spec, shot);
   await checkTalk(page, name, spec, shot);
@@ -2837,6 +2840,7 @@ async function run(browser, site, spec) {
       check(false, `${name}: the effects checks ran through (${String(e && e.stack || e).slice(0, 400)})`);
       await page.evaluate(() => window.__fx?.thaw?.()).catch(() => {});
     });
+  }
   }
   await checkLiteCard(page, name, spec, shot);
   if (spec.motion) {
