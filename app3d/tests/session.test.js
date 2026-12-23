@@ -131,6 +131,10 @@ test('restoreTravel: a travel mode changed in the 2D game wins over the stale 3D
   assert.equal(restoreTravel(null, null), 'walk');
 });
 
+test('the 1인칭 view is remembered like the others', () => {
+  const st = fakeStorage(); st.setItem(KEY3D, JSON.stringify({ camera: 'first' })); assert.equal(loadSession(st).extra.camera, 'first');
+});
+
 test('resetSession: the 2D reset (fresh shared save, no position) keeping the 3D camera, time and quality', () => {
   const st = fakeStorage(), state = freshState();
   assert.ok(discover(state, 'library'));

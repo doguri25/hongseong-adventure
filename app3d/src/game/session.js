@@ -6,6 +6,7 @@ export const EXTRA_KEY = 'hongseong-3d-v1';
 export const MODES = ['walk', 'bike', 'car', 'supercar', 'slowplane', 'plane'];
 export const TRAVEL_SPEED = { walk: 'walk', bike: 'bike', car: 'fast', supercar: 'faster', slowplane: 'plane', plane: 'plane' };
 export const FROM_TRAVEL_SPEED = { walk: 'walk', bike: 'bike', fast: 'car', faster: 'supercar', plane: 'plane' };
+export const CAMERAS = ['tilt', 'follow', 'first'];   // from above, from behind, through the explorer's eyes
 export const defaultExtra = () => ({ camera: 'tilt', time: 'day', quality: 'auto', travel: null });
 
 // The travel mode to start in. The shared `state.travelSpeed` is the authority (the 2D game may have changed it since
@@ -22,7 +23,7 @@ function cleanExtra(raw) {
   const d = defaultExtra();
   if (!raw || typeof raw !== 'object') return d;
   return {
-    camera: ['tilt', 'follow'].includes(raw.camera) ? raw.camera : d.camera,
+    camera: CAMERAS.includes(raw.camera) ? raw.camera : d.camera,
     time: ['day', 'dusk', 'night'].includes(raw.time) ? raw.time : d.time,
     quality: ['auto', 'high', 'medium', 'low'].includes(raw.quality) ? raw.quality : d.quality,
     travel: MODES.includes(raw.travel) ? raw.travel : d.travel,

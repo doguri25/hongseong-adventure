@@ -96,7 +96,7 @@ export function createClassPanels(doc, ctx) {
       const v = ctx.settings();
       const seg = (k, label, options) => el('div', { className: 'opt-row' }, el('span', { className: 'opt-name', id: 'copt-' + k }, label), el('div', { className: 'seg', role: 'group', 'aria-labelledby': 'copt-' + k, dataset: { cset: k } }, options.map(([value, text]) => el('button', {
         type: 'button', dataset: { value }, 'aria-pressed': String(v[k] === value), onclick: () => { ctx.setting(k, value); refresh(true); d.body.querySelector(`[data-cset="${k}"] [data-value="${value}"]`)?.focus({ preventScroll: true }); } }, text))));
-      return [el('div', { className: 'help-sec' }, seg('sound', '효과음', [['on', '켜기'], ['off', '끄기']]), seg('music', '배경음', [['off', '끄기'], ['on', '켜기']]), seg('camera', '카메라', [['tilt', '비스듬히'], ['follow', '뒤따라']]),
+      return [el('div', { className: 'help-sec' }, seg('sound', '효과음', [['on', '켜기'], ['off', '끄기']]), seg('music', '배경음', [['off', '끄기'], ['on', '켜기']]), seg('camera', '카메라', [['tilt', '비스듬히'], ['follow', '뒤따라'], ['first', '1인칭']]),
         seg('time', '시간', [['day', '낮'], ['dusk', '노을'], ['night', '밤']]), seg('quality', '화질', [['auto', '자동'], ['high', '높음'], ['medium', '중간'], ['low', '낮음']]), seg('motion', '움직임 효과', [['on', '켜기'], ['off', '줄이기']])),
         head('지도 자료'), P(doc.getElementById('credit-list')?.textContent || '')];
     }

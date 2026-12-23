@@ -241,8 +241,8 @@ html.q-low .panel, html.q-low .dialog { background-color: rgba(12, 14, 28, .96);
 @media (hover: hover) { .cam-pad button:hover { background: var(--track); } }
 .cam-pad svg { width: 22px; height: 22px; }
 .cam-pad .compass svg { width: 34px; height: 34px; }
-#cam-btn .cam-follow, #cam-btn.follow .cam-tilt { display: none; }
-#cam-btn.follow .cam-follow { display: block; }
+#cam-btn .cam-follow, #cam-btn .cam-first, #cam-btn.follow .cam-tilt, #cam-btn.first .cam-tilt { display: none; }
+#cam-btn.follow .cam-follow, #cam-btn.first .cam-first { display: block; }
 
 /* ---- bottom right: car turns / ferry above, then speedometer and round buttons (pokju .acts grid) ---- */
 .hud-br { right: calc(12px + var(--safe-r)); bottom: calc(12px + var(--safe-b)); display: flex; flex-direction: column; align-items: flex-end; gap: 8px; max-width: calc(58vw - 24px); }

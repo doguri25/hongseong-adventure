@@ -41,11 +41,11 @@ import { createPost } from './render/post.js';
 import { QUALITY, nextQuality, qualityState, autoStartKey, pixelRatio, watchContextLoss, rememberQuality } from './render/quality.js';
 import { buildRoadGraph } from './sim/roadgraph.js';
 import { createPlayer, stepPlayer, setMode as setPlayerMode, speedMax, waterSurface, TOAST } from './sim/player.js';
-import { createCamera, stepCamera } from './sim/camera.js';
+import { createCamera, stepCamera, lookInput } from './sim/camera.js';
 import { arrivals, nearestVisitable, CAR_REACH, CONTACT } from './sim/arrival.js';
 import { haltCar } from './sim/car.js';
 import { createControls } from './input/controls.js';
-import { loadSession, saveSession, resetSession, startPosition, restoreTravel, MODES, EXTRA_KEY } from './game/session.js';
+import { loadSession, saveSession, resetSession, startPosition, restoreTravel, MODES, CAMERAS, EXTRA_KEY } from './game/session.js';
 import { ferryDocks, startVoyage, advanceVoyage } from './game/ferry.js';
 import { createHud } from './ui/hud.js';
 import { createMinimap } from './ui/minimap.js';
@@ -119,7 +119,7 @@ const storage = CLASS ? (() => {
 
 const hud = createHud(document, {
   onMode: (m) => chooseMode(m), onCamera: () => toggleCamera(),
-  onCompass: () => { if (!live()) return; G.view.userYaw = 0; G.view.pitchAdj = 0; if (G.cam.mode === 'follow') toggleCamera(); },
+  onCompass: () => { if (!live()) return; G.view.userYaw = 0; G.view.pitchAdj = 0; if (G.cam.mode !== 'tilt') useCamera('tilt'); },
   onZoom: (k) => { if (live()) G.view.zoom = clamp(G.view.zoom * k, 0.2, 4); },
   onTilt: (d) => { if (live()) G.view.pitchAdj = clamp(G.view.pitchAdj + d, -70, 70); },
   onTurn: (side) => { if (live() && isCar(G.player.mode)) { clearTarget(); G.turn = side; } },   // as the stick: no stale target
@@ -388,7 +388,7 @@ async function boot() {
   // before player.facing existed: facing = camera yaw + π. The first frame's
   // camera looks along player.heading in follow mode, north in tilt mode, turned by view.userYaw (sim/camera.js). After
   // setPlayerMode, which faces a ground mode along its heading; the first step spins it round (sim/player.js turnBody)
-  if (player.mode === 'walk' || player.mode === 'bike') player.facing = (cam.mode === 'follow' ? player.heading : 0) + G.view.userYaw + Math.PI;
+  if (player.mode === 'walk' || player.mode === 'bike') player.facing = (cam.mode === 'tilt' ? 0 : player.heading) + G.view.userYaw + Math.PI;
   ctl.dayTick();   // a new KST day (or a first run) gets its three missions
   hud.setMode(player.mode, player.pending);
   hud.setCamera(cam.mode);
@@ -475,11 +475,12 @@ function tick(dt, t, still = dt, draw = true) {
   if (draw && !G.ctl.paused() && !G.klass?.frozen) simulate(dt);
 
   // camera
+  G.cam.aspect = camera.aspect;
   const cr = stepCamera(G.cam, player, dt, G.view, field);
   camera.position.set(cr.position[0], cr.position[1], cr.position[2]);
   camera.lookAt(cr.target[0], cr.target[1], cr.target[2]);
   camera.fov = cr.fov;
-  camera.near = clamp(G.cam.dist * 0.03, 0.8, 30);
+  camera.near = cr.first ? 1.6 : clamp(G.cam.dist * 0.03, 0.8, 30);
   camera.updateProjectionMatrix();
   const groundY = field.renderY(player.x, player.y);
   G.flyH = Math.max(0, player.h - groundY); G.high = G.flyH > (G.high ? 850 : 950);   // too high for the houses' small parts (two heights: a plane at its ceiling floats between)
@@ -494,7 +495,7 @@ function tick(dt, t, still = dt, draw = true) {
   G.minimap.draw(player, G.travel.target || G.missionPoint, G.cam.yaw, G.klass?.minimapFriends, G.klass?.minimapFlags);
 
   // actors and world layers
-  G.actors.update(player, cr, still, t, field);
+  G.actors.update(player, cr, still, t, field); if (cr.first) G.actors.hideOwn(player.mode);
   G.npcLayer.update(player, t, cr, still);
   G.placeLayer.update(cr, player, t, camera, G.travel.target?.id);
   G.effects.update(G.voyage ? null : player, dt, t);   // no dust or trails while the ferry sails
@@ -506,7 +507,7 @@ function tick(dt, t, still = dt, draw = true) {
   G.terrain.update(camera.position, 8, until);
   const [X, Z] = toRender(player.x, player.y);
   holePoint.set(X, player.h + (player.mode === 'walk' || player.mode === 'bike' ? 12 : 7), Z);
-  G.buildings.setHole(camera.position, holePoint, HOLE[player.mode] || 62);
+  G.buildings.setHole(camera.position, cr.first ? camera.position : holePoint, HOLE[player.mode] || 62);   // nobody to be hidden behind a wall when seen through one's own eyes
   focusPoint.set(cr.target[0], cr.target[1], cr.target[2]);
   G.greenery.update(camera.position, focusPoint, G.voyage ? 1e4 : G.flyH, QUALITY[G.qstate.props].props, until);
   G.banks.update(focusPoint, QUALITY[G.qstate.props].props.near, G.voyage ? 1e4 : G.flyH, until);
@@ -541,7 +542,7 @@ function simulate(dt) {
 
   if (G.voyage) stepVoyage(dt);
   else {
-    const input = { x: r.x, y: r.y, camYaw: G.cam.yaw, camMode: G.cam.mode, turn: G.turn, lift: r.lift, target: travel.target, maxAccess: accessLimit(travel) };
+    const input = lookInput(G.cam, player, G.view, { x: r.x, y: r.y, camYaw: G.cam.yaw, camMode: G.cam.mode === 'tilt' ? 'tilt' : 'follow', turn: G.turn, lift: r.lift, target: travel.target, maxAccess: accessLimit(travel) }, !!travel.target, dt);
     G.turn = null;
     const res = stepPlayer(player, input, services, dt);
     if (player.moving && (player.mode === 'walk' || player.mode === 'bike')) G.sound.footstep(performance.now());   // 2D cadence
@@ -701,16 +702,20 @@ function talk() {
 
 // ---------- camera, time, quality (the C / T / Q keys cycle them with a toast; the menu's 설정 sets them quietly)
 function toggleCamera(quiet = false) {
-  if (!live()) return;
-  const c = G.cam;
-  c.mode = c.mode === 'tilt' ? 'follow' : 'tilt'; c.base = null;
+  if (live()) useCamera(CAMERAS[(CAMERAS.indexOf(G.cam.mode) + 1) % CAMERAS.length], quiet === true);
+}
+function setCamera(mode) { if (live() && CAMERAS.includes(mode) && G.cam.mode !== mode) useCamera(mode, true); }
+const CAMERA_TOAST = { tilt: '북쪽이 위인 지도 화면이에요. 화면을 끌면 돌리고 기울여요.', follow: '탐험가 뒤를 따라가는 화면이에요. 화면을 끌면 둘러봐요.', first: '탐험가의 눈으로 보는 1인칭 화면이에요. 화면을 끌면 둘러봐요.' };
+function useCamera(mode, quiet = false) {
+  const c = G.cam, first = mode === 'first' || c.mode === 'first';
+  if (first) { [G.view.zoom, G.zoomWas] = mode === 'first' ? [1, G.view.zoom] : [G.zoomWas || 1, null]; c.tx = null; c.seen = null; }   // into the eyes and out of them at once, not flying there; the zoom there is its own
+  c.mode = mode; c.base = null; c.trip = false;
   G.view.userYaw = 0; G.view.pitchAdj = 0;
-  G.extra.camera = c.mode;
-  hud.setCamera(c.mode);
-  if (quiet !== true) hud.toast(c.mode === 'tilt' ? '북쪽이 위인 지도 화면이에요. 화면을 끌면 돌리고 기울여요.' : '탐험가 뒤를 따라가는 화면이에요. 화면을 끌면 둘러봐요.');
+  G.extra.camera = mode;
+  hud.setCamera(mode);
+  if (!quiet) hud.toast(CAMERA_TOAST[mode]);
   save();
 }
-function setCamera(mode) { if (live() && (mode === 'tilt' || mode === 'follow') && G.cam.mode !== mode) toggleCamera(true); }
 
 // lit: the sky and the lights are already so (while loading)
 function applyTime(key, lit = false) {
@@ -994,7 +999,7 @@ function ready() {
     player: G.player,
     setMode: chooseMode,
     applyTime: (k) => { const T = applyTime(k); save(); return T ? k : null; },
-    toggleCamera,
+    toggleCamera, setCamera,
     openPlace: (id) => { const p = G.byId.get(id); if (p) G.ctl.open('place', { place: p, physical: reachable(p) }); return !!p; },
     closeDialogs: () => G.ctl.close(),
     ctl: G.ctl,

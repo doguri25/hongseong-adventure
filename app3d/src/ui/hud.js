@@ -9,7 +9,7 @@ import { createGauge, speedNumber, factorLabel } from './gauge.js';
 import { createNotice } from './notice.js';
 import { refill } from './dom.js';
 
-const CAMERA_LABEL = { tilt: '비스듬히', follow: '뒤따라' };
+const CAMERA_LABEL = { tilt: '비스듬히', follow: '뒤따라', first: '1인칭' };
 const MODE_LABEL = { walk: '걷기', bike: '자전거', car: '자동차', supercar: '슈퍼카', slowplane: '느린 비행기', plane: '비행기', boat: '배' };
 const TURN_HINT = { left: '← 다음 갈림길에서 좌회전', right: '다음 갈림길에서 우회전 →', route: '길을 찾아 가는 중' };
 const FERRY_LABEL = { out: '배 타고 죽도로', back: '죽도에서 돌아가기' };   // out opens the ferry dialog; back sails at once
@@ -169,7 +169,7 @@ export function createHud(doc, handlers = {}, { storage } = {}) {
     },
     closePicker() { setPicker(false); },
     setCamera(m) {
-      $('cam-btn').classList.toggle('follow', m === 'follow');
+      $('cam-btn').classList.toggle('follow', m === 'follow'); $('cam-btn').classList.toggle('first', m === 'first');
       $('cam-btn').setAttribute('aria-label', `카메라 바꾸기, 지금은 ${CAMERA_LABEL[m] || m}`);
     },
     setWhere(where) { text($('where'), where); },

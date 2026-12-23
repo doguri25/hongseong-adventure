@@ -1802,13 +1802,32 @@ async function checkGuided(page, name) {
 // screen; its brand, tab row, tabs and scroll box, and in the open pane every block, card and the parts of each card
 // (each clipped to the scroll box, so what is scrolled away does not count) inside the panel and clear of one
 // another (overlaps() as ui/dom.js; parts nested in one another do not count); no button label wider than its button.
+// Through the explorer's own eyes (owner, 2026-12-23): the camera button's third view. Nothing of the explorer is in the
+// picture, right turns the head on the spot, up goes the way one looks, a drag looks round, and the view from above comes back as it was.
+async function checkEyes(page, name, spec, shot) {
+  const at = () => page.evaluate(() => { const W = window.__hs3d.world, p = W.player, q = W.camera.position, A = W.actors; return { cam: W.cam.mode, x: p.x, y: p.y, yaw: W.cam.yaw, facing: p.facing, up: Math.round((q.y - p.h) * 10) / 10, away: Math.hypot(q.x - W.actors.body.position.x, q.z - W.actors.body.position.z), own: A.body.visible, cars: Object.values(A.vehicles).some((v) => v.group.visible), zoom: W.view.zoom, fov: Math.round(W.camera.fov) }; });
+  const before = await page.evaluate(() => { const H = window.__hs3d, W = H.world; for (let i = 0; i < 4 && W.ctl.paused(); i++) H.closeDialogs(); W.target = null; H.setMode('walk'); H.setCamera('tilt'); W.view.zoom = 1.4; const at = [W.player.x, W.player.y]; H.teleport(20600, 17500); return { at }; });   // an open field in 광천읍: no wall or water to slide along
+  for (let i = 0; i < 2; i++) { await page.click('#cam-btn'); await sleep(500); }
+  await sleep(1200); const a = await at(), label = await page.getAttribute('#cam-btn', 'aria-label'), toast = await page.textContent('#toast');
+  check(a.cam === 'first' && label.endsWith('1인칭') && toast.includes('1인칭') && !a.own && !a.cars && a.up > 8 && a.up < 25 && a.away < 8 && a.zoom === 1, `${name}: the camera button's third view is through the explorer's eyes, ${a.up} m up, nothing of them in the picture (${label}; ${a.fov}°)`);
+  await shot('eyes-walk');
+  await page.focus('#c').catch(() => {}); await page.keyboard.down('ArrowRight'); await sleep(900); await page.keyboard.up('ArrowRight'); await sleep(900); const b = await at(), turned = Math.atan2(Math.sin(b.yaw - a.yaw), Math.cos(b.yaw - a.yaw));
+  check(turned > 0.1 && Math.hypot(b.x - a.x, b.y - a.y) < 0.5, `${name}: 1인칭: → turns the head on the spot (${Math.round(turned * 57.3)}°)`);
+  await page.keyboard.down('ArrowUp'); await sleep(1500); await page.keyboard.up('ArrowUp'); await sleep(1200); const c = await at(), gone = Math.hypot(c.x - b.x, c.y - b.y), way = (c.x - b.x) * Math.sin(b.yaw) - (c.y - b.y) * Math.cos(b.yaw);
+  check(gone > 3 && way > gone * 0.6, `${name}: 1인칭: ↑ goes the way one looks (${Math.round(gone)} m, ${Math.round(way)} m of it straight ahead)`);
+  await page.evaluate(() => { const H = window.__hs3d; H.setMode('slowplane'); }); await sleep(3500); const d = await at(); check(!d.own && !d.cars && d.cam === 'first', `${name}: 1인칭 in the slow plane too, without the plane in the picture`); await shot('eyes-plane');
+  await page.evaluate(() => window.__hs3d.world.ctl && window.__hs3d.teleport(...window.__hs3d.world.world.start)); await page.click('#compass'); await sleep(900); const e = await at();
+  check(e.cam === 'tilt' && e.own && e.zoom === 1.4, `${name}: the compass brings back the view from above, as near as it was, with the explorer in it (${JSON.stringify({ cam: e.cam, own: e.own, zoom: e.zoom })})`);
+  await page.evaluate(([x, y]) => { const H = window.__hs3d; H.world.view.zoom = 1; H.teleport(x, y); }, before.at); await sleep(300);
+}
+
 // Room to move (owner, 2026-12-22): on foot the keys lead straight off a road into the fields, in 길로만 mode too; a car
 // held aslant goes over to the side of its road, no farther than the road has room, and stays there when let go.
 async function checkRoom(page, name) {
   const home = await page.evaluate(() => { const W = window.__hs3d.world; for (let i = 0; i < 4 && W.ctl.paused(); i++) window.__hs3d.closeDialogs(); window.__hs3d.setMode('walk'); return { at: [W.player.x, W.player.y], yaw: W.view.userYaw, cam: W.cam.mode }; });
   const road = await page.evaluate(() => {
     const W = window.__hs3d.world, far = (q) => W.places.every((p) => Math.hypot(p.point[0] - q[0], p.point[1] - q[1]) > 300);
-    if (W.cam.mode !== 'tilt') window.__hs3d.toggleCamera();
+    window.__hs3d.setCamera('tilt');
     W.state.movementMode = W.player.movementMode = 'roads'; W.target = null;
     for (const e of W.graph.edges) {
       if (e.len < 700) continue;
@@ -1838,7 +1857,7 @@ async function checkRoom(page, name) {
   for (let i = 0; i < 12; i++) { await sleep(250); const l = await lane(); if (l && l.lane > most.lane) most = l; if (most.lane > before.half * 0.5 + 2.5) break; }
   await page.keyboard.up('KeyD'); await page.keyboard.up('KeyW');
   check(before && before.lane > 0 && before.lane <= before.half * 0.5 + 1 && most.lane > before.lane + 2 && most.lane <= most.half * 0.6 + 3.1, `${name}: a car held aslant goes over to the side of its road and stays on it (${JSON.stringify({ before, most })})`);
-  await page.evaluate((h) => { const W = window.__hs3d.world; for (let i = 0; i < 4 && W.ctl.paused(); i++) window.__hs3d.closeDialogs(); W.target = null; window.__hs3d.setMode('walk'); window.__hs3d.teleport(h.at[0], h.at[1]); W.view.userYaw = h.yaw; if (W.cam.mode !== h.cam) window.__hs3d.toggleCamera(); }, home);
+  await page.evaluate((h) => { const W = window.__hs3d.world; for (let i = 0; i < 4 && W.ctl.paused(); i++) window.__hs3d.closeDialogs(); W.target = null; window.__hs3d.setMode('walk'); window.__hs3d.teleport(h.at[0], h.at[1]); W.view.userYaw = h.yaw; window.__hs3d.setCamera(h.cam); }, home);
 }
 
 async function checkMenuLayout(page, name, where) {
@@ -2197,7 +2216,7 @@ async function checkMotion(page, name, spec) {
     const W = window.__hs3d.world, r = { at: [W.player.x, W.player.y], yaw: W.view.userYaw, zoom: W.view.zoom, cam: W.cam.mode, movement: W.player.movementMode };
     for (let i = 0; i < 4 && W.ctl.paused(); i++) window.__hs3d.closeDialogs();
     W.target = null;
-    if (W.cam.mode !== 'tilt') window.__hs3d.toggleCamera();
+    window.__hs3d.setCamera('tilt');
     window.__hs3d.setMode('walk');
     W.state.movementMode = W.player.movementMode = 'roads';
     return r;
@@ -2500,7 +2519,7 @@ async function checkMotion(page, name, spec) {
     const W = window.__hs3d.world;
     window.__hs3d.teleport(h.at[0], h.at[1]);
     W.state.movementMode = W.player.movementMode = h.movement;
-    if (W.cam.mode !== h.cam) window.__hs3d.toggleCamera();
+    window.__hs3d.setCamera(h.cam);
     W.view.userYaw = h.yaw; W.view.zoom = h.zoom; W.cam.tx = null;
   }, home);
   return result;
@@ -2540,7 +2559,7 @@ async function checkEffects(page, name) {
     const W = window.__hs3d.world, r = { at: [W.player.x, W.player.y], yaw: W.view.userYaw, zoom: W.view.zoom, pitch: W.view.pitchAdj, cam: W.cam.mode, quality: W.qstate.mode };
     for (let i = 0; i < 4 && W.ctl.paused(); i++) window.__hs3d.closeDialogs();
     W.target = null;
-    if (W.cam.mode !== 'tilt') window.__hs3d.toggleCamera();
+    window.__hs3d.setCamera('tilt');
     window.__hs3d.setMode('walk');
     return r;
   });
@@ -2731,7 +2750,7 @@ async function checkEffects(page, name) {
   await page.evaluate(async (h) => {
     const W = window.__hs3d.world;
     W.target = null; window.__hs3d.teleport(h.at[0], h.at[1]);
-    if (W.cam.mode !== h.cam) window.__hs3d.toggleCamera();
+    window.__hs3d.setCamera(h.cam);
     window.__fx.look(h);
     await window.__fx.thaw();
   }, home);
@@ -2752,7 +2771,7 @@ function logFirstLoad(name, paths) {
   console.log(`  ${name} first load: ${files.length} files until __hs3d.ready, ${mb(raw)} (${raw} bytes) as served here, about ${mb(wire)} (${wire} bytes) with the text files gzipped; largest: ${big}`);
 }
 
-const PART = process.env.SMOKE_PART || '';   // 'play': only driving past a place, flying and the bottom-left corner (a minute a viewport); 'late': the title and then all from the low-fps card on
+const PART = process.env.SMOKE_PART || '';   // 'play': only driving past a place, flying and the bottom-left corner (a minute a viewport); 'late': the title and then all from the low-fps card on; 'eyes': only the 1인칭 view
 async function run(browser, site, spec) {
   const { name, viewport, touch } = spec;
   const ctx = await browser.newContext({ viewport, hasTouch: touch, isMobile: touch, deviceScaleFactor: touch ? 2 : 1, locale: 'ko-KR' });
@@ -2805,6 +2824,7 @@ async function run(browser, site, spec) {
     await ctx.close();
     return;
   }
+  if (PART === 'eyes') { await checkEyes(page, name, spec, shot); check(errors.length === 0, `${name}: no pageerror (${errors.join(' | ').slice(0, 400)})`); await ctx.close(); return; }
   if (PART === 'play') {   // the short way: driving past, flying and the corner alone
     await page.evaluate(() => window.__hs3d.closeDialogs());
     await sleep(1500);
@@ -2833,6 +2853,7 @@ async function run(browser, site, spec) {
   if (!await checkJournal(page, name, spec, shot)) { check(errors.length === 0, `${name}: no pageerror (${errors.join(' | ').slice(0, 400)})`); await ctx.close(); return; }
   await checkMap(page, name, spec, shot);
   await checkTalk(page, name, spec, shot);
+  await checkEyes(page, name, spec, shot);
   if (spec.guided) { await checkGuided(page, name); await checkRoom(page, name); }
   await checkWardrobeFx(page, name, spec, shot, sheets);
   if (spec.effects) {
@@ -2916,7 +2937,7 @@ async function run(browser, site, spec) {
   await page.evaluate(() => { window.__hs3d.toggleCamera(); window.__hs3d.applyTime('night'); });
   await sleep(4000);
   await shot('4-plane-follow-night');
-  await page.evaluate(() => { window.__hs3d.toggleCamera(); window.__hs3d.applyTime('day'); window.__hs3d.setMode('walk'); });
+  await page.evaluate(() => { window.__hs3d.setCamera('tilt'); window.__hs3d.applyTime('day'); window.__hs3d.setMode('walk'); });
   await sleep(9000);
   // the place dialog (opened as a tap on a pin would): a real photo, then Escape closes it with the focus back on the map
   const pin = await page.evaluate(() => { window.__hs3d.openPlace('library'); const d = document.getElementById('place-dialog'); return { open: !d.hidden, text: d.textContent.slice(0, 80), kind: document.getElementById('place-kind').textContent }; });

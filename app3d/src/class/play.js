@@ -313,7 +313,7 @@ export function createClassPlay({ G, link, hud, shell, notify, teleport, retrip,
     if (begun) {
       const [X, Z] = toRender(player.x, player.y);
       own.top[0] = X; own.top[1] = player.h + (player.mode === 'walk' ? 26 : player.mode === 'bike' ? 29 : 32); own.top[2] = Z;
-      people.push(Object.assign(own, { n: st.name, t: st.title, e: emo, rank: ranks.get(me) }));
+      if (!cam.first) people.push(Object.assign(own, { n: st.name, t: st.title, e: emo, rank: ranks.get(me) }));
       const near = [];
       for (const f of presence.friends.values()) { f.rank = ranks.get(f.id); near.push(f); }
       near.sort((a, b) => a.away - b.away); people.push(...near);

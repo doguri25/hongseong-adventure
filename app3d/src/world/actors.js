@@ -325,7 +325,7 @@ export class Actors {
   update(player, cam, dt, t, field) {
     const [X, Z] = toRender(player.x, player.y), groundY = field.renderY(player.x, player.y), mode = player.mode;
     const walking = mode === 'walk', biking = mode === 'bike';
-    this.body.visible = walking || biking;
+    this.body.visible = walking || biking; this.figure.group.visible = true;
     for (const [k, v] of Object.entries(this.vehicles)) v.group.visible = k === mode;
 
     let shadowSize = 0, shadowOpacity = 0.85;
@@ -363,6 +363,13 @@ export class Actors {
     this.shadow.material.opacity = shadowOpacity;
     this.shadow.position.set(X, groundY + 0.3, Z);
     this.updateEffects(player, cam?.yaw || 0, t, field, groundY);
+  }
+
+  /** Seen through the explorer's own eyes: nothing of them in the picture (called after update); the handlebars stay. */
+  hideOwn(mode) {
+    if (mode === 'bike') this.figure.group.visible = false; else this.body.visible = false;
+    if (this.vehicles[mode]) this.vehicles[mode].group.visible = false;
+    this.ring.visible = false; this.shadow.visible = false;
   }
 
   // the 위치 고리 under the body (on the water surface over water) and the 발자국 drops behind a walker or rider
