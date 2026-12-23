@@ -129,45 +129,46 @@ const horizonBall = (r) => { const g = new THREE.Group(); g.add(mesh(new THREE.S
 const wings = (r, at) => { const g = new THREE.Group(); for (const k of [-1, 1]) g.add(mesh(box(r * 0.5, r * 0.07, 0.004, 0.002), lit(0xffc93a), [k * r * 0.5, 0, 0])); g.add(mesh(disc(r * 0.06, 0.004, 12), lit(0xffc93a))); g.position.set(...at); return g; };
 
 // the slow plane: a yellow nose (it has no propeller), a cream panel with four round dials, the yoke, the wing overhead
+const LOW = -0.105;   // m: how far the pilot looks over the panel; it keeps to the lowest fifth of the picture (owner, 2026-12-23)
 function slowplane() {
   const still = new THREE.Group(), turning = new THREE.Group(), yellow = lacquer(0xf4c430), blue = lacquer(0x2d5ea8), white = lacquer(0xfbfaf4), panel = mat(0x54402f, 0.45, 0, 0.5), hood = soft(0x2b2f33), metal = chrome(), dark = mat(0x16191d, 0.6), F = faces(['speed', 'height', 'compass']);
-  still.add(mesh(sheet((u, v) => { const a = (u - 0.5) * Math.PI * 1.1, r = 0.56 * (1 - 0.62 * v ** 2.2); return [Math.sin(a) * r * 1.15, -0.9 + Math.cos(a) * r * 0.92 - 0.02 * v, -0.95 - v * 1.35]; }, 40, 20), yellow));
-  still.add(mesh(sheet((u, v) => { const a = (u - 0.5) * 0.36, r = 0.565 * (1 - 0.62 * v ** 2.2); return [Math.sin(a) * r * 1.15, -0.9 + Math.cos(a) * r * 0.92 - 0.02 * v, -0.95 - v * 1.35]; }, 8, 20), blue), mesh(new THREE.SphereGeometry(0.075, 20, 14), metal, [0, -0.72, -2.32]));
+  still.add(mesh(sheet((u, v) => { const a = (u - 0.5) * Math.PI * 1.1, r = 0.56 * (1 - 0.62 * v ** 2.2); return [Math.sin(a) * r * 1.15, -1.12 + Math.cos(a) * r * 0.92 - 0.02 * v, -0.95 - v * 1.35]; }, 40, 20), yellow));
+  still.add(mesh(sheet((u, v) => { const a = (u - 0.5) * 0.36, r = 0.565 * (1 - 0.62 * v ** 2.2); return [Math.sin(a) * r * 1.15, -1.12 + Math.cos(a) * r * 0.92 - 0.02 * v, -0.95 - v * 1.35]; }, 8, 20), blue), mesh(new THREE.SphereGeometry(0.075, 20, 14), metal, [0, -0.94, -2.32]));
   // the panel under its hood
   still.add(mesh(sheet((u, v) => { const x = (u * 2 - 1) * 0.72; return [x, -0.262 - 0.13 * (x / 0.72) ** 4 - 0.2 * (1 - v) ** 1.3, -0.98 + v * 0.36]; }, 48, 6), hood), mesh(rod(Array.from({ length: 13 }, (_, i) => { const s = i / 6 - 1; return [s * 0.72, -0.266 - 0.13 * s ** 4, -0.625]; }), 0.014, 60, 8), hood));
   still.add(mesh(box(1.4, 0.5, 0.05, 0.03), panel, [0, -0.54, -0.69]), mesh(box(1.6, 1.0, 0.05, 0.03), hood, [0, -1.2, -0.75]), mesh(box(1.6, 0.05, 2.1, 0.02), hood, [0, -1.45, 0.25]));
-  const Z = -0.662, R = 0.066, spots = { speed: [-0.345, -0.375], horizon: [-0.083, -0.352], height: [0.083, -0.352], compass: [0.345, -0.375] };
+  const Z = -0.662, R = 0.047, spots = { speed: [-0.25, -0.342], horizon: [-0.062, -0.338], height: [0.062, -0.338], compass: [0.25, -0.342] };
   for (const [name, [x, y]] of Object.entries(spots)) { if (name !== 'horizon') { if (name !== 'compass') still.add(F.round(name, R, [x, y, Z + 0.002])); } else still.add(wings(R, [x, y, Z + 0.034])); still.add(bezel(R, [x, y, Z + 0.006], metal)); }
-  still.add(mesh(disc(0.012, 0.012, 16), mat(0xe5483a, 0.4), [0.215, -0.33, Z]), mesh(disc(0.012, 0.012, 16), mat(0x7cc04a, 0.4), [-0.215, -0.33, Z]));
-  for (let i = 0; i < 5; i++) still.add(mesh(box(0.014, 0.03, 0.02, 0.005), metal, [-0.08 + i * 0.04, -0.455, Z + 0.01], [0.4, 0, 0]));
+  still.add(mesh(disc(0.009, 0.012, 16), mat(0xe5483a, 0.4), [0.156, -0.322, Z]), mesh(disc(0.009, 0.012, 16), mat(0x7cc04a, 0.4), [-0.156, -0.322, Z]));
+  for (let i = 0; i < 5; i++) still.add(mesh(box(0.014, 0.03, 0.02, 0.005), metal, [-0.06 + i * 0.03, -0.412, Z + 0.01], [0.4, 0, 0]));
   // the frame of the windscreen, and the high wing over it
   for (const k of [-1, 1]) still.add(mesh(rod([[k * 0.74, -0.38, -0.98], [k * 0.66, 0.0, -0.9], [k * 0.5, 0.42, -0.72]], 0.019, 14, 8), white), mesh(rod([[k * 0.86, -0.75, -0.35], [k * 1.8, -0.1, -0.4], [k * 3.1, 0.62, -0.45]], 0.028, 8, 8), white), mesh(box(0.05, 1.05, 1.95, 0.02), soft(0xd9cdb2), [k * 0.74, -0.93, 0.27]), mesh(rod([[k * 0.735, -0.4, -0.7], [k * 0.735, -0.4, 0.2], [k * 0.735, -0.4, 1.2]], 0.028, 8, 10), hood), mesh(box(0.2, 0.05, 0.03, 0.012), dark, [k * 0.7, -0.62, -0.1]));
   still.add(mesh(box(9, 0.12, 1.15, 0.05), white, [0, 0.58, -0.15]), mesh(box(1.1, 0.03, 0.05, 0.012), white, [0, 0.42, -0.72]));
   // the yoke: a half wheel with two horns
   turning.add(mesh(rod([[0.17, 0.09, 0], [0.178, 0.0, 0], [0.12, -0.05, 0], [0, -0.055, 0], [-0.12, -0.05, 0], [-0.178, 0.0, 0], [-0.17, 0.09, 0]], 0.0165, 60), dark), mesh(box(0.1, 0.06, 0.03, 0.014), dark, [0, -0.05, 0]), mesh(disc(0.018, 0.3, 16), metal, [0, -0.05, -0.16]));
   const card = new THREE.Group(); card.add(F.round('compass', R, [0, 0, 0]));
-  return { still, turning, textures: [F.texture], at: [0, -0.4, -0.5], lean: [-0.1, 0, 0], tall: [0, 0.0, -0.12], turns: 0.6, pull: 0.05,
+  return { still, turning, textures: [F.texture], at: [0, -0.35, -0.5], lean: [-0.1, 0, 0], low: LOW, tall: [0, -0.16, -0.12], turns: 0.6, pull: 0.05,
     parts: { speed: at(needle(R, 0xffffff), [...spots.speed, Z + 0.006]), height: at(needle(R, 0xffffff), [...spots.height, Z + 0.006]), horizon: at(horizonBall(R * 0.97), [...spots.horizon, Z - 0.03]), compass: at(card, [...spots.compass, Z + 0.002]) }, fixed: mesh(box(0.008, 0.03, 0.004, 0.002), lit(0xffc93a), [spots.compass[0], spots.compass[1] + R * 0.8, Z + 0.01]) };
 }
 
 // the jet: a long white nose, two wide screens under a dark hood, the stick at the right hand and the power at the left
 function plane() {
   const still = new THREE.Group(), turning = new THREE.Group(), white = lacquer(0xf6f7f9), blue = lacquer(0x2266c4), hood = soft(0x23282e), panel = mat(0x39424d, 0.6), dark = mat(0x0c1116, 0.35, 0, 1), metal = chrome(), orange = mat(0xf07a2a, 0.4), F = faces(['speed', 'height', 'compass', 'map'], '#0a1a26');
-  still.add(mesh(sheet((u, v) => { const a = (u - 0.5) * Math.PI * 1.1, r = 0.66 * (1 - 0.8 * v ** 2); return [Math.sin(a) * r, -1.0 + Math.cos(a) * r - 0.06 * v, -0.95 - v * 2.3]; }, 40, 20), white), mesh(sheet((u, v) => { const a = (u - 0.5) * 0.5, r = 0.665 * (1 - 0.8 * v ** 2); return [Math.sin(a) * r, -1.0 + Math.cos(a) * r - 0.06 * v, -0.95 - v * 2.3]; }, 8, 20), blue));
-  still.add(mesh(sheet((u, v) => { const x = (u * 2 - 1) * 0.8; return [x, -0.25 - 0.2 * Math.abs(x / 0.8) ** 3 - 0.2 * (1 - v) ** 1.3, -1.0 + v * 0.4]; }, 48, 6), hood), mesh(rod(Array.from({ length: 13 }, (_, i) => { const s = i / 6 - 1; return [s * 0.8, -0.255 - 0.2 * Math.abs(s) ** 3, -0.605]; }), 0.018, 60, 8), hood), mesh(box(1.5, 1.6, 0.05, 0.03), panel, [0, -1.1, -0.68]), mesh(box(1.5, 0.05, 1.2, 0.02), hood, [0, -1.5, -0.2]));
+  still.add(mesh(sheet((u, v) => { const a = (u - 0.5) * Math.PI * 1.1, r = 0.66 * (1 - 0.8 * v ** 2); return [Math.sin(a) * r, -1.4 + Math.cos(a) * r - 0.06 * v, -0.95 - v * 2.3]; }, 40, 20), white), mesh(sheet((u, v) => { const a = (u - 0.5) * 0.5, r = 0.665 * (1 - 0.8 * v ** 2); return [Math.sin(a) * r, -1.4 + Math.cos(a) * r - 0.06 * v, -0.95 - v * 2.3]; }, 8, 20), blue));
+  still.add(mesh(sheet((u, v) => { const x = (u * 2 - 1) * 0.8; return [x, -0.25 - 0.2 * Math.abs(x / 0.8) ** 3 - 0.2 * (1 - v) ** 1.3, -1.0 + v * 0.4]; }, 48, 6), hood), mesh(rod(Array.from({ length: 13 }, (_, i) => { const s = i / 6 - 1; return [s * 0.8, -0.255 - 0.2 * Math.abs(s) ** 3, -0.605]; }), 0.018, 60, 8), hood), mesh(box(1.5, 1.6, 0.05, 0.03), panel, [0, -1.1, -0.68]), mesh(box(1.5, 0.05, 1.9, 0.02), hood, [0, -1.5, 0.1]));
   // the two screens: the horizon between speed and height; the map with the compass beside it
-  const Z = -0.65, R = 0.07; for (const k of [-1, 1]) still.add(mesh(box(0.37, 0.19, 0.03, 0.014), dark, [k * 0.2, -0.385, Z - 0.012]), mesh(box(0.38, 0.2, 0.02, 0.016), metal, [k * 0.2, -0.385, Z - 0.02]));
-  still.add(wings(R * 0.95, [-0.2, -0.385, Z + 0.034]), mesh(ring(R * 0.98, 0.004), lit(0x25d0f0), [-0.2, -0.385, Z + 0.004]), F.round('speed', 0.043, [-0.335, -0.385, Z + 0.004]), F.round('height', 0.043, [-0.067, -0.385, Z + 0.004]), F.flat('map', 0.16, 0.16, [0.112, -0.385, Z + 0.004]));
-  for (let i = 0; i < 6; i++) still.add(mesh(box(0.022, 0.012, 0.01, 0.003), i % 3 ? lit(0x25d0f0) : lit(0xffb03a), [-0.075 + i * 0.03, -0.505, Z + 0.02]));
+  const Z = -0.65, Y = -0.346, R = 0.046; for (const k of [-1, 1]) still.add(mesh(box(0.244, 0.122, 0.03, 0.012), dark, [k * 0.132, Y, Z - 0.012]), mesh(box(0.25, 0.127, 0.02, 0.014), metal, [k * 0.132, Y, Z - 0.02]));
+  still.add(wings(R * 0.95, [-0.132, Y, Z + 0.034]), mesh(ring(R * 0.98, 0.003), lit(0x25d0f0), [-0.132, Y, Z + 0.004]), F.round('speed', 0.029, [-0.221, Y, Z + 0.004]), F.round('height', 0.029, [-0.044, Y, Z + 0.004]), F.flat('map', 0.106, 0.106, [0.074, Y, Z + 0.004]));
+  for (let i = 0; i < 6; i++) still.add(mesh(box(0.016, 0.009, 0.01, 0.003), i % 3 ? lit(0x25d0f0) : lit(0xffb03a), [-0.055 + i * 0.022, -0.424, Z + 0.02]));
   // the frame of the glass overhead: one bow before the pilot, one behind, the sills
   const bow = (z, w, h) => mesh(rod(Array.from({ length: 15 }, (_, i) => { const a = (i / 14 - 0.5) * Math.PI; return [Math.sin(a) * w, -0.36 + Math.cos(a) * h, z + 0.18 * (1 - Math.cos(a))]; }), 0.022, 50, 8), white);
-  still.add(bow(-0.86, 0.68, 0.98), bow(0.5, 0.74, 1.0)); for (const k of [-1, 1]) still.add(mesh(box(0.14, 0.09, 1.9, 0.03), hood, [k * 0.72, -0.38, 0.05]), mesh(box(0.1, 0.5, 1.9, 0.04), panel, [k * 0.74, -0.66, 0.05]));
+  still.add(bow(-0.86, 0.68, 0.98), bow(0.5, 0.74, 1.0)); for (const k of [-1, 1]) still.add(mesh(box(0.14, 0.09, 1.9, 0.03), hood, [k * 0.72, -0.38, 0.05]), mesh(box(0.1, 1.15, 1.9, 0.04), panel, [k * 0.74, -0.98, 0.05]));
   // the stick and the power lever, one in each hand
   turning.add(mesh(rod([[0, -0.2, 0.0], [0, -0.08, 0.0], [0, 0.07, -0.012]], 0.0195, 10), dark), mesh(new THREE.SphereGeometry(0.012, 12, 10), orange, [0, 0.092, -0.006]));
   const lever = new THREE.Group(); lever.add(mesh(rod([[0, -0.2, 0.02], [0, -0.06, 0], [0, 0.0, 0]], 0.012, 8), metal), mesh(box(0.1, 0.034, 0.045, 0.016), orange));
-  const card = new THREE.Group(); card.add(F.round('compass', 0.078, [0, 0, 0]));
-  return { still, turning, textures: [F.texture], at: [0.31, -0.42, -0.5], lean: [-0.25, 0, 0], tall: [0, 0.0, -0.36], tilt: 0.28, pull: 0.12,
-    parts: { speed: at(needle(0.043, 0xffffff), [-0.335, -0.385, Z + 0.006]), height: at(needle(0.043, 0xffffff), [-0.067, -0.385, Z + 0.006]), horizon: at(horizonBall(R * 0.96), [-0.2, -0.385, Z - 0.03]), compass: at(card, [0.29, -0.385, Z + 0.004]), lever: at(lever, [-0.31, -0.4, -0.5]) }, fixed: mesh(box(0.008, 0.026, 0.004, 0.002), lit(0xffc93a), [0.29, -0.385 + 0.07, Z + 0.01]) };
+  const card = new THREE.Group(); card.add(F.round('compass', 0.051, [0, 0, 0]));
+  return { still, turning, textures: [F.texture], at: [0.31, -0.34, -0.5], lean: [-0.25, 0, 0], low: LOW, tall: [0, -0.16, -0.1], tilt: 0.28, pull: 0.12,
+    parts: { speed: at(needle(0.029, 0xffffff), [-0.221, Y, Z + 0.006]), height: at(needle(0.029, 0xffffff), [-0.044, Y, Z + 0.006]), horizon: at(horizonBall(R * 0.96), [-0.132, Y, Z - 0.03]), compass: at(card, [0.191, Y, Z + 0.004]), lever: at(lever, [-0.31, -0.31, -0.5]) }, fixed: mesh(box(0.006, 0.018, 0.004, 0.002), lit(0xffc93a), [0.191, Y + 0.046, Z + 0.01]) };
 }
 
 const BUILD = { bike, car: () => car(false), supercar: () => car(true), slowplane, plane };
@@ -199,7 +200,7 @@ export class Cockpit {
     const r = this.made.get(mode) || this._make(mode), d = r.d; if (this.rig !== r) { if (this.rig) this.rig.group.visible = false; this.rig = r; r.group.visible = true; this.steer = 0; }
     this.group.visible = true; this.group.position.set(...eye); this.group.scale.setScalar(SCALE); this.group.rotation.set(seat.pitch, -seat.yaw, seat.roll);
     // a phone held upright sees less to the sides and more below: the whole stands a little farther off and lower
-    const tall = clamp((1.15 - aspect) / 0.55, 0, 1), jog = mode === 'bike' && !reduced ? Math.sin(phase * 2) * 0.0035 * Math.min(1, speed * 3) : 0; r.group.position.set(d.tall[0] * tall, d.tall[1] * tall + jog, d.tall[2] * tall);
+    const tall = clamp((1.15 - aspect) / 0.55, 0, 1), jog = mode === 'bike' && !reduced ? Math.sin(phase * 2) * 0.0035 * Math.min(1, speed * 3) : 0; r.group.position.set(d.tall[0] * tall, (d.low || 0) + d.tall[1] * tall + jog, d.tall[2] * tall);
     this.steer += (steer - this.steer) * (1 - Math.exp(-9 * dt)); const s = this.steer, T = r.turning;
     if (mode === 'bike') T.rotation.y = -s * 0.42; else if (mode === 'plane') T.rotation.set(-lift * 0.16, 0, -s * d.tilt); else T.rotation.z = -s * d.turns;
     if (d.pull) T.position.z = lift * d.pull * (mode === 'plane' ? 0.1 : 1);   // up: the yoke comes toward the pilot

@@ -36,6 +36,18 @@ test('the way ahead stays free: nothing solid within 9° of the horizon in the m
   }
 });
 
+test('the planes: the panel lies low, everything down to 21° under the horizon is the view, with the dials still in the picture', () => {
+  const ray = new THREE.Raycaster();
+  for (const mode of ['slowplane', 'plane']) for (const aspect of [1.6, 0.5]) {
+    const c = made(mode, { aspect }), list = meshes(c);
+    for (let x = -14; x <= 14; x += 4) for (let y = -21; y <= 6; y += 3) {
+      const a = x * Math.PI / 180, b = y * Math.PI / 180; ray.set(new THREE.Vector3(...eye), new THREE.Vector3(Math.sin(a) * Math.cos(b), Math.sin(b), -Math.cos(a) * Math.cos(b)));
+      assert.equal(ray.intersectObjects(list, false).length, 0, `${mode} ${aspect}: something at ${x}°, ${y}°`);
+    }
+    const p = c.rig.parts.horizon.getWorldPosition(new THREE.Vector3()), under = Math.atan2(eye[1] - p.y, eye[2] - p.z) * 180 / Math.PI; assert.ok(under > 28 && under < 40, `${mode} ${aspect}: the horizon dial ${under.toFixed(1)}° down`);
+  }
+});
+
 test('the wheel and the dials follow the vehicle', () => {
   assert.ok(made('car', { steer: 1 }).rig.turning.rotation.z < -0.5, 'right is clockwise'); assert.ok(made('car', { steer: -1 }).rig.turning.rotation.z > 0.5); assert.ok(made('bike', { steer: 1 }).rig.turning.rotation.y < -0.2, 'the bars to the right');
   const slow = made('plane', { speed: 0 }).rig.parts.speed.rotation.z, fast = made('plane', { speed: 1 }).rig.parts.speed.rotation.z; assert.ok(slow > 2 && fast < -2, 'from the lower left round to the lower right');
