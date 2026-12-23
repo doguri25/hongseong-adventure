@@ -14,4 +14,11 @@ export class PointIds {
     this.x[h] = x; this.y[h] = y;
     return id[h] = this.size++;
   }
+  /** The number of a spot met before, or -1. */
+  get(p) {
+    const x = Math.round(p[0] * this.scale), y = Math.round(p[1] * this.scale), { id, mask } = this;
+    let h = Math.imul(x, 0x9e3779b1) ^ Math.imul(y, 0x85ebca6b); h = (h ^ (h >>> 15)) & mask;
+    while (id[h] >= 0) { if (this.x[h] === x && this.y[h] === y) return id[h]; h = (h + 1) & mask; }
+    return -1;
+  }
 }

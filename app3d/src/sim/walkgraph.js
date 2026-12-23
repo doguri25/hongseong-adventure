@@ -55,6 +55,15 @@ export function createNavigator(features) {
     let i = 0; for (;;) { let j = i * 2 + 1; if (j >= size) break; if (j + 1 < size && F[j + 1] < F[j]) j++; if (F[j] >= f) break; F[i] = F[j]; U[i] = U[j]; i = j; } F[i] = f; U[i] = u;
   };
   const far = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+  // The two carriageways of a big road, two lines of the map drawn as one road, are one road to a route as well: `list`
+  // (sim/roadgraph.js across) says where one gets from one line to the other, dry(p, q) whether no water lies between.
+  // Only routes know of these ways over: the graph, what is nearest and the components stay the 2D's.
+  let head = null, next, to, state, dryWay;   // the ways over from node u: head[u], next[..] ..., to where; state: 0 not looked at, 1 dry, 2 wet
+  nav.join = (list, dry = () => true) => {
+    const most = list.length * 4; let k = 0; head = new Int32Array(n).fill(-1); next = new Int32Array(most); to = new Int32Array(most); state = new Uint8Array(most); dryWay = dry;
+    const way = (u, v) => { to[k] = v; next[k] = head[u]; head[u] = k++; };
+    for (const [p, ...ends] of list) { const u = ids.get(p); if (u >= 0) for (const q of ends) { const v = ids.get(q); if (v >= 0 && v !== u && comp[u] === comp[v]) { way(u, v); way(v, u); } } }
+  };
   function find(a, b) {
     if ((a.a === b.a && a.b === b.b) || (a.a === b.b && a.b === b.a)) return [a.p, b.p];
     run++; size = 0; let dest = -1, best = Infinity; const goal = b.p;
@@ -63,6 +72,11 @@ export function createNavigator(features) {
       const u = U[0], f = F[0]; drop(); if (f >= best) break; if (done[u] === run) continue; done[u] = run; const g = cost[u];
       if (u === b.a || u === b.b) { const c = g + far(spots[u], goal); if (c < best) { best = c; dest = u; } }
       for (let j = from[u]; j < from[u + 1]; j++) { const k = list[j], v = A[k] === u ? B[k] : A[k], d = g + W[k]; if (mark[v] !== run || d < cost[v]) { mark[v] = run; cost[v] = d; prev[v] = u; push(v, d + far(spots[v], goal)); } }
+      if (head) for (let k = head[u]; k >= 0; k = next[k]) {
+        const v = to[k], d = g + far(spots[u], spots[v]); if (mark[v] === run && d >= cost[v]) continue;
+        if (!state[k]) state[k] = dryWay(spots[u], spots[v]) ? 1 : 2;
+        if (state[k] === 1) { mark[v] = run; cost[v] = d; prev[v] = u; push(v, d + far(spots[v], goal)); }
+      }
     }
     if (dest < 0) return null;
     const path = [goal]; for (let u = dest; u !== -1; u = prev[u]) path.push(spots[u]); path.push(a.p); return path.reverse();

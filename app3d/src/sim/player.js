@@ -139,7 +139,7 @@ export function stepPlayer(p, input, s, dt) {
     } else if (manual) { di.stickHeading = Math.atan2(dx, -dy); di.throttle = mag; }
     di.target = manual ? null : target;
     if (input.turn) di.turn = input.turn;
-    const r = driveCar(p.car, di, vmax, dt, bounds, s.collider);
+    const r = driveCar(p.car, di, vmax, dt, bounds, s.collider, s.water);
     p.x = r.x; p.y = r.y; p.heading = r.heading; p.speed = r.speed; p.hint = r.hint;
     p.vx = Math.sin(r.heading) * r.speed; p.vy = -Math.cos(r.heading) * r.speed; p.turnRate = p.car.turnRate;
     events.push(...r.events);

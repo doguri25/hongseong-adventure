@@ -1811,7 +1811,7 @@ async function checkRoom(page, name) {
     if (W.cam.mode !== 'tilt') window.__hs3d.toggleCamera();
     W.state.movementMode = W.player.movementMode = 'roads'; W.target = null;
     for (const e of W.graph.edges) {
-      if (e.len < 700 || e.oneway) continue;
+      if (e.len < 700) continue;
       const s0 = e.len * 0.3, at = W.graph.at(e, s0), t = W.graph.tangent(e, s0, 1), on = [0.3, 0.5, 0.8].map((k) => W.graph.tangent(e, e.len * k, 1));
       if (on.some((q) => q[0] * t[0] + q[1] * t[1] < 0.9) || !far(at) || !far(W.graph.at(e, e.len * 0.8))) continue;
       let open = true;   // 140 m of open, roadless ground to its right

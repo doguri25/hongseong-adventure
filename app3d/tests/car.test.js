@@ -83,15 +83,15 @@ test('route reaches a target two junctions away', () => {
   assert.ok(out.speed < 1);
 });
 
-test('prefers the legal direction of a one-way', () => {
+test('which way the traffic runs does not matter: the straighter road is taken', () => {
   const g = buildRoadGraph([
     road([[-300, 0], [0, 0]]),
-    road([[0, 0], [200, -20]], { oneway: 'yes' }),   // legal, slightly off straight
-    road([[0, 0], [200, 5]], { oneway: '-1' }),      // straighter but against its direction
+    road([[0, 0], [200, -20]], { oneway: 'yes' }),
+    road([[0, 0], [200, 5]], { oneway: '-1' }),   // straighter, against its direction
   ]);
   const car = createCar(g, -100, 0, HALF);
   const { out } = run(car, { ...idle, throttle: 1 }, 150, 80);
-  assert.ok(out.y < -5, `took the legal branch, y=${out.y}`);
+  assert.ok(out.y > 5, `y=${out.y}`);
 });
 
 test('dead end stops with an event; map edge stops too', () => {
@@ -118,7 +118,6 @@ test('graph skips footways and shares nodes at 0.5 m', () => {
   const g = buildRoadGraph([...plus(), road([[0, 0], [50, 50]], {}, 'footway')]);
   assert.equal(g.edges.length, 4);
   assert.equal(g.nodes.size, 5);
-  assert.equal(g.edges[0].way, 0);
 });
 
 test('haltCar stops a moving car and clears its route, goal and booked turn; it stays put afterwards', () => {
@@ -149,7 +148,7 @@ test('a stick aslant steers the car across the road, to its edge at most, and th
   assert.ok(car.speed > 60 && Math.abs(wrap(car.heading - HALF)) < 0.05, 'driving on');
   run(car, EAST, 90); assert.ok(Math.abs(car.y - room) < 0.1, `let go it stays: ${car.y}`);
   run(car, stick(-45), 60); assert.ok(car.y < -room + 0.5, `and over to the left edge: ${car.y}`);
-  run(car, EAST, 150); assert.ok(Math.abs(car.y - 4.5) < 0.4, `from the wrong side it eases back to its lane: ${car.y}`);
+  run(car, EAST, 150); assert.ok(car.y < -room + 0.5, `on the left side too: ${car.y}`);
   run(car, { ...idle, throttle: 1, side: 1 }, 60); assert.ok(Math.abs(car.y - room) < 0.3, `the follow camera's stick to the right: ${car.y}`);
 });
 
@@ -188,4 +187,53 @@ test('a short road cut off from all others takes no car, and a way is looked for
   const car = createCar(g, -2500, 0, HALF), goal = [-2000, 390]; assert.equal(car.edge.pts[0][1], 0);
   assert.equal(g.nearest(...goal, 500, car.edge.a.part).edge, car.edge);
   const { events } = run(car, { ...idle, target: goal }, 30 * 60); assert.ok(events.includes('arrived'), 'it stops at the point of its own roads nearest the place'); assert.ok(Math.abs(car.x + 2000) < 30, String(car.x));
+});
+
+// A big road in two lines 12 m apart, drawn as one 26 m wide: which carriageway a road belongs to does not matter
+const twoLines = (...more) => buildRoadGraph([road([[-3000, 0], [500, 0], [1500, 0], [3000, 0]], {}, 'primary'), road([[3000, 12], [500, 12], [-3000, 12]], {}, 'primary'), road([[-3000, 0], [-3000, 12]], {}, 'primary'), road([[3000, 0], [3000, 12]], {}, 'primary'), ...more]);
+
+test('steered on and on to one side, the car goes over to the other carriageway, without a jump, and drives on', () => {
+  const g = twoLines(), car = createCar(g, -2500, 0, HALF); run(car, { ...idle, throttle: 1 }, 60);
+  let y = car.y, over = 0;
+  for (let i = 0; i < 90; i++) { const { out } = run(car, stick(45), 1); assert.ok(out.y >= y - 0.01 && out.y - y < 1.2, `${out.y - y} m in a frame`); y = out.y; assert.ok(Math.abs(wrap(car.heading - HALF)) < 0.4); if (!over && car.edge.pts[0][1] === 12) over = i; }
+  assert.ok(over > 0 && car.dir === -1, 'counted along the other line, against the way it is drawn'); assert.ok(Math.abs(car.y - 12 - sideRoom(car.edge)) < 0.4, `to the far edge of the whole road: ${car.y}`);
+  const x = car.x; run(car, EAST, 120); assert.ok(car.x > x + 300 && Math.abs(car.y - 12 - sideRoom(car.edge)) < 0.4, `there it stays: ${car.y}`);
+  run(car, stick(-45), 120); assert.ok(car.edge.pts[0][1] === 0 && Math.abs(car.y + sideRoom(car.edge)) < 0.4, `and all the way back: ${car.y}`);
+});
+
+test('no going over where there is water between two bridges', () => {
+  const g = twoLines(), car = createCar(g, -2500, 0, HALF), water = { blocked: ([, y]) => y > 5 && y < 7 }; run(car, { ...idle, throttle: 1 }, 60);
+  for (let i = 0; i < 90; i++) driveCar(car, stick(45), 100, DT, null, null, water);
+  assert.equal(car.edge.pts[0][1], 0); assert.ok(car.side <= sideRoom(car.edge));
+});
+
+test('a side road on the far carriageway is turned into from the near one, and a trip goes straight there', () => {
+  const side = road([[500, 12], [500, 700]]), g = twoLines(side);
+  assert.equal(g.edges.length, 6, 'the roads that are drawn stay as they are');
+  let car = createCar(g, -100, 0, HALF); run(car, { ...idle, throttle: 1 }, 90);
+  const turned = run(car, { ...idle, throttle: 1, turn: 'right' }, 240); assert.ok(Math.abs(turned.out.x - 500) < 12 && turned.out.y > 60, `by the button: ${turned.out.x}, ${turned.out.y}`);
+  car = createCar(g, -100, 0, HALF); let far = 0; const events = [];
+  for (let i = 0; i < 1500 && !events.includes('arrived'); i++) { const o = driveCar(car, { ...idle, target: [500, 400] }, 100, DT); events.push(...o.events); far = Math.max(far, o.x); }
+  assert.ok(events.includes('arrived') && far < 515 && Math.abs(car.y - 400) < 8, `not past it and back: ${far}; ${car.x}, ${car.y}`);
+  // out of the side road and onto the far line, to the left
+  car = createCar(g, 500, 500, 0); events.length = 0;
+  for (let i = 0; i < 1500 && !events.includes('arrived'); i++) events.push(...driveCar(car, { ...idle, target: [-1000, -5] }, 100, DT).events);
+  assert.ok(events.includes('arrived') && Math.abs(car.x + 1000) < 8, `${car.x}`);
+});
+
+test('a turn is not wasted on a crossing with no road behind it', () => {
+  const g = twoLines(road([[500, 12], [500, 700]]), road([[1500, 0], [1500, -700]])), car = createCar(g, 100, 12, HALF); run(car, { ...idle, throttle: 1 }, 30);
+  const { out } = run(car, { ...idle, throttle: 1, turn: 'left' }, 700); assert.ok(Math.abs(out.x - 1500) < 12 && out.y < -60, `the next left turn is the one at 1500: ${out.x}, ${out.y}`);
+});
+
+test('a trip to a place beside the other carriageway stops abreast of it', () => {
+  const g = twoLines(), car = createCar(g, -2500, 0, HALF); let far = -9999; const events = [];
+  for (let i = 0; i < 2500 && !events.includes('arrived'); i++) { const o = driveCar(car, { ...idle, target: [0, 80] }, 100, DT); events.push(...o.events); far = Math.max(far, o.x); }
+  assert.ok(events.includes('arrived') && Math.abs(car.x) < 8 && far < 8, `${car.x}, at most ${far}`);
+});
+
+test('a side road that is joined to both carriageways already gets no second crossing', () => {
+  const both = twoLines(road([[500, 700], [500, 12], [500, 0]])); let over = 0;
+  for (const n of both.nodes.values()) over += n.links.filter((l) => l.e.over).length;
+  assert.equal(over, 0);
 });

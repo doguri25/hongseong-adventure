@@ -278,6 +278,7 @@ async function boot() {
   await step('물길을 살피는 중');
   const waterGuard = new Waters(features);
   const waterY = waterSurface(waterGuard, lakeLevels), spans = waterGuard.spans = new Spans(features, waterY, (x, y) => field.renderY(x, y), (x, y) => waterGuard._wide([x, y]));
+  navigator.join(graph.across(), (p, q) => !waterGuard.clip(p, q).blocked);   // routes cross from one carriageway to the other
   const footing = spans.footing(field);   // what one stands on: the ground, or a bridge over it
   const services = { field: footing, navigator, water: waterGuard, waterY, graph, collider, bounds: MOVE_BOUNDS };
 
