@@ -13,6 +13,9 @@ test('josa picks 와/과, 을/를 and 로/으로 from the last syllable', () => 
   assert.equal(josa('홍성초등학교', 'obj'), '를');
   assert.equal(josa('홍성역', 'obj'), '을');
   assert.equal(josa('마을', 'obj'), '을');          // ㄹ is a final consonant here
+  assert.deepEqual([...'0123456789'].map((n) => josa('놀이터 ' + n, 'obj')).join(''), '을을를을를를을을을를');   // as they are read: 영 일 이 삼 …
+  assert.deepEqual([...'0123456789'].map((n) => josa('놀이터 ' + n, 'to')), ['으로', '로', '로', '으로', '로', '로', '으로', '로', '로', '로']);
+  assert.equal(josa('홍성전통시장(상설)', 'obj'), '을');   // the bracket itself is not read
 });
 
 test('hudLayoutKey follows the 2D mobileLayout rule (mobile: width <= 820 or height <= 600)', async () => {

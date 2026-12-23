@@ -1,21 +1,23 @@
 // Road graph for the car (pure, game frame: x east, y south, metres).
 // Ways are split at shared vertices into edges; edges carry cumulative lengths and a one-way flag.
 import { ROAD_WIDTH } from './roads.js';
+import { PointIds } from './points.js';
 
 const SKIP = new Set(['path', 'footway', 'cycleway', 'steps', 'pedestrian']);
+const LONE = 1000;   // m of road
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 export function buildRoadGraph(features) {
   const ways = features.filter(f => f.kind === 'road' && ROAD_WIDTH[f.tags.highway] && !SKIP.has(f.tags.highway) && f.points.length > 1);
-  const key = p => Math.round(p[0] * 2) * 1000000 + Math.round(p[1] * 2);
-  const uses = new Map();
-  for (const f of ways) f.points.forEach((p, i) => { const k = key(p); uses.set(k, (uses.get(k) || 0) + (i === 0 || i === f.points.length - 1 ? 2 : 1)); });
+  const most = ways.reduce((n, f) => n + f.points.length, 0), ids = new PointIds(most, 2), key = p => ids.of(p);   // points within half a metre are one
+  const uses = new Int32Array(most);   // by key: more than 1 where ways meet or end
+  for (const f of ways) for (let i = 0, last = f.points.length - 1; i <= last; i++) uses[key(f.points[i])] += i === 0 || i === last ? 2 : 1;
   const edges = [], nodes = new Map();
   const node = p => { const k = key(p); if (!nodes.has(k)) nodes.set(k, { key: k, x: p[0], y: p[1], links: [] }); return nodes.get(k); };
   for (const f of ways) {
     let start = 0;
     for (let i = 1; i < f.points.length; i++) {
-      if (i !== f.points.length - 1 && !(uses.get(key(f.points[i])) > 1)) continue;
+      if (i !== f.points.length - 1 && !(uses[key(f.points[i])] > 1)) continue;
       const pts = f.points.slice(start, i + 1), L = [0];
       for (let k = 1; k < pts.length; k++) L.push(L[k - 1] + Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]));
       if (L.at(-1) > 0.5) {
@@ -26,12 +28,23 @@ export function buildRoadGraph(features) {
       start = i;
     }
   }
-  const C = 60, grid = new Map(), gk = (i, j) => i * 100000 + j;
-  for (const e of edges) for (let k = 1; k < e.pts.length; k++) {
+  // The roads fall into pieces. A small one (a station's own loop, a yard) is a trap for a car: it is drawn and lit, but
+  // no car is put on it or sent to it.
+  const pieces = [], lone = new Set();
+  for (const n of nodes.values()) {
+    if (n.part !== undefined) continue;
+    const stack = [n], part = []; let m = 0; n.part = n.key;
+    while (stack.length) for (const l of stack.pop().links) { if (l.end === 0) { part.push(l.e); m += l.e.len; } const o = l.end === 0 ? l.e.b : l.e.a; if (o.part === undefined) { o.part = n.key; stack.push(o); } }
+    pieces.push({ m, part });
+  }
+  pieces.sort((a, b) => b.m - a.m).slice(1).forEach(({ m, part }) => { if (m < LONE) for (const e of part) lone.add(e); });
+  const C = 60, grid = new Map(),   // cell -> [edge, its stretch, edge, its stretch, ...]
+    gk = (i, j) => i * 100000 + j;
+  for (const e of edges) if (!lone.has(e)) for (let k = 1; k < e.pts.length; k++) {
     const a = e.pts[k - 1], b = e.pts[k];
     for (let i = Math.floor(Math.min(a[0], b[0]) / C); i <= Math.floor(Math.max(a[0], b[0]) / C); i++)
       for (let j = Math.floor(Math.min(a[1], b[1]) / C); j <= Math.floor(Math.max(a[1], b[1]) / C); j++) {
-        const q = gk(i, j); if (!grid.has(q)) grid.set(q, []); grid.get(q).push([e, k]);
+        const q = gk(i, j), l = grid.get(q); if (l) l.push(e.id, k); else grid.set(q, [e.id, k]);
       }
   }
   function at(e, s) {
@@ -51,12 +64,15 @@ export function buildRoadGraph(features) {
     const dx = q[0] - p[0], dy = q[1] - p[1], n = Math.hypot(dx, dy) || 1;
     return [dx / n, dy / n];
   }
-  function nearest(x, y, maxR = 200) {
+  // part: only on roads joined to this one (an edge's a.part)
+  function nearest(x, y, maxR = 200, part) {
     const i0 = Math.floor(x / C), j0 = Math.floor(y / C); let best = null;
     for (let ring = 0; ring * C <= maxR + C; ring++) {
       for (let i = i0 - ring; i <= i0 + ring; i++) for (let j = j0 - ring; j <= j0 + ring; j++) {
         if (Math.max(Math.abs(i - i0), Math.abs(j - j0)) !== ring) continue;
-        for (const [e, k] of grid.get(gk(i, j)) || []) {
+        const cell = grid.get(gk(i, j)); if (!cell) continue;
+        for (let m = 0; m < cell.length; m += 2) {
+          const e = edges[cell[m]], k = cell[m + 1]; if (part !== undefined && e.a.part !== part) continue;
           const a = e.pts[k - 1], b = e.pts[k], dx = b[0] - a[0], dy = b[1] - a[1], l = dx * dx + dy * dy;
           const t = l ? clamp(((x - a[0]) * dx + (y - a[1]) * dy) / l, 0, 1) : 0;
           const d = Math.hypot(x - a[0] - dx * t, y - a[1] - dy * t);

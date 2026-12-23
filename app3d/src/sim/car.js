@@ -87,7 +87,7 @@ export function driveCar(car, input, speedMax, dt, bounds, collider = null) {
     const t = input.target;
     if (!car.goalTarget || car.goalTarget[0] !== t[0] || car.goalTarget[1] !== t[1]) {
       car.goalTarget = [t[0], t[1]];
-      const goal = G.nearest(t[0], t[1], 500), plan = goal && G.route(car, goal, t[0], t[1]);
+      const goal = G.nearest(t[0], t[1], 500, car.edge.a.part), plan = goal && G.route(car, goal, t[0], t[1]);
       if (!plan) events.push('no-route');
       else { car.goal = goal; car.route = plan.edges; car.intent = null; if (plan.turn) { turnRound(); car.speed = 0; } }
     }

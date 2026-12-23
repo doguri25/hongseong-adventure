@@ -8,7 +8,7 @@ import { ridesLine } from '../class/rides.js';
 import { openRoom } from '../net/room.js';
 import { loadScores, liveRows, rankOf, scoreId } from '../net/scores.js';
 
-const $ = (id) => document.getElementById(id), HERE = 20000, POLL = 10000;   // ms without a report before someone counts as gone; ms between readings of the saved results
+const $ = (id) => document.getElementById(id), HERE = 20000, POLL = 10000, REST = 120000;   // ms without a report before someone counts as gone; ms between looks for new results, and between readings with none expected
 const LOST = '신호를 보내지 못했습니다. 인터넷 연결을 확인해 주세요.';
 const pick = { r: [], g: ['m'], min: ['15'], x: EXTRAS.map((e) => e[0]) };   // r: no 읍·면 picked is the whole county
 
@@ -42,7 +42,7 @@ function draw() {
 }
 
 // ---- the room
-let room = '', live = null, paused = false, shown = '', cache = {}, rows = [], rowsOk = true, heard = {}, redraw = 0, timer = 0, openedAt = 0;
+let room = '', live = null, paused = false, shown = '', cache = {}, rows = [], rowsOk = true, heard = {}, redraw = 0, timer = 0, openedAt = 0, listed = '';
 const seen = new Map();
 const cacheKey = () => 'hongseong-live-' + room;
 
@@ -55,7 +55,7 @@ function show(search, code, fresh = false) {   // the QR and everything beside i
   $('copy').disabled = false;
   history[fresh ? 'pushState' : 'replaceState'](null, '', `#${code}.${encodeURIComponent(search)}`);   // Back goes to the room before
   refill($('area'), ...link.regs.map((n) => el('option', {}, n)));
-  live?.close(); seen.clear(); heard = {}; rows = []; rowsOk = true; paused = false; shown = '';
+  live?.close(); seen.clear(); heard = {}; rows = []; rowsOk = true; readAt = -1e12; listed = ''; paused = false; shown = '';
   try { cache = JSON.parse(localStorage.getItem(cacheKey())) || {}; } catch { cache = {}; }
   const mine = live = openRoom(code); openedAt = Date.now();
   mine.on((d) => {
@@ -96,9 +96,13 @@ function keep() {
   }
   if (changed) try { localStorage.setItem(cacheKey(), JSON.stringify(cache)); } catch { /* blocked: only while the page is open */ }
 }
+// The database counts every result read: they are read when someone has finished whose result is not here yet, and else only now and then
+let readAt = -1e12, askedFor = '';
 async function read() {
   if (!room || document.hidden) return;
-  const code = room;
+  const code = room, known = new Set(rows.map((r) => r.id)), due = Object.entries({ ...cache, ...heard.p }).filter(([id, o]) => o?.fin && !known.has(scoreId(id))).map(([id]) => id).sort().join();
+  if (rowsOk && Date.now() - readAt < (due && due !== askedFor ? 0 : due ? 3 * POLL : REST)) return;
+  readAt = Date.now(); askedFor = due;
   try { const r = await loadScores(code); if (code !== room) return; rows = r; rowsOk = true; } catch { if (code !== room) return; rowsOk = false; }
   ranking();
 }
@@ -108,7 +112,9 @@ function ranking() {
   $('st').textContent = all.length
     ? `${all.length}팀 · 탐방 중 ${all.length - done - gone}팀, 마친 팀 ${done}팀${gone ? `, 나간 팀 ${gone}팀` : ''}. 점수는 바뀔 때마다 바로 반영됩니다.${rowsOk ? '' : ' (저장된 기록은 불러오지 못해 접속 중인 태블릿 점수만 보입니다.)'}`
     : '아직 참여한 팀이 없습니다. 학생이 들어오면 바로 나타납니다.';
-  const rank = rankOf(all);
+  const rank = rankOf(all), key = JSON.stringify(all.map((r, i) => [rank[i], r.name, r.score, r.live, r.time, left(r)]));
+  if (key === listed) return;
+  listed = key;
   refill($('rank'), ...all.map((r, i) => el('li', {}, el('em', { dataset: { rank: String(rank[i]) } }, String(rank[i])), el('span', {}, r.name), el('b', {}, r.score + '점'), el('small', {}, left(r) ? '나감' : r.live ? '탐방 중' : clock(r.time)))));
 }
 setInterval(() => { people(); if (live) ranking(); }, 5000);

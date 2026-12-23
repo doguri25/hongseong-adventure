@@ -45,9 +45,9 @@ const IMAGES = {
   'assets/specialty-generic-illustration.webp': new URL('#game/assets/specialty-generic-illustration.webp', import.meta.url).href,
   'assets/forest-generic-illustration.webp': new URL('#game/assets/forest-generic-illustration.webp', import.meta.url).href,
   'assets/cafe-generic-illustration.webp': new URL('#game/assets/cafe-generic-illustration.webp', import.meta.url).href,
-  'assets/transit-story.png': new URL('#game/assets/transit-story.png', import.meta.url).href,
-  'assets/swimming-story.png': new URL('#game/assets/swimming-story.png', import.meta.url).href,
-  'assets/playground-story.png': new URL('#game/assets/playground-story.png', import.meta.url).href,
+  'assets/transit-story.png': new URL('../assets/transit-story.webp', import.meta.url).href,
+  'assets/swimming-story.png': new URL('../assets/swimming-story.webp', import.meta.url).href,
+  'assets/playground-story.png': new URL('../assets/playground-story.webp', import.meta.url).href,
 };
 const GUIDE = new URL('#game/assets/guide.webp', import.meta.url).href;   // 길잡이 다정 선생님 (2D teacher-stage)
 const QUIET_SOUND = { play() {} }, QUIET_NARRATOR = { speak() {}, cancel() {} };

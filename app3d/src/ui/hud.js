@@ -16,9 +16,11 @@ const FERRY_LABEL = { out: '배 타고 죽도로', back: '죽도에서 돌아가
 export const HUD_KEY = 'hongseong-hud-v1';
 const PREF_KEYS = ['portrait', 'landscape', 'desktop'];
 
-// Korean particle after a name: with(와/과), obj(을/를) or toward(로/으로), chosen by the last syllable's final consonant.
+// Korean particle after a name: with(와/과), obj(을/를) or toward(로/으로), chosen by the last syllable's final consonant (a
+// digit's as it is read: 영 일 이 삼 사 오 육 칠 팔 구). Closing brackets are not read.
+const DIGIT = [21, 8, 0, 16, 0, 0, 1, 8, 8, 0];
 export function josa(name, kind) {
-  const c = String(name).trim().slice(-1).charCodeAt(0) - 0xac00, fin = c >= 0 && c <= 11171 ? c % 28 : 0;
+  const last = String(name).replace(/[\s)\]」』”’'"]+$/, '').slice(-1), c = last.charCodeAt(0) - 0xac00, fin = c >= 0 && c <= 11171 ? c % 28 : DIGIT[last] ?? 0;
   if (kind === 'with') return fin ? '과' : '와';
   if (kind === 'obj') return fin ? '을' : '를';
   return fin && fin !== 8 ? '으로' : '로';   // 8 = ㄹ: '로' (마을로)

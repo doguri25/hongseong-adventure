@@ -20,6 +20,8 @@ export const AT_ACCESS = 2;
 /** A trip to the pier for the ferry that ends away from it, or is stopped by a dialog on the way (3D: no 2D line). */
 export const FERRY_STOPPED = '배 타러 가는 길을 멈췄어요. 남당항에서 ‘배 타고 죽도로’를 눌러요.';
 /** A flight to a place ends over it: arrivals never fire in the air (3D: the 2D plane walks on the map). */
+/** A car's trip to a place far from any car road. */
+export const walkHint = (place) => `${place.name}까지는 찻길이 없어요. 여기서부터는 걸어가요.`;
 export const landHint = (place) => `${place.name} 위에 왔어요. ‘탈것’에서 걷기를 고르면 내려서 탐방할 수 있어요.`;
 
 export function createTravel() { return { target: null, place: null, access: null, ferry: false }; }
@@ -30,7 +32,7 @@ export function createTravel() { return { target: null, place: null, access: nul
  */
 export function startTrip(t, point, { place = null, ferry = false } = {}, player = null) {
   t.target = [point[0], point[1]]; t.place = place; t.access = null; t.ferry = !!ferry;
-  if (player) { player.route = null; player.routeKey = null; player.routeAccess = null; if (player.car) { player.car.goal = null; player.car.route = null; } }
+  if (player) { player.route = null; player.routeKey = null; player.routeAccess = null; if (player.car) { player.car.goal = null; player.car.route = null; player.car.goalTarget = null; } }
 }
 
 /** End the trip (arrived, stopped, replaced) and, with the player, its road route: -> what it was ({place, access, ferry}). */
@@ -67,13 +69,14 @@ export function tripEnded(t, p, events = []) {
  *   at          the explorer's [x, y]
  *   access      the road route's access point once the walk's route is planned (player.routeAccess), else null
  *   flying      in the air (arrivals never fire there)
+ *   driving     in a car: where it stops, the point of the car roads nearest the place, is its way in
  *   reach(place) -> bool   the place can be visited from here (main.js reachable: 2D canVisit, car reach, wall contact)
  *   nearPier    standing near 남당항's pier (the ferry dialog can open)
  * -> {open: the place to open as a physical arrival ([] or [place]), pass: the places passed (they sparkle, 탐방 lights
  *     up), hold: hold the places in reach before (a route-end visit, 2D openPlace), ferry: open the ferry dialog, note:
  *     a toast or null, ended: the trip is over (tidy the route)}
  */
-export function tripStep(t, { entered = [], ended = false, at = [0, 0], access = null, flying = false, reach = () => false, nearPier = false } = {}) {
+export function tripStep(t, { entered = [], ended = false, at = [0, 0], access = null, flying = false, driving = false, reach = () => false, nearPier = false } = {}) {
   const out = { open: [], pass: entered, hold: false, ferry: false, note: null, ended: false };
   if (!t.target) return out;
   if (access && t.place) t.access = [access[0], access[1]];
@@ -87,10 +90,11 @@ export function tripStep(t, { entered = [], ended = false, at = [0, 0], access =
     const hit = entered.find((p) => p.id === t.place.id);
     if (hit) { endTrip(t); out.open = [hit]; out.pass = entered.filter((p) => p !== hit); out.ended = true; return out; }
     if (!ended) return out;
-    const { place, access: a } = endTrip(t);
+    const off = Math.hypot(t.target[0] - at[0], t.target[1] - at[1]), { place, access: a } = endTrip(t);
     out.ended = true;
     if (flying) out.note = landHint(place);
-    else if (reach(place) || (a && Math.hypot(at[0] - a[0], at[1] - a[1]) < AT_ACCESS)) { out.open = [place]; out.hold = true; }
+    else if (reach(place) || (driving && off <= PLACE_ACCESS) || (a && Math.hypot(at[0] - a[0], at[1] - a[1]) < AT_ACCESS)) { out.open = [place]; out.hold = true; }
+    else if (driving) out.note = walkHint(place);
     return out;
   }
   if (ended) { endTrip(t); out.ended = true; }

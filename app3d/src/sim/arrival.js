@@ -6,7 +6,7 @@ export const CAR_REACH = 110;
 export const CAR_REARM = 80;          // extra metres beyond the reach before a place re-arms for a car
 export const CONTACT = 60;            // collider.distance(ring) + 10 <= 60 counts as touching the building
 export const CONTACT_REARM = 20;      // leave contact range by 20 m to re-arm
-const PAD = 10;
+const PAD = 10, SPAN = 500;           // m: a building's wall is never so far from its place's point
 
 const isCar = (m) => m === 'car' || m === 'supercar';
 const isGround = (m) => m === 'walk' || m === 'bike' || isCar(m);
@@ -46,7 +46,7 @@ export function arrivals(places, from, to, held, mode, collider) {
   }
   // building contact (all ground modes)
   for (const p of places) {
-    if (!p.ring || entered.includes(p) || held.has(p.id)) continue;
+    if (!p.ring || held.has(p.id) || Math.abs(p.point[0] - to[0]) > SPAN || Math.abs(p.point[1] - to[1]) > SPAN || entered.includes(p)) continue;
     if (contactOf(p, to[0], to[1], collider) <= CONTACT) { held.add(p.id); entered.push(p); }
   }
   return entered.sort((a, b) => distance(to, a.point) - distance(to, b.point));

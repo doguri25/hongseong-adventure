@@ -45,7 +45,10 @@ export function createClassPanels(doc, ctx) {
     dots.forEach((b, i) => { if (COLORS[i][0] !== null) b.style.setProperty('--c', '#' + COLORS[i][0].toString(16).padStart(6, '0')); });
     const go = button('이름을 적어 주세요', { id: 'join-go', primary: true, onClick: enter }), who = el('p', { className: 'note', id: 'join-who', role: 'status' });
     d.tag.textContent = link.title; d.title.textContent = '우리 반 탐험대 들어가기'; d.blurb.textContent = `${link.area} · ${link.mins}분`;
-    d.body.append(P('진짜 이름 대신 모둠 이름이나 별명을 적고, 캐릭터를 골라요.'), name,
+    const k = ctx.kept, back = k && el('div', { className: 'cls-back' },   // this device has a game of this room: whose turn is it?
+      el('span', {}, el('b', {}, k.name), k.left ? ` 탐험이 남아 있어요. 남은 시간 ${clock(Math.ceil(k.left))}` : ` 탐험은 끝났어요.${k.score === null ? '' : ` ${k.score}점`}`),
+      button(k.left ? '이어서 하기' : '결과 보기', { id: 'join-back', primary: true, onClick: () => { back.querySelector('button').disabled = true; k.go(); } }));
+    d.body.append(...(back ? [back] : []), P(`${back ? '다른 사람 차례라면 새로 들어와요. ' : ''}진짜 이름 대신 모둠 이름이나 별명을 적고, 캐릭터를 골라요.`), name,
       el('div', { className: 'cls-chars', role: 'group', 'aria-label': '캐릭터 고르기' }, pics), el('div', { className: 'cls-colors', role: 'group', 'aria-label': '옷 색 고르기' }, dots), who);
     d.footer.append(spacer(), go);
     const clean = () => name.value.replace(/\s+/g, ' ').trim().slice(0, 6);
@@ -57,7 +60,7 @@ export function createClassPanels(doc, ctx) {
       dots.forEach((b, i) => b.setAttribute('aria-pressed', String(i === color)));
     }
     return {
-      open() { kind = Math.floor(Math.random() * 3); color = Math.floor(Math.random() * COLORS.length); go.disabled = true; draw(); d.show(matchMedia('(pointer: fine)').matches ? name : pics[kind]); },
+      open() { kind = Math.floor(Math.random() * 3); color = Math.floor(Math.random() * COLORS.length); go.disabled = true; draw(); d.show(back?.querySelector('button') || (matchMedia('(pointer: fine)').matches ? name : pics[kind])); },
       hide: () => d.hide(), get isOpen() { return d.isOpen; },
       refresh() { const n = ctx.crowd(); who.textContent = n ? `지금 친구 ${n}명이 들어와 있어요.` : ''; },
     };

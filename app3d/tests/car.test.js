@@ -179,3 +179,13 @@ test('a building beside the road keeps the car in its lane, not in the wall', ()
   for (let i = 0; i < 700 && car.x < -1400; i++) { driveCar(car, stick(45), 100, DT, null, wall); if (car.x > -1990 && car.x < -1510) worst = Math.max(worst, car.y); }
   assert.ok(car.x >= -1400 && worst < 6.1, `beside the wall at ${worst}`);
 });
+
+test('a short road cut off from all others takes no car, and a way is looked for on the roads joined to the car\'s own', () => {
+  const main = road([[-3000, 0], [3000, 0]]), yard = road([[0, 60], [100, 60]]), isle = road([[-3000, 400], [-1000, 400]]);
+  const g = buildRoadGraph([main, yard, isle]);
+  assert.equal(g.edges.length, 3, 'all three are drawn and lit');
+  assert.equal(g.nearest(50, 60, 200).edge.pts[0][1], 0, 'beside the yard: the main road'); assert.equal(g.nearest(-2000, 390, 200).edge.pts[0][1], 400, 'a long one stands for itself');
+  const car = createCar(g, -2500, 0, HALF), goal = [-2000, 390]; assert.equal(car.edge.pts[0][1], 0);
+  assert.equal(g.nearest(...goal, 500, car.edge.a.part).edge, car.edge);
+  const { events } = run(car, { ...idle, target: goal }, 30 * 60); assert.ok(events.includes('arrived'), 'it stops at the point of its own roads nearest the place'); assert.ok(Math.abs(car.x + 2000) < 30, String(car.x));
+});

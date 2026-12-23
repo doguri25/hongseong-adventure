@@ -5,9 +5,9 @@ import * as THREE from 'three';
 
 const TAU = Math.PI * 2;
 // the villagers are made of fewer faces than the player (detail < 1 while `coarser` runs)
-let detail = 1;
-const cut = (n, least) => Math.max(Math.min(n, least), Math.round(n * detail));
-export function coarser(k, make) { detail = k; try { return make(); } finally { detail = 1; } }
+let detail = 1, floor = 1;   // floor: how far below its own least a part may go (the friends of a class, a crowd)
+const cut = (n, least) => Math.max(Math.min(n, Math.max(4, Math.round(least * floor))), Math.round(n * detail));
+export function coarser(k, make, least = 1) { detail = k; floor = least; try { return make(); } finally { detail = floor = 1; } }
 const v3 = (a) => (a.isVector3 ? a : new THREE.Vector3(a[0], a[1], a[2]));
 
 function fromGrid(rows, cols, point, wrap, poles = [false, false]) {

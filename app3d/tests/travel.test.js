@@ -6,7 +6,7 @@ import { buildRoadGraph } from '../src/sim/roadgraph.js';
 import { WaterGuard } from '#game/water.js';
 import { RoadNavigator } from '#game/navigation.js';
 import { createPlayer, stepPlayer, speedMax } from '../src/sim/player.js';
-import { createTravel, startTrip, endTrip, accessLimit, tripStep, tripEnded, tripToast, landHint, FERRY_STOPPED, AT_ACCESS } from '../src/game/travel.js';
+import { createTravel, startTrip, endTrip, accessLimit, tripStep, tripEnded, tripToast, landHint, walkHint, FERRY_STOPPED, AT_ACCESS } from '../src/game/travel.js';
 
 const place = (id, x, y, name = '장소' + id) => ({ id, name, point: [x, y] });
 const school = place('school', 1000, 1000, '홍성초등학교');
@@ -28,9 +28,9 @@ test('a trip remembers its target, its place and its kind; ending it drops every
   assert.deepEqual(t, { target: null, place: null, access: null, ferry: false });
   assert.deepEqual(endTrip(t), { place: null, access: null, ferry: false }, 'nothing to end');
   // with the player: a new trip plans afresh (the old access point and a car's route go); the end drops the road route
-  const player = { route: [[1, 1]], routeKey: '1,1', routeAccess: [1, 1], car: { goal: {}, route: [1] } };
+  const player = { route: [[1, 1]], routeKey: '1,1', routeAccess: [1, 1], car: { goal: {}, route: [1], goalTarget: [7, 7] } };
   startTrip(t, [7, 7], {}, player);
-  assert.deepEqual([player.routeAccess, player.car.goal, player.car.route], [null, null, null]);
+  assert.deepEqual([player.routeAccess, player.car.goal, player.car.route, player.car.goalTarget], [null, null, null, null], 'the same place pressed again is looked for again');
   endTrip(t, player);
   assert.deepEqual([player.route, player.routeKey, player.routeAccess], [null, null, null]);
 });
@@ -175,6 +175,13 @@ const roadWorld = () => {
     collider: createCollider([]), graph: buildRoadGraph(features), water: new WaterGuard(features), navigator: new RoadNavigator(features),
   };
 };
+
+test('a car stops where the car roads end: within 350 m that is the place\'s way in, farther off the walk is named', () => {
+  const by = (dist, driving) => { const t = createTravel(); startTrip(t, school.point, { place: school }); return tripStep(t, { ended: true, at: [1000 - dist, 1000], driving }); };
+  assert.deepEqual(by(300, true).open, [school]); assert.equal(by(300, true).hold, true); assert.equal(by(300, true).note, null);
+  assert.deepEqual(by(400, true).open, []); assert.equal(by(400, true).note, walkHint(school));
+  assert.deepEqual(by(300, false).open, [], 'on foot the access point counts, as before');
+});
 
 // phase 2a final review: a second 길 안내 press for the same place kept the old route (same routeKey), so it never replanned
 test('a repeated guided press for the same place replans and still opens the place at the route end', () => {

@@ -13,7 +13,7 @@ export const ROAD_WIDTH = Object.fromEntries(Object.entries(REAL).map(([k, w]) =
 // all: also the farm lanes and footpaths, the streams and the railway, as wide as the ground shows them
 const LINES = { river: 20, canal: 10, stream: 10, drain: 7.5, ditch: 7.5, rail: 7 };
 export function roadClearance(features, { all = false } = {}) {
-  const C = 60, grid = new Map(), key = (i, j) => i * 100000 + j;
+  const C = 60, grid = new Map(), key = (i, j) => i * 100000 + j, seg = [];   // seg: x, y, x, y, half the width; grid: cell -> where in seg its stretches begin
   for (const f of features) {
     const road = f.kind === 'road';
     if (!road && !all) continue;
@@ -21,26 +21,35 @@ export function roadClearance(features, { all = false } = {}) {
     if (!hw || (!all && SKIP.has(f.tags.highway))) continue;
     const p = f.points;
     for (let k = 1; k < p.length; k++) {
-      const a = p[k - 1], b = p[k], s = [a[0], a[1], b[0], b[1], hw / 2];
+      const a = p[k - 1], b = p[k], at = seg.length;
+      seg.push(a[0], a[1], b[0], b[1], hw / 2);
       const i0 = Math.floor(Math.min(a[0], b[0]) / C), i1 = Math.floor(Math.max(a[0], b[0]) / C);
       const j0 = Math.floor(Math.min(a[1], b[1]) / C), j1 = Math.floor(Math.max(a[1], b[1]) / C);
       for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
-        const kk = key(i, j);
-        if (!grid.has(kk)) grid.set(kk, []);
-        grid.get(kk).push(s);
+        const kk = key(i, j), l = grid.get(kk);
+        if (l) l.push(at); else grid.set(kk, [at]);
       }
     }
   }
+  // the stretches in a cell and the eight round it, each once. Whoever asks goes over the land spot by spot, so the last
+  // few cells asked about are kept
+  const KEPT = 256, keys = new Float64Array(KEPT).fill(NaN), kept = new Array(KEPT);
+  const around = (i, j) => {
+    const k = key(i, j), slot = (i * 31 + j) & (KEPT - 1);
+    if (keys[slot] === k) return kept[slot];
+    const out = new Set();
+    for (let ii = i - 1; ii <= i + 1; ii++) for (let jj = j - 1; jj <= j + 1; jj++) { const l = grid.get(key(ii, jj)); if (l) for (const at of l) out.add(at); }
+    keys[slot] = k;
+    return kept[slot] = [...out];
+  };
   return {
     clearance(x, y) {
       let best = 1e9;
-      const i = Math.floor(x / C), j = Math.floor(y / C);
-      for (let ii = i - 1; ii <= i + 1; ii++) for (let jj = j - 1; jj <= j + 1; jj++)
-        for (const s of grid.get(key(ii, jj)) || []) {
-          const dx = s[2] - s[0], dy = s[3] - s[1], l = dx * dx + dy * dy;
-          const t = l ? Math.max(0, Math.min(1, ((x - s[0]) * dx + (y - s[1]) * dy) / l)) : 0;
-          best = Math.min(best, Math.hypot(x - s[0] - dx * t, y - s[1] - dy * t) - s[4]);
-        }
+      for (const at of around(Math.floor(x / C), Math.floor(y / C))) {
+        const ax = seg[at], ay = seg[at + 1], dx = seg[at + 2] - ax, dy = seg[at + 3] - ay, l = dx * dx + dy * dy;
+        const t = l ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l)) : 0, ex = x - ax - dx * t, ey = y - ay - dy * t;
+        const d = Math.sqrt(ex * ex + ey * ey) - seg[at + 4]; if (d < best) best = d;
+      }
       return best;
     },
   };

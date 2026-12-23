@@ -134,6 +134,14 @@ test('미션: 300 for each finished, 20 a place; the game ends when every missio
   g.E.settle(); assert.equal(g.E.st.over, true); assert.deepEqual(g.out.at(-1), ['over', { why: 'all' }]);
 });
 
+test('미션: only a place that brings the mission on is shown the way to', () => {
+  const { E } = engine({ modes: 'm', regs: AREAS }), m = E.missions.find((x) => x.areas), [a] = E.play, same = E.play.find((p) => p !== a && areaOf(p) === areaOf(a)), other = E.play.find((p) => areaOf(p) !== areaOf(a));
+  assert.ok(m, 'one mission counts 읍·면'); assert.equal(E.helps(m, a), true);
+  E.st.got.push(a); assert.deepEqual([a, same, other].map((p) => E.helps(m, p)), [false, false, true]);
+  // following the card, place after place, finishes every mission
+  for (const x of E.missions) for (let i = 0; !E.done(x); i++) { const p = E.play.find((q) => E.helps(x, q)), was = E.progress(x); assert.ok(p && i < 20, x.text); E.st.got.push(p); assert.equal(E.progress(x), was + 1); }
+});
+
 test('보물찾기: the clue moves on, a hint costs 60, another place is told so, a wrong answer keeps the treasure for later', () => {
   const g = engine({ modes: 'h', extras: ['w'] }); g.start();
   const hunt = g.E.hunt, other = g.E.play.find((p) => !hunt.includes(p));
@@ -219,6 +227,20 @@ test('a flag won while the network was away is planted once it is back, and neve
   assert.deepEqual([g.E.score(), g.E.st.flags, g.E.held(), g.puts.length], [500, 2, 2, puts]); assert.match(g.said().at(-1), /다른 친구가 먼저/); assert.equal(g.E.offer(c).ok, true, 'and it can be taken with another question');
 });
 
+test('a flag waiting for the network outlives a reload; a server that is busy does not lose it, one that refuses does', async () => {
+  let status = 500; const answer = (p) => (p.startsWith('flags/') && status ? { ok: false, status, json: async () => null } : ok), g = engine({ modes: 't', extras: ['f'], answer }); g.start();
+  const [a, b] = g.E.play; g.E.answer(a, true); await tick(); assert.match(g.said().at(-1), /연결되면 바로 꽂아요/);
+  const h = engine({ modes: 't', extras: ['f'], answer }); h.E.restore(JSON.parse(JSON.stringify(g.E.snapshot()))); h.start();
+  status = 0; h.go(3); h.E.heard({}); await tick(); assert.deepEqual([h.E.score(), h.E.st.flags, h.puts.at(-1)[0]], [200, 1, 'flags/' + a.index]);
+  status = 401; h.E.answer(b, true); await tick(); assert.match(h.said().at(-1), /다른 친구가 먼저/); assert.equal(h.E.st.flags, 1);
+});
+
+test('the review pays in full, also to someone whose wrong answers cost more than they had', () => {
+  const g = engine({ modes: 'z', extras: ['w', 'r'], mins: 5 }); g.start(); const [a, b] = g.E.play;
+  g.E.answer(a, false); g.go(300 - 200); g.E.answer(b, true); g.go(201); assert.equal(g.E.st.over, true);
+  const before = g.E.score(); assert.equal(g.E.close(1, 1), before + POINTS.review);
+});
+
 test('the result outlives a closed tablet: the end, the review so far and the score come back', async () => {
   const g = engine({ modes: 't', extras: ['r'], mins: 5 }); g.start(); for (const p of g.E.play.slice(0, 3)) g.E.answer(p, true);
   g.go(301); assert.equal(g.E.st.over, true); g.E.reviewed(1, 3);
@@ -265,6 +287,16 @@ test('돌발 미션: from 1:30 of every third minute; whoever arrives earns thre
   assert.equal(g.E.answer(b, true).gain, 300); await tick(); assert.equal(g.E.score(), 850, 'the flag too'); assert.equal(g.E.pick('광천김'), 30);
   g.go(BOOST_TIME); assert.equal(g.E.boostLeft(), 0); assert.equal(g.E.pick('광천김'), 10); g.go(RUSH_TIME); assert.equal(g.E.surprise()?.n, 1, 'the next one');
   g.go(TIME); assert.equal(g.E.surprise(), null); g.go(CYCLE - TIME); assert.equal(g.E.surprise().n, 2);
+});
+
+test('돌발 미션: one that is up, or comes up, while the class is stopped waits as well', () => {
+  const g = engine({ modes: 't', extras: ['e'], mins: 30 }); g.E.setClock({ skew: 0, t0: room0 }); g.start(); g.go(FIRST + 20);
+  const left = () => { const m = g.E.surprise(); return m && [m.n, Math.round(m.left)]; };
+  assert.deepEqual(left(), [0, RUSH_TIME - 20]); g.E.heard({ ctl: { pause: true } }); g.go(300); assert.deepEqual(left(), [0, RUSH_TIME - 20]);
+  g.E.heard({ ctl: { pause: false } }); g.go(30); assert.deepEqual(left(), [0, RUSH_TIME - 50]); assert.equal(g.E.arrive(), true, 'whoever was on the way still gets there');
+  g.go(RUSH_TIME); assert.notEqual(left()?.[0], 0);
+  const h = engine({ modes: 't', extras: ['e'], mins: 30 }); h.E.setClock({ skew: 0, t0: room0 }); h.start(); h.go(FIRST - 10); h.E.heard({ ctl: { pause: true } }); h.go(15); assert.equal(Math.round(h.E.surprise().left), RUSH_TIME - 5);
+  h.go(400); h.E.heard({ ctl: { pause: false } }); h.go(1); assert.deepEqual([h.E.surprise().n, Math.round(h.E.surprise().left)], [0, RUSH_TIME - 6]);
 });
 
 test('돌발 미션: each kind raises what it names and nothing else, and two never multiply', async () => {

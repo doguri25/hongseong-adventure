@@ -20,7 +20,19 @@ const TAU = Math.PI * 2, damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k 
 const NEAR = { walk: 1500, bike: 1500, car: 2600, supercar: 2600, boat: 3500, slowplane: 6000, plane: 7000 };   // m from the camera a friend is drawn
 const TALL = { walk: 25, bike: 28, car: 22, supercar: 20, boat: 24, slowplane: 24, plane: 34 };   // m: where the name goes
 export const FEW = { high: [24, 10, 8], medium: [16, 7, 4], low: [9, 4, 2] };   // the nearest figures and vehicles drawn, and how many in full, by geometry budget
-const COARSE = 0.55;
+const COARSE = 0.4, LEAST = 0.66;   // sculpt.js coarser
+
+// A class wears thirty looks but has only a few shapes: the same explorer in another colour is the same body painted
+// anew. So a shape is made once, and each look gets a geometry with the shape's own buffers and colours of its own.
+const shapes = new Map();
+function shapeOf(kind, gear, dyed) {
+  const key = `${kind}/${gear}/${dyed}`;
+  if (!shapes.has(key)) shapes.set(key, coarser(COARSE, () => LOOKS[kind].build(gear, dyed), LEAST));
+  const shape = shapes.get(key), g = new THREE.BufferGeometry();
+  for (const [name, a] of Object.entries(shape.attributes)) g.setAttribute(name, name === 'color' ? new THREE.BufferAttribute(new Float32Array(a.array.length), 3) : a);
+  g.setIndex(shape.index); g.userData = shape.userData;
+  return g;
+}
 
 // a character number -> its look; the same number, the same object (figure.js shares the geometry by the look's id)
 const looks = new Map();
@@ -28,7 +40,7 @@ export function lookOf(c) {
   const { kind, color, n } = characterOf(c);
   if (!looks.has(n)) {
     const base = LOOKS[kind], hex = COLORS[color][0], dyed = hex !== null;
-    looks.set(n, { ...base, id: `friend-${kind}-${color}`, palette: dyed ? { ...base.palette, ...outfitColors(hex, base.palette) } : base.palette, build: (gear) => coarser(COARSE, () => base.build(gear, dyed)) });
+    looks.set(n, { ...base, id: `friend-${kind}-${color}`, palette: dyed ? { ...base.palette, ...outfitColors(hex, base.palette) } : base.palette, build: (gear) => shapeOf(kind, gear, dyed) });
   }
   return looks.get(n);
 }

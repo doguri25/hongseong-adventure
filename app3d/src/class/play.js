@@ -20,23 +20,39 @@ import { ARRIVE, BOOST, BOOST_TIME, raises } from './surprise.js';
 
 const FLIES = { slowplane: 1, plane: 1 }, REACH = { walk: 30, bike: 32, car: 46, supercar: 50 }, BODY = 15, EMOTE_MS = 3500, GESTURE = ['', 'wave', 'clap', 'cheer'];
 const css = (hex) => '#' + hex.toString(16).padStart(6, '0');
+const NEXT = '-next', STORED = 'hongseong-class-v1';
+/** What this device keeps of the class game `key`: {kept: engine.js snapshot | null, asks: whether it is still theirs has to be asked, fresh: {name, ch} who comes in now | null}. */
+function recall(key) {
+  const read = (where, k = key) => { try { return JSON.parse(globalThis[where].getItem(k)); } catch { return null; } };
+  const good = (o) => (o && /^[a-z0-9]{10}$/.test(o.me) && o.name && Date.now() - o.at < (o.end ? 12 : 1) * KEEP ? o : null);
+  const next = read('sessionStorage', key + NEXT), fresh = next?.name && Date.now() - next.at < 120e3 ? next : null, tab = good(read('sessionStorage'));
+  try {
+    sessionStorage.removeItem(key + NEXT);
+    for (const k of Object.keys(localStorage)) if (k.startsWith(STORED) && !good(read('localStorage', k))) localStorage.removeItem(k);   // games of other days
+  } catch { /* blocked */ }
+  const kept = fresh ? null : tab || good(read('localStorage'));
+  return { kept, fresh, asks: !!kept && (!tab || !!kept.sent) };
+}
 
 /**
- * createClassPlay({G, link, hud, shell, notify, teleport, landed, settings, setting, budget, reduced}) -> {panels, game,
+ * createClassPlay({G, link, hud, shell, notify, teleport, retrip, landed, settings, setting, budget, reduced}) -> {panels, game,
  * begin(), arrive(place), frame(dt, t, camera), card(), refreshStats(), frozen, minimapFriends, E, …}. G: main.js's
- * running game; shell: {root, returnFocus, onClose, ctl}; teleport(x, y): put the explorer there on foot; landed(): a
+ * running game; shell: {root, returnFocus, onClose, ctl}; teleport(x, y): put the explorer there on foot; retrip(point,
+ * place, ferry): head there again; landed(): a
  * sailing ferry is given up; budget(): the geometry budget's key.
  */
-export function createClassPlay({ G, link, hud, shell, notify, teleport, landed, settings, setting, budget, reduced }) {
-  const { places, player, services, field, sound } = G, ctl = shell.ctl, KEY = 'hongseong-class-v1' + location.search;
-  const kept = (() => { try { const o = JSON.parse(sessionStorage.getItem(KEY)); return o && /^[a-z0-9]{10}$/.test(o.me) && o.name && Date.now() - o.at < (o.end ? 12 : 1) * KEEP ? o : null; } catch { return null; } })();
+export function createClassPlay({ G, link, hud, shell, notify, teleport, retrip, landed, settings, setting, budget, reduced }) {
+  const { places, player, services, field, sound } = G, ctl = shell.ctl, KEY = STORED + location.search;
+  // This explorer's game is kept while it goes on and for a while after. A page loaded again goes on by itself; a new tab
+  // (the QR read once more), and a page loaded again after the result was saved, ask first: it may be someone else's turn
+  const { kept, fresh, asks } = recall(KEY);
   const me = kept?.me || randomId(), room = openRoom(link.room), E = createEngine({ link, play: places, me, room, emit }), st = E.st;
   if (kept) E.restore(kept);
   const presence = createPresence({ room, me, seen: link.on('n') });
   const friends = new FriendLayer(G.scene, field, G.actors.vehicles, { reduced: reduced() }), things = new ClassThings(G.scene, field, { reduced: reduced() });
   const ui = createClassHud(document, { link, onEmote: emote, onGuide: (id) => { if (begun && !ctl.paused()) ctl.goTo(id); } });
-  const quizzes = new Map(), up = { state: '', busy: false };
-  let clockKnown = false, clockDue = 0, emo = 0, emoUntil = 0, settleDue = false, clueDue = false, heardDue = 0, savedAt = 0, now = 0, target = null, ranks = new Map(), rankAt = 0, loneAt = -1e9, landAt = -1e9, toldLost = false, begun = false, minimapFriends = [], minimapFlags = new Map(), saidUntil = 0, picksTaken = new Set(kept?.tp || []), boxesTaken = new Set(kept?.tb || []);
+  const quizzes = new Map(), up = { state: kept?.sent ? 'sent' : '', busy: false };
+  let clockKnown = false, clockDue = 0, emo = 0, emoUntil = 0, settleDue = false, clueDue = false, heardDue = 0, savedAt = 0, now = 0, target = null, ranks = new Map(), rankAt = 0, loneAt = -1e9, landAt = -1e9, toldLost = false, begun = false, trip = null, landing = -1, minimapFriends = [], minimapFlags = new Map(), saidUntil = 0, picksTaken = new Set(kept?.tp || []), boxesTaken = new Set(kept?.tb || []);
   let newest = null;   // the vehicle opened last
   const said = [];   // what the rules have to say, one at a time and not over a dialog: a line, or {big: [title, line], fits()} for the big notice
   const openedAt = Date.now(), chestTry = new Map(), flagSpots = new Map();
@@ -59,8 +75,13 @@ export function createClassPlay({ G, link, hud, shell, notify, teleport, landed,
     else if (kind === 'push') { report(true); if (st.over) keep(); }
     else if (kind === 'freeze') freeze(d.on);
     else if (kind === 'gather') gather(d.area);
-    else if (kind === 'pop') ctl.open('pop', d);
+    else if (kind === 'pop') interrupt('pop', d);
     else if (kind === 'over') over();
+  }
+  /** Opens a dialog nobody asked for: the way being gone is taken up again behind it. */
+  function interrupt(kind, d) {
+    const { target, place, ferry } = G.travel;
+    if (ctl.open(kind, d) && target) { trip = { target, place, ferry }; G.note = null; }
   }
   function freeze(on) {
     if (!begun) return;
@@ -80,6 +101,11 @@ export function createClassPlay({ G, link, hud, shell, notify, teleport, landed,
     landed(); teleport(...spotBeside(place.point, stand(8), ([x, y]) => !G.npcLayer.npcs.some((n) => Math.hypot(n.point[0] - x, n.point[1] - y) < 45)));   // not on top of a villager
   }
   function gather(area) { ctl.close(true); goTo(officeOf(places, area)); notify('모두 모여요!', '선생님이 불렀어요'); sound.play('discovery'); report(true); }
+  /** Someone else's turn on this device: the page is loaded anew for them, as a new explorer of the class. */
+  function anew(name, ch) {
+    try { for (const k of ['sessionStorage', 'localStorage']) globalThis[k].removeItem(KEY); sessionStorage.setItem(KEY + NEXT, JSON.stringify({ name, ch, at: Date.now() })); } catch { /* blocked: then nothing was kept either */ }
+    location.reload();
+  }
   function start(name, ch) {
     const { kind, color } = characterOf(ch), back = kept && kept.name === name ? kept : null;
     G.actors.setCharacter(kind); G.actors.setOutfit(COLORS[color][0] ?? 'default');
@@ -136,9 +162,14 @@ export function createClassPlay({ G, link, hud, shell, notify, teleport, landed,
   }
   function touch() {
     const r = REACH[player.mode], call = E.surprise(), goal = call?.kind === 'rush' && !st.rushed.has(call.n) ? call.place : null, off = goal ? Math.hypot(goal.point[0] - player.x, goal.point[1] - player.y) : Infinity;
-    if (off < ARRIVE * 2.5 && FLIES[player.mode] && now - landAt > 9000) { landAt = now; hud.toast(`${goal.name}에 왔어요. 「내리기」를 누르면 도착이에요`, 3600); }
+    if (FLIES[player.mode]) {   // landing takes its way: 내리기 pressed over the place counts, wherever the wheels touch down
+      const over = off < Math.max(ARRIVE * 2.5, player.speed * 1.2);
+      if (!player.pending) landing = -1; else if (over) landing = call.n;
+      if (over && !player.pending && now - landAt > 9000) { landAt = now; hud.toast(`${goal.name}에 왔어요. 「내리기」를 누르면 도착이에요`, 3600); }
+    }
     if (!r || G.voyage) return;
-    if (off < ARRIVE) E.arrive();
+    if (off < ARRIVE || (goal && landing === call.n)) E.arrive();
+    landing = -1;
     const x = player.x, y = player.y, close = (o, d) => { const a = o.x - x, b = o.y - y; return a * a + b * b < d * d; };
     things.boxes.forEach((b, i) => { if (b.gone || !close(b, r)) return; things.take(b); boxesTaken.add(i); G.effects.shine(b.X, b.Y, b.Z, b.gold ? '#ff5d4a' : '#ffd98a'); const v = E.openBox(b.gold); sound.play(v > 0 ? 'coin' : 'retry'); });
     things.picks.forEach((b, i) => { if (b.gone || !close(b, r)) return; things.take(b); picksTaken.add(i); E.pick(b.name); sound.play('coin'); });
@@ -174,13 +205,14 @@ export function createClassPlay({ G, link, hud, shell, notify, teleport, landed,
   }
 
   // ---- the clock (a timer, not the frames: it also runs while the page is out of sight)
-  function keep() { savedAt = performance.now(); if (!st.on && (!st.over || up.state === 'sent')) return; try { sessionStorage.setItem(KEY, JSON.stringify({ ...E.snapshot(), at2: [Math.round(player.x), Math.round(player.y)], tb: [...boxesTaken], tp: [...picksTaken] })); } catch { /* blocked: a reload starts anew */ } }
+  function keep() { savedAt = performance.now(); if (!st.on && !st.over) return; try { const v = JSON.stringify({ ...E.snapshot(), sent: up.state === 'sent', at2: [Math.round(player.x), Math.round(player.y)], tb: [...boxesTaken], tp: [...picksTaken] }); for (const s of ['sessionStorage', 'localStorage']) globalThis[s].setItem(KEY, v); } catch { /* blocked: a reload starts anew */ } }
   setInterval(() => {
     const t = performance.now();
     presence.prune(room.data.p || {});
     if (emo && t > emoUntil) { emo = 0; report(true); }
     if (!room.loaded && !toldLost && Date.now() - openedAt > 9000) { toldLost = true; if (begun) hud.toast('친구들과 연결하지 못했어요. 연결될 때까지 혼자서도 할 수 있어요', 5200, { over: true }); else toldLost = false; }
     if (!begun) { panels.join.refresh(); return; }
+    if (trip && !ctl.paused() && !E.frozen) { const { target: to, place, ferry } = trip; trip = null; if (!G.travel.target && !G.voyage) retrip(to, place, ferry); }
     if (said.length && !ctl.paused() && !E.frozen && (t > saidUntil || said.length > 3)) {
       const s = said.shift();
       if (typeof s === 'string') { hud.toast(s, 3200); saidUntil = t + 1500; } else if (s.fits()) { notify(...s.big); sound.play('discovery'); saidUntil = t + 2200; }
@@ -190,7 +222,7 @@ export function createClassPlay({ G, link, hud, shell, notify, teleport, landed,
     if (presence.joined && room.loaded && t > clockDue) { if (clockDue && !clockKnown) presence.clock().then(setClock); if (clockDue && !E.roomStart) roomStart(); clockDue = t + 15e3; }
     if (st.on) {
       if (settleDue && !ctl.paused()) { settleDue = false; E.settle(); }
-      if (st.on && clueDue && !ctl.paused() && !E.frozen) { clueDue = false; ctl.open('klass'); }
+      if (st.on && clueDue && !ctl.paused() && !E.frozen) { clueDue = false; interrupt('klass'); }
       if (st.on) E.tick({ busy: ctl.paused() || !!G.voyage });
       if (t - savedAt > 1000) keep();
     }
@@ -206,7 +238,7 @@ export function createClassPlay({ G, link, hud, shell, notify, teleport, landed,
   async function upload(again = false) {
     if (up.busy || up.state === 'sent' || (up.state === 'fail' && !again)) return;
     up.busy = true; up.state = 'sending'; report(true);
-    try { await sendScore({ id: myRow, room: link.room, mode: link.mode, name: st.name, score: st.final, time: st.time, done: Math.min(600, st.doneN) }); up.state = 'sent'; try { sessionStorage.removeItem(KEY); } catch { /* blocked */ } } catch { up.state = 'fail'; }
+    try { await sendScore({ id: myRow, room: link.room, mode: link.mode, name: st.name, score: st.final, time: st.time, done: Math.min(600, st.doneN) }); up.state = 'sent'; keep(); } catch { up.state = 'fail'; }
     up.busy = false;
     if (up.state === 'sent') panels.end.board(); else panels.end.redraw();
   }
@@ -251,7 +283,7 @@ export function createClassPlay({ G, link, hud, shell, notify, teleport, landed,
     view.heading = `남은 시간 ${clock(Math.ceil(st.left))}${E.boostLeft() ? ` · ${BOOST}배` : E.lastMinute() ? ' · 2배' : ''}`;
     const c = E.clue(), open = E.missions.filter((m) => !E.done(m)), to = (p) => (p ? { id: p.id, name: p.name } : null);
     if (c) return { ...view, title: `보물 ${c.n} / ${c.of} · 여기는 어디일까요?`, detail: c.text.length > 110 ? c.text.slice(0, 108).trim() + '…' : c.text, dots: E.hunt.map((p, i) => (st.got.includes(p) ? 'done' : i === c.n - 1 ? 'active' : '')) };
-    if (open.length) { const m = open[0], p = target = nearestOpen(m.fits, target); return { ...view, title: m.text, detail: `${E.progress(m)} / ${m.need}${p ? ` · 가까운 곳: ${p.name}` : ''}`, target: to(p), dots: E.missions.map((x) => (E.done(x) ? 'done' : x === m ? 'active' : '')) }; }
+    if (open.length) { const m = open[0], p = target = nearestOpen((q) => E.helps(m, q), target); return { ...view, title: m.text, detail: `${E.progress(m)} / ${m.need}${p ? ` · 가까운 곳: ${p.name}` : ''}`, target: to(p), dots: E.missions.map((x) => (E.done(x) ? 'done' : x === m ? 'active' : '')) }; }
     const p = target = nearestOpen(undefined, target), near = p ? `가까운 곳: ${p.name}` : '갈 수 있는 곳을 모두 다녀왔어요';
     if (E.flags.Z) { const top = E.landTop()[0]; return { ...view, title: `내 땅 ${E.lands()}개`, detail: `${top ? `1등 ${top.name} ${top.n}개 · ` : ''}${near}`, target: to(p) }; }
     return { ...view, title: '이야기를 읽고 퀴즈를 맞혀요', detail: near, target: to(p) };
@@ -262,7 +294,8 @@ export function createClassPlay({ G, link, hud, shell, notify, teleport, landed,
   }
 
   const panels = createClassPanels(document, {
-    E, link, room, crowd: () => (link.on('n') ? presence.friends.size : Object.keys(room.data.p || {}).length), ...shell, sound, thumbs: () => G.thumbs, settings, setting, frame: (n) => G.npcLayer.frame(n), onStart: start,
+    E, link, room, crowd: () => (link.on('n') ? presence.friends.size : Object.keys(room.data.p || {}).length), ...shell, sound, thumbs: () => G.thumbs, settings, setting, frame: (n) => G.npcLayer.frame(n), onStart: asks ? anew : start,
+    kept: asks ? { name: kept.name, score: kept.end?.final ?? null, left: kept.end ? 0 : kept.left, go: () => start(kept.name, kept.ch) } : null,
     onHint: () => E.askHint({ x: player.x, y: player.y }), upload, uploaded: () => up.state, board, myRow,
   });
 
@@ -290,7 +323,7 @@ export function createClassPlay({ G, link, hud, shell, notify, teleport, landed,
   return {
     E, room, presence, friends, things, panels, game, link, card, refreshStats, frame, start,
     /** The first screen: the name and the explorer, or straight on after a reload. */
-    begin() { if (kept) start(kept.name, kept.ch); else ctl.open('join'); },
+    begin() { const o = fresh || (asks ? null : kept); if (o) start(o.name, o.ch); else ctl.open('join'); },
     /** Why `mode` cannot be ridden yet, or ''. */
     locked(mode) { const s = E.rideLeft(mode); return s ? `${RIDES.find((r) => r.mode === mode).name}는 ${spell(s)} 뒤에 탈 수 있어요` : ''; },
     /** Someone reached `place` on the move: false when its dialog should not open by itself (nothing to try there now). */

@@ -98,10 +98,10 @@ const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const FLASH = { ok: '#35e08a', danger: '#ff5468' };
 const MINIMAP_IMAGE = new URL('#game/assets/map-view-county-v13.webp', import.meta.url).href;   // covers [0,W] x [0,H]
 const NO_VISIT = '장소 가까이에서 탐방할 수 있어요';
-const HINT = '왼쪽을 누른 채 끌면 움직여요. 장소 앞에서 ‘탐방’을 누르면 이야기가 열려요. 조작 방법은 설정에 있어요.';
 const SPEEDS = [0.75, 1, 1.4];
 
 const CLASS = classLink(location.search);   // {room, regs, …} behind a class link, else null
+const HINT = `왼쪽을 누른 채 끌면 움직여요. 장소 앞에서 ‘탐방’을 누르면 이야기가 열려요. 조작 방법은 ${CLASS ? '왼쪽 위 집 단추의 놀이 방법' : '설정'}에 있어요.`;
 const classCode = CLASS && Promise.all([import('./class/play.js'), import('./ui/class.css')]);
 
 // localStorage can be missing or throw (private mode, blocked site data): fall back to memory for this run
@@ -340,7 +340,7 @@ async function boot() {
   const changed = () => { refreshStats(); refreshMission(); save(); };
   const shell = { root: $('app'), returnFocus: canvas, onClose: () => ctl.close(), ctl };
   const klass = G.klass = CLASS ? (await classCode)[0].createClassPlay({
-    G, link: CLASS, hud, shell, notify, teleport, settings: settingsView, setting: applySetting, budget: () => G.qstate.props, reduced: () => reducedMotion(),
+    G, link: CLASS, hud, shell, notify, teleport, retrip: setTarget, settings: settingsView, setting: applySetting, budget: () => G.qstate.props, reduced: () => reducedMotion(),
     landed: () => { if (G.voyage) { G.voyage = null; hud.setVoyage(null); setPlayerMode(player, 'walk', services); } },
   }) : null;
   G.dialog = createPlaceDialog(document, {
@@ -544,7 +544,7 @@ function simulate(dt) {
     // the places entered (never while flying), then the trip's rule (game/travel.js): a guided trip opens its own place (on
     // the way or at the route end), the trip to the pier the ferry there; every other place is only passed
     const entered = arrivals(G.places, from, [player.x, player.y], G.held, player.mode, G.collider);
-    const step = tripStep(travel, { entered, ended: tripEnded(travel, player, res.events), at: [player.x, player.y], access: player.routeAccess, flying: isFlying(player.mode), reach: reachable, nearPier: nearPier() });
+    const step = tripStep(travel, { entered, ended: tripEnded(travel, player, res.events), at: [player.x, player.y], access: player.routeAccess, flying: isFlying(player.mode), driving: isCar(player.mode), reach: reachable, nearPier: nearPier() });
     if (step.ended) clearTarget();
     if (step.note) hud.toast(step.note, 4200); else if (step.ferry) G.ctl.open('ferry');
     if (step.pass.length) passed(step.pass[0]);
