@@ -30,6 +30,7 @@ import { roadClearance, ROAD_WIDTH } from './sim/roads.js';
 import { PlaceLayer, mappedPlaces, loadLabelFonts } from './world/places.js';
 import { NpcLayer, buildNpcs } from './world/npcs.js';
 import { Actors } from './world/actors.js';
+import { Cockpit } from './world/cockpit.js';
 import { EffectsLayer } from './world/effects.js';
 import { loadActorAssets, loadCar } from './world/actor-assets.js';
 import { createSky } from './render/sky.js';
@@ -295,6 +296,7 @@ async function boot() {
   await step('탐험가와 탈것을 준비하는 중');
   const reduced = REDUCED || state.motion === false;
   const assets = await loadActorAssets();
+  const cockpit = new Cockpit(scene);
   const actors = new Actors(scene, { character: state.character, outfit: state.equipped?.outfit, equipped: state.equipped, reduced, waterY: services.waterY });
   // the arrival sparkle (at the place layer's own spots), dust and trails: half as many on the low geometry budget
   const effects = new EffectsLayer(scene, { reduced, quality: qstate.props, places: placeLayer });
@@ -326,7 +328,7 @@ async function boot() {
   const post = { current: null };
   G = {
     audio, narrator, sound, travel: createTravel(), note: null,
-    renderer, scene, camera, shaders, sky, lighting, ground, terrain, water, buildings, collider, props, greenery, banks, placeLayer, places, npcLayer, actors, effects, minimap,
+    renderer, scene, camera, shaders, sky, lighting, ground, terrain, water, buildings, collider, props, greenery, banks, placeLayer, places, npcLayer, actors, cockpit, effects, minimap,
     field: footing, features, graph, navigator, waterGuard, spans, spanLayer, services, world, state, extra, player, cam, held, docks, byId, post,
     Q, qstate, autoKey, view: null, missionPoint: null, turn: null, voyage: null, timeKey: extra.time, running: false,
     frameTimes: [], lastCheck: 0, slow: slowWatch(), pausedAt: 0, momentUntil: 0, announcedAt: -1, fps: 0, passed: null, saveAt: 0, hudAt: 0, waterNoteAt: -1e9, passSoundAt: -1e9, flyH: 0, speedFx: 0, tapRing: null, rendered: false,
@@ -475,10 +477,11 @@ function tick(dt, t, still = dt, draw = true) {
   if (draw && !G.ctl.paused() && !G.klass?.frozen) simulate(dt);
 
   // camera
-  G.cam.aspect = camera.aspect;
+  G.cam.aspect = camera.aspect; G.cam.calm = reducedMotion();
   const cr = stepCamera(G.cam, player, dt, G.view, field);
   camera.position.set(cr.position[0], cr.position[1], cr.position[2]);
-  camera.lookAt(cr.target[0], cr.target[1], cr.target[2]);
+  if (cr.first) camera.quaternion.setFromEuler(turned.set(cr.seat.pitch, -cr.seat.yaw, cr.seat.roll, 'YXZ')).multiply(headTurn.setFromEuler(turned.set(-cr.look.down, -cr.look.yaw, 0, 'YXZ')));   // the head, in a seat that slopes and leans
+  else camera.lookAt(cr.target[0], cr.target[1], cr.target[2]);
   camera.fov = cr.fov;
   camera.near = cr.first ? 1.6 : clamp(G.cam.dist * 0.03, 0.8, 30);
   camera.updateProjectionMatrix();
@@ -495,7 +498,11 @@ function tick(dt, t, still = dt, draw = true) {
   G.minimap.draw(player, G.travel.target || G.missionPoint, G.cam.yaw, G.klass?.minimapFriends, G.klass?.minimapFlags);
 
   // actors and world layers
-  G.actors.update(player, cr, still, t, field); if (cr.first) G.actors.hideOwn(player.mode);
+  G.actors.update(player, cr, still, t, field);
+  if (cr.first) {
+    G.actors.hideOwn(player.mode); G.cockpit.dress(G.actors.character, G.actors.outfitId);
+    G.cockpit.update(player.mode, cr.position, cr.seat, { steer: cr.steer, lift: cr.lift, speed: player.speed / speedMax(player), climb: cr.seat.pitch, bank: cr.seat.roll, height: G.flyH, heading: player.heading, phase: player.phase, aspect: camera.aspect }, dt, G.cam.calm);
+  } else G.cockpit.hide();
   G.npcLayer.update(player, t, cr, still);
   G.placeLayer.update(cr, player, t, camera, G.travel.target?.id);
   G.effects.update(G.voyage ? null : player, dt, t);   // no dust or trails while the ferry sails
@@ -515,7 +522,7 @@ function tick(dt, t, still = dt, draw = true) {
   G.props.update(camera.position, QUALITY[G.qstate.props].props, focusPoint, until);
   G.buildings.update(camera.position, focusPoint, G.high, Math.max(until, performance.now() + 1.5));
   G.props.setWind(t, reducedMotion());
-  G.lighting.follow([X, player.h, Z], G.flyH, G.cam.dist, G.qstate.shadow, { heading: player.heading, car: isCar(player.mode) });
+  G.lighting.follow([X, player.h, Z], G.flyH, G.cam.dist, G.qstate.shadow, { heading: player.heading, car: isCar(player.mode), first: cr.first });
   G.sky.update(camera.position, t);
   G.water.update(t);
   updateTapRing(dt);
@@ -530,7 +537,7 @@ function tick(dt, t, still = dt, draw = true) {
   if (t - G.hudAt > 0.25) { G.hudAt = t; refreshHud(); }
   if (G.player.moving || G.voyage) { if (t - G.saveAt > 2) { G.saveAt = t; save(); } }
 }
-const holePoint = new THREE.Vector3(), focusPoint = new THREE.Vector3();
+const holePoint = new THREE.Vector3(), focusPoint = new THREE.Vector3(), turned = new THREE.Euler(), headTurn = new THREE.Quaternion();
 
 // ---------- simulation
 function simulate(dt) {

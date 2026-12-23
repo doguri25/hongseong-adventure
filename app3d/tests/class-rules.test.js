@@ -8,7 +8,7 @@ import { playPlaces, groupOf, areaOf, clueOf, buildHunt, buildMissions, hintOf, 
 import { createEngine, POINTS, SHIELD, WAITS, TITLES } from '../src/class/engine.js';
 import { RIDES, opensAt, reachAt, ridesLine } from '../src/class/rides.js';
 import { FACTOR } from '../src/sim/player.js';
-import { surprises, raises, CYCLE, FIRST, RUSH_TIME, TIME, BOOST, BOOST_TIME } from '../src/class/surprise.js';
+import { surprises, raises, cycleOf, popTimes, CYCLE, FIRST, RUSH_TIME, TIME, BOOST, BOOST_TIME } from '../src/class/surprise.js';
 import { EASY, FUNNY } from '../src/class/riddles.js';
 import { MODES as TRAVEL } from '../src/game/session.js';
 
@@ -198,11 +198,11 @@ test('the shared chest pays both once, boxes come from a bag, people and special
 });
 
 test('the clock: a pop quiz now and then, double points in the last minute, then the end', () => {
-  const g = engine({ modes: 't', extras: ['d', 'q'], mins: 5 }); g.start();
+  const g = engine({ modes: 't', extras: ['d', 'q'], mins: 10 }); g.start(); const { first } = popTimes((k) => k === 'q');
   const [a, b, c, d] = g.E.play; assert.equal(g.E.answer(a, true).gain, 100); assert.equal(g.E.answer(b, true).gain, 100);
-  assert.ok(!g.out.some((o) => o[0] === 'pop')); g.go(1); g.go(80); assert.ok(g.out.some((o) => o[0] === 'pop'), 'a pop quiz after a while'); assert.equal(g.E.popAnswer(false), 0);
-  g.go(160); g.go(1); assert.equal(g.E.lastMinute(), true); assert.equal(g.out.filter((o) => o[0] === 'last').length, 1); assert.equal(g.E.answer(c, true).gain, 200);
-  g.go(60); assert.equal(g.E.st.over, true); assert.equal(g.E.st.time, 300); assert.equal(g.E.answer(d, true).gain, 0);
+  assert.ok(!g.out.some((o) => o[0] === 'pop')); g.go(1); g.go(first - 2); assert.ok(!g.out.some((o) => o[0] === 'pop')); g.go(2); assert.ok(g.out.some((o) => o[0] === 'pop'), 'a pop quiz after a while'); assert.equal(g.E.popAnswer(false), 0);
+  g.go(600 - first - 62); assert.equal(g.E.lastMinute(), false); g.go(2); assert.equal(g.E.lastMinute(), true); assert.equal(g.out.filter((o) => o[0] === 'pop').length, 1, 'one in ten minutes'); assert.equal(g.out.filter((o) => o[0] === 'last').length, 1); assert.equal(g.E.answer(c, true).gain, 200);
+  g.go(60); assert.equal(g.E.st.over, true); assert.equal(g.E.st.time, 600); assert.equal(g.E.answer(d, true).gain, 0);
   assert.equal(g.E.close(2, 3), g.E.score()); assert.equal(g.E.score(), 500); assert.equal(g.E.close(3, 3), 500, 'the review counts once');
 });
 
@@ -210,7 +210,7 @@ test('a pop quiz is never the question answered a moment ago', () => {
   for (let k = 0; k < 12; k++) {
     const g = engine({ modes: 't', extras: ['q'], mins: 15 }); g.start();
     const [a, b] = g.E.play, pops = () => g.out.filter((o) => o[0] === 'pop').map((o) => o[1].question.tag);
-    g.go(1); g.go(70); g.E.answer(a, true); g.go(10); assert.deepEqual(pops(), [], 'only the place answered 10 s ago: nothing yet');
+    g.go(1); g.go(popTimes((k) => k === 'q').first - 5); g.E.answer(a, true); g.go(10); assert.deepEqual(pops(), [], 'only the place answered 10 s ago: nothing yet');
     g.go(15); g.E.answer(b, true); g.go(8); assert.equal(pops().length, 1); assert.ok(pops()[0].includes(a.name), pops()[0]);
   }
 });
@@ -279,15 +279,15 @@ test('돌발 미션: every other one calls to a place, the rest take turns; the 
   assert.notEqual(missionsOf({ room: 'HSOTHER' }).at(0).place.id + missionsOf({ room: 'HSOTHER' }).at(2).place.id, missionsOf().at(0).place.id + missionsOf().at(2).place.id, 'another class, other places');
 });
 
-test('돌발 미션: from 1:30 of every third minute; whoever arrives earns three times as much for a while', async () => {
-  const g = engine({ modes: 't', extras: ['e', 'f', 'p'], mins: 15 }); g.E.setClock({ skew: 0, t0: room0 }); g.start(); g.go(FIRST - 1);
+test('돌발 미션: once in ten minutes, the first after three; whoever arrives earns three times as much for a while', async () => {
+  const g = engine({ modes: 't', extras: ['e', 'f', 'p'], mins: 30 }); g.E.setClock({ skew: 0, t0: room0 }); g.start(); g.go(FIRST - 1);
   const [a, b, c] = g.E.play; assert.equal(g.E.surprise(), null); assert.equal(g.E.arrive(), false);
   g.go(1); const m = g.E.surprise(); assert.deepEqual([m.kind, Math.round(m.left)], ['rush', RUSH_TIME]); assert.equal(g.out.filter((o) => o[0] === 'surprise').length, 1);
   assert.equal(g.E.answer(a, true).gain, 100, 'nothing yet for those on the way'); await tick(); assert.equal(g.E.score(), 200);
   g.go(20); assert.equal(g.E.arrive(), true); assert.equal(g.E.arrive(), false, 'once'); assert.equal(g.E.score(), 250); assert.deepEqual(g.out.filter((o) => o[0] === 'boost').at(-1)[1], { k: BOOST, time: BOOST_TIME });
   const kept = JSON.parse(JSON.stringify(g.E.snapshot())), h = engine({ modes: 't', extras: ['e', 'f', 'p'] }); h.E.restore(kept); h.start(); assert.equal(h.E.boostLeft(), BOOST_TIME); assert.deepEqual([...h.E.st.rushed], [0]);
   assert.equal(g.E.answer(b, true).gain, 300); await tick(); assert.equal(g.E.score(), 850, 'the flag too'); assert.equal(g.E.pick('광천김'), 30);
-  g.go(BOOST_TIME); assert.equal(g.E.boostLeft(), 0); assert.equal(g.E.pick('광천김'), 10); g.go(RUSH_TIME); assert.equal(g.E.surprise()?.n, 1, 'the next one');
+  g.go(BOOST_TIME); assert.equal(g.E.boostLeft(), 0); assert.equal(g.E.pick('광천김'), 10); g.go(CYCLE - 20 - BOOST_TIME - 1); assert.equal(g.E.surprise(), null); g.go(1); assert.equal(g.E.surprise()?.n, 1, 'the next one');
   g.go(TIME); assert.equal(g.E.surprise(), null); g.go(CYCLE - TIME); assert.equal(g.E.surprise().n, 2);
 });
 
@@ -302,9 +302,9 @@ test('돌발 미션: one that is up, or comes up, while the class is stopped wai
 });
 
 test('돌발 미션: each kind raises what it names and nothing else, and two never multiply', async () => {
-  const g = engine({ modes: 't', extras: ALL, regs: ['홍성읍', '홍북읍'], mins: 60 }); g.E.setClock({ skew: 0, t0: room0 }); g.start(); g.go(FIRST);
+  const g = engine({ modes: 't', extras: ALL.filter((k) => k !== 'q'), regs: ['홍성읍', '홍북읍'], mins: 60 }); g.E.setClock({ skew: 0, t0: room0 }); g.start(); g.go(FIRST);
   const seen = {}, took = []; let i = 0;
-  for (let n = 0; n < 14; n++, g.go(CYCLE)) {
+  for (let n = 0; n < 14; n++, g.E.setClock({ t0: room0 - n * (CYCLE - 180) * 1000 }), g.go(180)) {   // the room's clock runs ahead: the game itself is not over yet
     const m = g.E.surprise(); if (seen[m.kind]) continue; seen[m.kind] = 1;
     const p = g.E.play.find((q) => !g.E.st.got.includes(q) && raises(m, 'place', q)) || g.E.play.find((q) => !g.E.st.got.includes(q)), other = g.E.play.find((q) => !g.E.st.got.includes(q) && q !== p && !raises(m, 'place', q)), s = g.E.score();
     const gain = g.E.answer(p, true).gain, flag = await tick() ?? g.E.score() - s - gain, box = g.E.pick('광천김'), hi = g.E.greet('v' + i++), next = other ? g.E.answer(other, true).gain : 100;
@@ -314,6 +314,15 @@ test('돌발 미션: each kind raises what it names and nothing else, and two ne
   assert.deepEqual(of.group, [200, 200, 10, 10, 100]); assert.deepEqual(of.area, [200, 200, 10, 10, 100]); assert.deepEqual(of.one.slice(0, 4), [300, 100, 10, 10]);
   assert.deepEqual(of.flag, [100, 200, 10, 10, 100]); assert.deepEqual(of.goods, [100, 100, 30, 10, 100]); assert.deepEqual(of.folk, [100, 100, 10, 30, 100]); assert.deepEqual(of.rush, [100, 100, 10, 10, 100]);
   g.E.st.boostEnd = Infinity; assert.equal(g.E.times('goods'), 3);
+});
+
+test('돌발 퀴즈 and 돌발 미션 together interrupt once in ten minutes, in turns', () => {
+  for (const extras of [['e', 'q'], ['e'], ['q']]) {
+    const g = engine({ modes: 't', extras, mins: 60 }), when = []; g.E.setClock({ skew: 0, t0: room0 }); g.start(); g.E.answer(g.E.play[0], true); let seen = 0;
+    for (let s = 0; s < 3500; s += 5) { g.go(5); const come = g.out.filter((o) => o[0] === 'pop' || o[0] === 'surprise'); if (come.length > seen) { seen = come.length; when.push([come.at(-1)[0], s]); } }
+    assert.ok(when.length === 6, `${extras}: ${when.length} in an hour`); for (let i = 1; i < when.length; i++) assert.ok(when[i][1] - when[i - 1][1] >= 560, `${extras}: ${when[i - 1]} then ${when[i]}`);
+    if (extras.length === 2) assert.deepEqual(when.map((w) => w[0]), ['surprise', 'pop', 'surprise', 'pop', 'surprise', 'pop']);
+  }
 });
 
 test('돌발 미션 in 땅 뺏기: land keeps its worth, the flag planted in time pays its extra at once', async () => {
@@ -381,8 +390,9 @@ test('돌발 미션 and 탈것: the place it calls to can be reached in time fro
   for (const mins of MINUTES) for (const room of ['HSAAAAA', 'HSBCDEF', 'HSX2345']) for (const modes of ['mt', 'h', 'z']) {
     const link = classLink(classSearch({ modes, mins, room })), play = playPlaces(MAPPED, link.regs), homes = startsOf(play, link.regs).map((p) => p.point), on = { room, play, regs: link.regs, on: link.on, has: link.has, mins };
     const a = surprises(on), late = surprises(on), seen = [];
-    for (let n = 0; FIRST + n * CYCLE < mins * 60; n++) {
-      const m = a(n), used = FIRST + n * CYCLE, near = (p, time) => homes.every((h) => Math.hypot(p.point[0] - h[0], p.point[1] - h[1]) <= reachAt(mins, used, time));
+    const every = cycleOf(link.on);
+    for (let n = 0; FIRST + n * every < mins * 60; n++) {
+      const m = a(n), used = FIRST + n * every, near = (p, time) => homes.every((h) => Math.hypot(p.point[0] - h[0], p.point[1] - h[1]) <= reachAt(mins, used, time));
       if (m.place) { assert.ok(near(m.place, RUSH_TIME), `${mins} min, ${used} s: ${m.place.name}`); seen.push(m.place); }
       if (m.area) assert.ok(play.some((p) => areaOf(p) === m.area && near(p, 90)), `${mins} min, ${used} s: ${m.area}`);
     }

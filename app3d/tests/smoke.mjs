@@ -1811,11 +1811,17 @@ async function checkEyes(page, name, spec, shot) {
   await sleep(1200); const a = await at(), label = await page.getAttribute('#cam-btn', 'aria-label'), toast = await page.textContent('#toast');
   check(a.cam === 'first' && label.endsWith('1인칭') && toast.includes('1인칭') && !a.own && !a.cars && a.up > 8 && a.up < 25 && a.away < 8 && a.zoom === 1, `${name}: the camera button's third view is through the explorer's eyes, ${a.up} m up, nothing of them in the picture (${label}; ${a.fov}°)`);
   await shot('eyes-walk');
-  await page.focus('#c').catch(() => {}); await page.keyboard.down('ArrowRight'); await sleep(900); await page.keyboard.up('ArrowRight'); await sleep(900); const b = await at(), turned = Math.atan2(Math.sin(b.yaw - a.yaw), Math.cos(b.yaw - a.yaw));
+  await page.focus('#c').catch(() => {}); await page.keyboard.down('ArrowRight'); await page.waitForFunction((y) => Math.abs(window.__hs3d.world.cam.yaw - y) > 0.2, a.yaw, { timeout: 8000 }).catch(() => {}); await page.keyboard.up('ArrowRight'); await sleep(900); const b = await at(), turned = Math.atan2(Math.sin(b.yaw - a.yaw), Math.cos(b.yaw - a.yaw));
   check(turned > 0.1 && Math.hypot(b.x - a.x, b.y - a.y) < 0.5, `${name}: 1인칭: → turns the head on the spot (${Math.round(turned * 57.3)}°)`);
   await page.keyboard.down('ArrowUp'); await sleep(1500); await page.keyboard.up('ArrowUp'); await sleep(1200); const c = await at(), gone = Math.hypot(c.x - b.x, c.y - b.y), way = (c.x - b.x) * Math.sin(b.yaw) - (c.y - b.y) * Math.cos(b.yaw);
   check(gone > 3 && way > gone * 0.6, `${name}: 1인칭: ↑ goes the way one looks (${Math.round(gone)} m, ${Math.round(way)} m of it straight ahead)`);
-  await page.evaluate(() => { const H = window.__hs3d; H.setMode('slowplane'); }); await sleep(3500); const d = await at(); check(!d.own && !d.cars && d.cam === 'first', `${name}: 1인칭 in the slow plane too, without the plane in the picture`); await shot('eyes-plane');
+  // every vehicle has a front seat of its own (owner, 2026-12-23: not the same as on foot)
+  const rig = () => page.evaluate(() => { const C = window.__hs3d.world.cockpit; return C.group.visible ? C.rig.mode : ''; }), seats = [await rig()];
+  for (const mode of ['bike', 'car', 'supercar', 'slowplane', 'plane']) {
+    await page.evaluate((m) => { const H = window.__hs3d; H.setMode('walk'); H.teleport(20482, 17400); H.setMode(m); }, mode); await sleep(mode.includes('plane') ? 3000 : 1500); const d = await at(); seats.push(await rig());
+    if (d.own || d.cars || d.cam !== 'first') seats.push(`${mode}: ${JSON.stringify(d)}`); await shot('eyes-' + mode);
+  }
+  check(seats.join() === ',bike,car,supercar,slowplane,plane', `${name}: 1인칭: on foot nothing before the eyes, on each vehicle its own handlebars, dashboard or cockpit (${seats.join()})`);
   await page.evaluate(() => window.__hs3d.world.ctl && window.__hs3d.teleport(...window.__hs3d.world.world.start)); await page.click('#compass'); await sleep(900); const e = await at();
   check(e.cam === 'tilt' && e.own && e.zoom === 1.4, `${name}: the compass brings back the view from above, as near as it was, with the explorer in it (${JSON.stringify({ cam: e.cam, own: e.own, zoom: e.zoom })})`);
   await page.evaluate(([x, y]) => { const H = window.__hs3d; H.world.view.zoom = 1; H.teleport(x, y); }, before.at); await sleep(300);

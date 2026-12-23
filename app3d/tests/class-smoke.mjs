@@ -186,7 +186,7 @@ async function back() {
   await up(A); check(!(await A.isVisible('#join-back')), 'a new tablet is asked for a name only'); await join(A, '하늘', 1, 2); await closeKlass(A); await idle(A); await visit(A, true); await A.click('#continue-walk'); await idle(A);
   // the quiz comes up by itself on the way: afterwards the way goes on
   await inGame(A, '(G, K) => { const far = K.E.play.filter((p) => K.E.offer(p).ok).sort((a, b) => Math.hypot(b.x - G.player.x, b.y - G.player.y) - Math.hypot(a.x - G.player.x, a.y - G.player.y))[0]; window.__far = far.id; window.__hs3d.ctl.close(); document.getElementById("mission-go").click(); }');
-  const way = await until(() => inGame(A, '(G) => G.travel.place?.id'), 6000); await A.evaluate(() => { const was = performance.now.bind(performance); performance.now = () => was() + 80e3; });
+  const way = await until(() => inGame(A, '(G) => G.travel.place?.id'), 6000); await A.evaluate(() => { const was = performance.now.bind(performance); performance.now = () => was() + 301e3; });
   check(!!way && !!(await until(() => A.isVisible('#pop-panel'), 20000)), 'a 돌발 퀴즈 comes up on the way to ' + way); await A.click('#pop-panel .options button >> nth=0'); await A.click('#pop-done');
   check((await until(() => inGame(A, '(G) => G.travel.place?.id'), 6000)) === way, 'and the way there goes on after it');
   // the tab closed: the QR opens the same game again, for whoever holds the tablet
@@ -229,7 +229,7 @@ async function call() {
   const db = await start(), link = BASE + '?g=t&r=' + encodeURIComponent('홍성읍') + '&min=15&x=nofwbpve&room=HSCALL', A = await page(db, 'A', link, { viewport: { width: 1280, height: 800 } });
   await ready(A); await join(A, '누리', 0, 3); await closeKlass(A); await idle(A); check(!(await A.isVisible('#class-event')), 'no mission yet');
   const at = (s) => inGame(A, `(G, K) => { K.E.setClock({ t0: Date.now() - ${s} * 1000 }); return K.E.surprise() && { kind: K.E.surprise().kind, text: K.E.surprise().text, place: K.E.surprise().place?.id }; }`);
-  const m = await at(97); check(m.kind === 'rush' && !!(await until(async () => (await A.textContent('#notice')).includes('돌발 미션!'), 8000)), 'a 돌발 미션 is announced: ' + m.text); await shot(A, 'call-notice');
+  const m = await at(187); check(m.kind === 'rush' && !!(await until(async () => (await A.textContent('#notice')).includes('돌발 미션!'), 8000)), 'a 돌발 미션 is announced: ' + m.text); await shot(A, 'call-notice');
   check(await A.isVisible('#class-event') && (await A.textContent('#class-event')).includes(m.text) && /[12]:\d\d/.test(await A.textContent('#class-event')), 'and stands in the mission card with its time: ' + await A.textContent('#class-event'));
   const goal = await inGame(A, '(G, K, id) => { const p = G.places.find((p) => p.id === id); window.__hs3d.teleport(p.point[0] - 700, p.point[1] + 900); G.cam.yaw = Math.atan2(700, 900); return p.point; }', m.place);
   await wait(3500); await shot(A, 'call-far'); check(await inGame(A, '(G, K) => K.things.beacon.visible && K.minimapFriends.some((f) => f.goal)'), 'a pillar of light and a dot on the small map show the place');
@@ -238,9 +238,9 @@ async function call() {
   check(!!(await until(() => inGame(A, '(G, K) => K.E.boostLeft() > 80'), 6000)) && (await inGame(A, '(G, K) => K.E.score()')) >= before + 50, 'whoever arrives has 50 points and earns three times as much'); await until(async () => (await A.textContent('#class-event')).includes('3배!'), 4000); await wait(600); await shot(A, 'call-there');
   const p = await visit(A, true); check(p.said.startsWith('정답이에요! +300점') && p.said.includes('점수 3배!'), `a stamp is 300 there: "${p.said.slice(0, 60)}"`); await shot(A, 'call-quiz'); await A.click('#continue-walk'); await idle(A);
   await inGame(A, '(G, K) => { K.E.st.boostEnd = 0; }'); const kinds = [];
-  for (const n of [1, 3, 5, 7, 9]) { const q = await at(97 + 180 * n); kinds.push(q.kind); check(!!(await until(async () => (await A.textContent('#class-event')).includes(q.text), 8000)), `the ${n + 1}. mission: ${q.text}`); if (n === 1) await shot(A, 'call-other'); }
+  for (const n of [1, 3, 5, 7, 9]) { const q = await at(187 + 600 * n); kinds.push(q.kind); check(!!(await until(async () => (await A.textContent('#class-event')).includes(q.text), 8000)), `the ${n + 1}. mission: ${q.text}`); if (n === 1) await shot(A, 'call-other'); }
   check(new Set(kinds).size === 5, 'five kinds after one another: ' + kinds.join(', '));
-  await at(97 + 100); check(!!(await until(async () => !(await A.isVisible('#class-event')) || (await A.textContent('#class-event')).includes('오면'), 5000)), 'a mission met is gone from the card');
+  await at(187 + 100); check(!!(await until(async () => !(await A.isVisible('#class-event')) || (await A.textContent('#class-event')).includes('오면'), 5000)), 'a mission met is gone from the card');
   for (const c of browser.contexts()) await c.close();
   await db.close();
 }
@@ -254,7 +254,7 @@ async function device(name, width, height, others) {   // others: more sizes of 
     const from = await inGame(p, `(G) => ['홍성읍 행정복지센터', '충남도서관'].map((n) => { const q = G.places.find((p) => p.name === n); return Math.round(Math.hypot(q.x - G.player.x, q.y - G.player.y)); })`); check(Math.min(...from) < 400, `${name}: the whole county starts in 홍성읍 or 내포 (${from.join(', ')} m)`);
     await shot(p, name + '-klass'); await closeKlass(p); await idle(p); await wait(900);
     const bad = await overlaps(p, HUD); check(!bad.length, `${name}: nothing of the HUD lies on something else ${bad.join(', ')}`); await shot(p, name + '-hud');
-    await inGame(p, '(G, K) => K.E.setClock({ t0: Date.now() - 92000 })'); await p.waitForSelector('#class-event:visible'); await wait(3600);
+    await inGame(p, '(G, K) => K.E.setClock({ t0: Date.now() - 182000 })'); await p.waitForSelector('#class-event:visible'); await wait(3600);
     const more = await overlaps(p, HUD), tap = await p.evaluate(() => { const r = document.getElementById('event-go').getBoundingClientRect(); return r.width >= 43.5 && r.height >= 43.5; }); check(!more.length && tap, `${name}: a 돌발 미션 fits into the mission card ${more.join(', ')}`); await shot(p, name + '-call');
     // 탈것 with everything but walking still shut, then all of it open
     await p.click('#vehicle-btn'); const fits = await p.evaluate(() => { const r = document.getElementById('travel').getBoundingClientRect(); return { in: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight, wide: [...document.querySelectorAll('#travel small')].filter((n) => { const a = n.getBoundingClientRect(), b = n.parentNode.getBoundingClientRect(); return a.left < b.left || a.right > b.right; }).length, shut: document.querySelectorAll('#travel [aria-disabled="true"]').length }; });

@@ -26,6 +26,8 @@ function labelSprite(text, color) {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, color: 0xe4e4e4, depthTest: false, transparent: true, fog: false, opacity: 0 }));
   s.userData.aspect = w / 84; s.renderOrder = 10;
+  // before everything of the world, but behind one's own dashboard (world/cockpit.js has the first DEEP of the depth)
+  s.material.depthTest = true; s.material.onBeforeCompile = (k) => { k.vertexShader = k.vertexShader.replace('#include <logdepthbuf_vertex>', '#include <logdepthbuf_vertex>\n  gl_Position.z = -0.95 * gl_Position.w;'); }; s.material.customProgramCacheKey = () => 'place-label';
   return s;
 }
 

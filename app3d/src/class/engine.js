@@ -13,12 +13,12 @@ import { SERVER_TIME } from '../net/room.js';
 import { AREAS } from './options.js';
 import { GROUPS, buildHunt, buildMissions, progressOf, groupOf, areaOf, hintOf, clueOf, shuffle, plain, seeded } from './plan.js';
 import { EASY, FUNNY } from './riddles.js';
-import { surprises, raises, CYCLE, FIRST, BOOST, BOOST_TIME } from './surprise.js';
+import { surprises, raises, cycleOf, popTimes, FIRST, BOOST, BOOST_TIME } from './surprise.js';
 import { rideLeft, openRides } from './rides.js';
 
 export const POINTS = { stamp: 100, visit: 20, mission: 300, treasure: 300, hint: -60, flag: 100, steal: 50, chest: 100, greet: 10, riddle: 20, pick: 10, pop: 40, review: 50, wrong: -20, riddleWrong: -10, rush: 50 };
 export const SHIELD = 60, WAITS = [20, 40, 60];   // s: a new flag is safe; before a quiz answered wrong once, twice, more often can be tried again
-export const POP_FIRST = 75e3, POP_EVERY = [80e3, 30e3], POP_TIME = 20, POP_REST = 60e3, KEEP = 600e3;
+export const POP_TIME = 20, POP_REST = 60e3, KEEP = 600e3;
 export const TITLES = [['h', '문화유산 박사'], ['n', '자연 탐험가'], ['l', '고장 살림꾼'], ['f', '깃발 대장'], ['c', '단짝 탐험가'], ['p', '특산물 수집가']];
 const BAD = ['꽝! 개구리가 튀어나왔어요', '꽝! 방귀 주머니가 터졌어요', '꽝! 도깨비가 장난을 쳤어요', '꽝! 먼지만 잔뜩 뒤집어썼어요'];
 const BAG = { plain: [10, 10, 10, 10, 10, 10, 10, 0, -10, -10], gold: [30, 30, 30, -20] };
@@ -37,6 +37,7 @@ export function createEngine({ link, play, me, room, now = () => performance.now
   const byIndex = new Map(play.map((p) => [p.index, p])), missions = M ? buildMissions(play, link) : [];
   const hunt = H ? buildHunt(play, { room: link.room, area: link.area, me, regs: link.regs }) : [];
   const F = !Z && X('f'), missionAt = X('e') ? surprises({ room: link.room, play, regs: link.regs, on: X, has: link.has, hunt, mins: link.mins }) : () => null;   // F: flags beside another way to play
+  const cycle = cycleOf(X), pops = popTimes(X);
   const st = { on: false, over: false, name: '', ch: 0, t0: 0, left: link.mins * 60, pausedAt: 0, pts: 0, wrong: 0, hints: 0, got: [], tries: new Map(), hi: 0, missionsDone: 0,
     flags: 0, steals: 0, chests: {}, boxes: 0, duds: 0, picks: 0, riddles: 0, met: new Set(), solved: new Set(), title: -1, titles: new Set(), hintsFor: {}, boostEnd: 0, rushed: new Set(), ones: new Set(), atEnd: null, time: 0, final: null, review: null, reviewed: null, why: '' };
   const land = new Map(), cool = new Map(), folkCool = new Map(), bags = { plain: [], gold: [] };   // land: place index -> {k, o, n, c, t}; cool, folkCool: until when (ms) a quiz waits
@@ -63,7 +64,7 @@ export function createEngine({ link, play, me, room, now = () => performance.now
       if (rest > 0) return { ...carried.m, left: rest };
       carried = null;
     }
-    const s = (wall() + skew - roomT0) / 1000 - FIRST, n = Math.floor(s / CYCLE), m = s < 0 ? null : missionAt(n), rest = m ? m.time - (s - n * CYCLE) : 0;
+    const s = (wall() + skew - roomT0) / 1000 - FIRST, n = Math.floor(s / cycle), m = s < 0 ? null : missionAt(n), rest = m ? m.time - (s - n * cycle) : 0;
     if (rest <= 0) return null;
     if (st.pausedAt) carried = { m, left: rest };   // come up while the class stands still: it waits as well
     return { ...m, left: rest };
@@ -322,7 +323,7 @@ export function createEngine({ link, play, me, room, now = () => performance.now
     if (open.length > ridesOpen) { ridesOpen = open.length; emit('ride', { ride: open.at(-1) }); }
     if (last && !lastSaid) { lastSaid = true; emit('last'); }
     if (X('q')) {
-      if (!popAt) popAt = now() + POP_FIRST;
+      if (!popAt) popAt = now() + pops.first * 1000;
       else if (now() >= popAt && !busy) {
         const before = now() - lastAt < POP_REST ? st.got.filter((p) => p !== lastPlace) : st.got;   // not the question answered a moment ago
         let pool = before.filter((p) => !popAsked.has(p));
@@ -330,7 +331,7 @@ export function createEngine({ link, play, me, room, now = () => performance.now
         if (!pool.length) popAt = now() + 20e3;
         else {
           const p = pool[Math.floor(random() * pool.length)];
-          popAsked.add(p); popAt = now() + POP_EVERY[0] + random() * POP_EVERY[1];
+          popAsked.add(p); popAt = now() + (pops.every + random() * 30) * 1000;
           emit('pop', { question: own(p, `「${p.name}」에서 배운 것`) });
         }
       }

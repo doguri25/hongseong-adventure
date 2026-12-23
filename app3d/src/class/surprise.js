@@ -1,4 +1,4 @@
-// 돌발 미션: every three minutes something is worth more for a while, for the whole class at once. Every device works the
+// 돌발 미션: once in ten minutes something is worth more for a while, for the whole class at once. Every device works the
 // missions out for itself from the room code and the room's start, so nothing about them is sent. Every other one calls
 // everybody to a place (whoever gets there in time earns more for a while); between them the other kinds the game has
 // room for take turns. Pure: no DOM, no three.js.
@@ -6,7 +6,11 @@ import { GROUPS, shuffle, seeded, areaOf, groupOf, startsOf } from './plan.js';
 import { reachAt } from './rides.js';
 import { josa } from '../ui/hud.js';
 
-export const CYCLE = 180, FIRST = 90, RUSH_TIME = 120, TIME = 90;   // s: from one mission to the next, before the first, how long they last
+export const CYCLE = 600, FIRST = 180, RUSH_TIME = 120, TIME = 90;   // s: from one thing that comes unasked to the next, before the first, how long they last
+// The class is interrupted once in ten minutes and no more (owner, 2026-12-23): with the 돌발 퀴즈 on too the two take turns.
+export const cycleOf = (on) => (on('q') ? CYCLE * 2 : CYCLE);
+/** The 돌발 퀴즈 (s of one's own game): {first, every}. */
+export const popTimes = (on) => (on('e') ? { first: FIRST + CYCLE, every: CYCLE * 2 } : { first: CYCLE / 2, every: CYCLE });
 export const LATE = (mins) => Math.min(300, mins * 20);   // s: so late after the room's start may someone come in, whose vehicles then open later, and still get to the places called
 export const BOOST = 3, BOOST_TIME = 90, ARRIVE = 160;   // whoever arrives earns so many times as much for so many s; m from the place that count as there
 
@@ -26,7 +30,7 @@ export function surprises({ room, play, regs, on, has, hunt = [], mins = 15 }) {
   const kinds = shuffle([quiz && groups.length > 1 && 'group', quiz && areas.length > 1 && 'area', quiz && 'one', (has('z') || on('f')) && 'flag', (on('b') || on('p')) && 'goods', on('c') && on('n') && 'chest', on('v') && 'folk'].filter(Boolean), rnd);
   const goods = [on('b') && '보물 상자', on('p') && '특산물'].filter(Boolean).join('와 ');
   const homes = startsOf(play, regs).map((p) => p.point), calls = [];
-  const inReach = (p, n, time) => homes.every((h) => Math.hypot(p.point[0] - h[0], p.point[1] - h[1]) <= reachAt(mins, Math.max(0, FIRST + n * CYCLE - LATE(mins)), time));
+  const inReach = (p, n, time) => homes.every((h) => Math.hypot(p.point[0] - h[0], p.point[1] - h[1]) <= reachAt(mins, Math.max(0, FIRST + n * cycleOf(on) - LATE(mins)), time));
   /** The place of the i-th call: each in turn, those too far for now later. Worked out from the first on, so that whoever joins late finds the same. */
   function call(i) {
     while (calls.length <= i) {

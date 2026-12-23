@@ -26,8 +26,8 @@ export function createLighting(scene) {
   const right = new THREE.Vector3(), up = new THREE.Vector3(), at = new THREE.Vector3();
   // The shadow box follows the player (and where a flying vehicle's shadow lands).
   function follow([X, Y, Z], heightAboveGround, camDist, shadowSize, ride = null) {
-    if (lamp.visible) {   // ride: {heading, car}; a car's light falls on the road ahead
-      const car = ride?.car, ahead = car ? 74 : 5, a = ride?.heading || 0;
+    if (lamp.visible) {   // ride: {heading, car, first}; a car's light falls on the road ahead, and so does the lantern seen from behind it
+      const car = ride?.car, ahead = car ? 74 : ride?.first ? 42 : 5, a = ride?.heading || 0;
       lamp.position.set(X + Math.sin(a) * ahead, Y + (car ? 34 : 27), Z - Math.cos(a) * ahead);
       lamp.intensity = glow * (car ? 520 : 330) * Math.max(0, 1 - heightAboveGround / 400);
     }

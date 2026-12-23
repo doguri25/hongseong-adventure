@@ -87,3 +87,10 @@ test('1인칭 on foot: left and right turn the head, up goes that way, a drag lo
   view.userYaw = 0.5; go(0, 0, 3); assert.ok(Math.abs(cam.base - yaw - 0.5) < 1e-6 && view.userYaw === 0);
   go(0, 0, 60); p.heading = -1; go(0, 0, 90, true); assert.ok(Math.abs(cam.base + 1) < 0.02, `a guided way: ${cam.base}`);
 });
+
+test('1인칭: the seat leans into a turn and slopes with the road, a look aside is of the head alone and not behind; no leaning with less motion', () => {
+  const go = (o, view = {}, calm = false, field = flat()) => { const cam = createCamera('first'), v = { userYaw: 0, pitchAdj: 0, zoom: 1, ...view }; cam.calm = calm; return run(cam, mk({ h: 0, ...o }), v, field, 90); };
+  const plane = go({ mode: 'plane', bank: -0.5, climb: 40, heading: 0.4 }); assert.ok(plane.seat.roll < -0.25 && plane.seat.pitch > 0.1, JSON.stringify(plane.seat)); assert.deepEqual(['roll', 'pitch'].map((k) => Math.abs(go({ mode: 'plane', bank: -0.5, climb: 40 }, {}, true).seat[k])), [0, 0]);
+  const hill = { renderY: (x, y) => -y * 0.15, heightAt: () => 0 }, car = go({ mode: 'car', heading: 0 }, {}, false, hill); assert.ok(car.seat.pitch > 0.08 && car.seat.pitch < 0.15, 'uphill to the north'); assert.ok(go({ mode: 'car', heading: Math.PI }, {}, false, hill).seat.pitch < -0.08);
+  const aside = go({ mode: 'car', heading: 1 }, { userYaw: 0.8 }); assert.ok(Math.abs(aside.seat.yaw - 1) < 1e-3 && Math.abs(aside.look.yaw - 0.8) < 1e-3 && Math.abs(aside.yaw - 1.8) < 1e-3); assert.ok(go({ mode: 'car' }, { userYaw: 3 }).look.yaw < 2.2, 'not behind');
+});
