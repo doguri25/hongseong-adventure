@@ -28,6 +28,8 @@ export function createClassHud(doc, { link, onEmote, onGuide }) {
   let goal = null;
   $('mission').append(strip);
 
+  const rides = [...doc.querySelectorAll('#travel [data-mode]')].map((b) => ({ b, mode: b.dataset.mode, note: b.querySelector('small'), speed: b.querySelector('small').textContent, shut: null }));
+
   const layer = el('div', { className: 'cls-tags', 'aria-hidden': 'true' }), pool = [];
   $('c').after(layer);
   const tagAt = (i) => pool[i] || (pool[i] = (() => { const t = { box: el('div', { className: 'cls-tag' }), say: el('i'), rank: el('b'), name: el('span'), title: el('small') }; t.box.append(t.say, el('div', {}, t.rank, t.name, t.title)); layer.append(t.box); return t; })());
@@ -49,6 +51,14 @@ export function createClassHud(doc, { link, onEmote, onGuide }) {
       set(kick, view.kick); set(time, clock(view.time)); set(line, view.text); strip.classList.toggle('on', view.on);
       strip.style.setProperty('--v', Math.round((view.time / view.of) * 100) + '%');
       way.hidden = !goal; if (goal) way.setAttribute('aria-label', `돌발 미션 길 안내: ${view.target.name}`);
+    },
+    /** left(mode): s until it can be ridden. A vehicle not open yet says when; pressing it says so too (main.js chooseMode). */
+    rides(left) {
+      for (const r of rides) {
+        const s = left(r.mode), shut = s > 0;
+        set(r.note, shut ? `${clock(s)} 뒤` : r.speed);
+        if (shut !== r.shut) { r.shut = shut; if (shut) r.b.setAttribute('aria-disabled', 'true'); else r.b.removeAttribute('aria-disabled'); }
+      }
     },
     playing(on) { emotes.hidden = !on; },
     freeze(on) { sheet.hidden = !on; app.inert = on; },

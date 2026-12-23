@@ -2,10 +2,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PLACES } from '#game/content.js';
-import { classLink, classSearch, roomCode, AREAS, EXTRAS, COUNTY } from '../src/class/options.js';
+import { classLink, classSearch, roomCode, AREAS, EXTRAS, COUNTY, MINUTES } from '../src/class/options.js';
 import { encodeAt, decodeAt, characterOf, CHARACTERS, COLORS, flagColor } from '../src/class/wire.js';
-import { playPlaces, groupOf, areaOf, clueOf, buildHunt, buildMissions, hintOf, scatter, seeded, specialOf, amounts } from '../src/class/plan.js';
+import { playPlaces, groupOf, areaOf, clueOf, buildHunt, buildMissions, hintOf, scatter, seeded, specialOf, amounts, officeOf, startsOf, spotBeside } from '../src/class/plan.js';
 import { createEngine, POINTS, SHIELD, WAITS, TITLES } from '../src/class/engine.js';
+import { RIDES, opensAt, reachAt, ridesLine } from '../src/class/rides.js';
+import { FACTOR } from '../src/sim/player.js';
 import { surprises, raises, CYCLE, FIRST, RUSH_TIME, TIME, BOOST, BOOST_TIME } from '../src/class/surprise.js';
 import { EASY, FUNNY } from '../src/class/riddles.js';
 import { MODES as TRAVEL } from '../src/game/session.js';
@@ -317,4 +319,53 @@ test('coming back after a reload keeps the score, places, time and treasure', ()
 test('every villager quiz has three different answers and a reason', () => {
   for (const q of [...EASY, ...FUNNY]) { assert.equal(q.length, 5); assert.equal(new Set(q.slice(1, 4)).size, 3, q[0]); assert.ok(q[4]); }
   assert.ok(EASY.length + FUNNY.length >= 80);
+});
+
+// ---- the vehicles open one after another
+test('탈것: on foot at first, then one after another by a share of the time chosen; all of them well before the end', () => {
+  for (const r of RIDES) assert.equal(r.times, FACTOR[r.mode], r.mode);
+  assert.deepEqual(['walk', ...RIDES.map((r) => r.mode)], TRAVEL, 'every way to travel, in the order of the picker');
+  assert.deepEqual(RIDES.map((r) => opensAt(r, 15)), [90, 180, 360, 495, 630]);
+  assert.equal(ridesLine(15), '자전거 1분 30초, 자동차 3분, 슈퍼카 6분, 느린 비행기 8분 15초, 비행기 10분 30초');
+  assert.equal(ridesLine(5), '자전거 30초, 자동차 1분, 슈퍼카 2분, 느린 비행기 2분 45초, 비행기 3분 30초');
+  for (const mins of MINUTES) { const at = RIDES.map((r) => opensAt(r, mins)); assert.deepEqual(at, [...at].sort((a, b) => a - b)); assert.ok(at[0] >= 30 && at.at(-1) <= mins * 60 - 90, 'time left to fly in ' + mins); }
+});
+
+test('탈것 in a game: locked until its time, told once, not told again after a reload, held while the teacher stops the class, free after the end', () => {
+  const g = engine({ modes: 't', extras: ['r'], mins: 10 }), rides = (x) => x.out.filter((o) => o[0] === 'ride').map((o) => o[1].ride.mode);
+  assert.equal(g.E.rideLeft('bike'), 60, 'before the start too'); g.start(); g.go(20);
+  assert.deepEqual(['walk', ...RIDES.map((r) => r.mode)].map(g.E.rideLeft), [0, 40, 100, 220, 310, 400]); assert.deepEqual(rides(g), []);
+  g.E.heard({ ctl: { pause: true } }); g.go(100); assert.equal(g.E.rideLeft('bike'), 40); g.E.heard({ ctl: { pause: false } });
+  g.go(39); assert.equal(g.E.rideLeft('bike'), 1); g.go(1); assert.equal(g.E.rideLeft('bike'), 0); g.go(5); assert.deepEqual(rides(g), ['bike']);
+  const h = engine({ modes: 't', extras: ['r'], mins: 10 }); h.E.restore(JSON.parse(JSON.stringify(g.E.snapshot()))); h.start(); h.go(1);
+  assert.equal(h.E.rideLeft('bike'), 0); assert.equal(h.E.rideLeft('car'), 54); assert.deepEqual(rides(h), [], 'the bicycle was told before the reload');
+  h.go(200); assert.deepEqual(rides(h), ['supercar'], 'a tablet asleep for a while hears of the last one'); assert.equal(h.E.rideLeft('car'), 0);
+  h.E.answer(h.E.play[0], true); h.E.finish('time'); assert.equal(h.E.rideLeft('plane'), 0);
+});
+
+test('돌발 미션 and 탈것: the place it calls to can be reached in time from the start with what is open by then', () => {
+  for (const mins of MINUTES) for (const room of ['HSAAAAA', 'HSBCDEF', 'HSX2345']) for (const modes of ['mt', 'h', 'z']) {
+    const link = classLink(classSearch({ modes, mins, room })), play = playPlaces(MAPPED, link.regs), homes = startsOf(play, link.regs).map((p) => p.point), on = { room, play, regs: link.regs, on: link.on, has: link.has, mins };
+    const a = surprises(on), late = surprises(on), seen = [];
+    for (let n = 0; FIRST + n * CYCLE < mins * 60; n++) {
+      const m = a(n), used = FIRST + n * CYCLE, near = (p, time) => homes.every((h) => Math.hypot(p.point[0] - h[0], p.point[1] - h[1]) <= reachAt(mins, used, time));
+      if (m.place) { assert.ok(near(m.place, RUSH_TIME), `${mins} min, ${used} s: ${m.place.name}`); seen.push(m.place); }
+      if (m.area) assert.ok(play.some((p) => areaOf(p) === m.area && near(p, 90)), `${mins} min, ${used} s: ${m.area}`);
+    }
+    assert.equal(new Set(seen).size, seen.length, 'never the same place twice'); if (mins === 30) assert.equal(late(8).text, a(8).text, 'who joins late finds the same');
+  }
+});
+
+test('the whole county sets out from 홍성읍 or 내포, chosen 읍·면 from the first of them', () => {
+  const from = (regs) => startsOf(playPlaces(MAPPED, regs), regs).map((p) => p.name);
+  assert.deepEqual(from(AREAS), ['홍성읍 행정복지센터', '충남도서관']); assert.deepEqual(from(['홍북읍']), ['홍북읍 행정복지센터']); assert.deepEqual(from(['홍북읍', '홍성읍']), ['홍북읍 행정복지센터']);
+  assert.deepEqual(AREAS.map((a) => officeOf(MAPPED, a).name), AREAS.map((a) => a + ' 행정복지센터'));
+});
+
+test('everyone starts near the office: a spot in the water or against a house is passed over, never traded for a far one', () => {
+  const o = [1000, 2000], rnd = seeded('자리'), far = (q) => Math.hypot(q[0] - o[0], q[1] - o[1]);
+  for (let i = 0; i < 300; i++) { const q = spotBeside(o, (p) => p, () => true, rnd); assert.ok(far(q) >= 69.9 && far(q) <= 130.1); }
+  const narrow = ([x, y]) => (x > 1050 && x < 1090 ? [x, y] : null);   // ground only in a strip between a stream and the houses
+  for (let i = 0; i < 300; i++) { const q = spotBeside(o, narrow, () => true, rnd); assert.ok(q === o || (q[0] > 1050 && q[0] < 1090 && far(q) < 380), String(q)); }
+  assert.ok(far(spotBeside(o, () => [9000, 9000], () => true, rnd)) === 0, 'not to a shore far away'); assert.ok(far(spotBeside(o, (p) => p, () => false, rnd)) < 380, 'beside somebody rather than nowhere');
 });

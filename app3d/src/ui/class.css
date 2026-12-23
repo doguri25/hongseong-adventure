@@ -103,3 +103,9 @@ html.reduce-motion .cls-confetti { display: none; }
   #class-goal { display: none; }   /* the bar under it stays, the numbers are in 우리 반: score and count keep to one line */
 }
 @media (max-width: 720px) and (max-height: 460px) { .join .body { grid-template-columns: minmax(240px, 1.1fr) minmax(0, 1fr); } }   /* five colours to a row: all ten in sight */
+
+/* 탈것 not open yet in this game (class/rides.js): a lock and how long it still takes in place of its speed */
+.travel button[aria-disabled="true"] { background: none; }
+.travel button[aria-disabled="true"] :is(svg, span) { opacity: .5; }
+.travel button[aria-disabled="true"] small { color: #fff; white-space: nowrap; }
+.travel button[aria-disabled="true"] small::before { content: ''; display: inline-block; width: 11px; height: 12px; margin-right: 3px; vertical-align: -1px; background: currentColor; -webkit-mask: var(--lock) center / contain no-repeat; mask: var(--lock) center / contain no-repeat; --lock: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 11 12'%3E%3Cpath d='M3 5.5V3.4a2.5 2.5 0 0 1 5 0v2.1' fill='none' stroke='%23000' stroke-width='1.5'/%3E%3Crect x='1' y='5.2' width='9' height='6.4' rx='1.4'/%3E%3C/svg%3E"); }

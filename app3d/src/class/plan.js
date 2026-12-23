@@ -1,5 +1,7 @@
 // What a class does, made from the room code so that every device lays out the same thing: the missions, the treasure
 // clues, where the chests and boxes stand. Pure: no DOM, no three.js.
+import { AREAS } from './options.js';
+
 export const GROUPS = { n: '자연', h: '옛 건물·유적', l: '살아가는 모습' };
 export const HUNT = 5;
 const FIRST = { n: '산·강·바다·공원 같은 자연', h: '옛 건물이나 유적·박물관', l: '시장·역·학교처럼 사람들이 살아가는 모습' };
@@ -16,9 +18,28 @@ export function shuffle(list, rnd = Math.random) {
 }
 
 export const areaOf = (p) => String(p.area || '').replace('홍성군 ', '');
+/** The place to meet beside in 읍·면 `area`: its office. */
+export const officeOf = (places, area) => places.find((p) => areaOf(p) === area && p.name.includes('행정복지센터')) || places.find((p) => areaOf(p) === area) || places[0];
+/** Where a class sets out: beside the office of its first 읍·면; for the whole county each explorer in 홍성읍 or in 내포 (충남도서관), by chance. */
+export const startsOf = (places, regs) => [officeOf(places, regs[0]), regs.length >= AREAS.length && places.find((p) => p.id === 'library')].filter(Boolean);
 export const groupOf = (p) => (p.type === 'heritage' ? 'h' : p.type === 'nature' && p.category !== '체험마을' ? 'n' : 'l');
 /** The places a class visits: those of the chosen 읍·면. Each keeps its number in the full list (`index`), which names it to the others. */
 export const playPlaces = (mapped, regs) => mapped.map((p, index) => ({ ...p, index })).filter((p) => p.area?.startsWith('홍성군 ') && regs.includes(areaOf(p)));
+
+/**
+ * A spot some steps (70 to 130 m) from `point`, further out when there is only water and houses about. stand(p): the ground
+ * nearest to p, or null; free(q): nobody stands there.
+ */
+export function spotBeside(point, stand, free = () => true, random = Math.random) {
+  let taken = null;
+  for (let i = 0; i < 40; i++) {
+    const a = random() * Math.PI * 2, r = 70 + random() * (60 + i * 6), q = stand([point[0] + Math.sin(a) * r, point[1] - Math.cos(a) * r]);
+    if (!q || Math.hypot(q[0] - point[0], q[1] - point[1]) > 380) continue;
+    if (free(q)) return q;
+    taken ||= q;
+  }
+  return taken || point;
+}
 
 // ---- treasure hunt
 export const plain = (html) => String(html).replace(/<(br|small|\/small|p|\/p)\b[^>]*>/g, ' ').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();

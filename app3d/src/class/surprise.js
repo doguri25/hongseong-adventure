@@ -2,7 +2,8 @@
 // missions out for itself from the room code and the room's start, so nothing about them is sent. Every other one calls
 // everybody to a place (whoever gets there in time earns more for a while); between them the other kinds the game has
 // room for take turns. Pure: no DOM, no three.js.
-import { GROUPS, shuffle, seeded, areaOf, groupOf } from './plan.js';
+import { GROUPS, shuffle, seeded, areaOf, groupOf, startsOf } from './plan.js';
+import { reachAt } from './rides.js';
 import { josa } from '../ui/hud.js';
 
 export const CYCLE = 180, FIRST = 90, RUSH_TIME = 120, TIME = 90;   // s: from one mission to the next, before the first, how long they last
@@ -11,26 +12,37 @@ export const BOOST = 3, BOOST_TIME = 90, ARRIVE = 160;   // whoever arrives earn
 const dull = (p) => p.type === 'daily' || ['관공서', '우체국'].includes(p.category) || /학교$/.test(p.category) || p.name.length > 14;
 
 /**
- * surprises({room, play, regs, on, has, hunt}) -> (n) => the n-th mission: {n, kind, k (times as much), time (s), text,
+ * surprises({room, play, regs, on, has, hunt, mins}) -> (n) => the n-th mission: {n, kind, k (times as much), time (s), text,
  * place? group? area?}. kind: rush (come to `place`) | group | area | one (the next right answer) | flag | goods | chest
- * | folk. on(extra), has(mode): options.js classLink; hunt: the treasures, never named by a mission.
+ * | folk. on(extra), has(mode): options.js classLink; hunt: the treasures, never named by a mission. A place or 읍·면 it calls to can be reached
+ * in time from wherever the class starts with the vehicles open by then (rides.js, a game of `mins` minutes).
  */
-export function surprises({ room, play, regs, on, has, hunt = [] }) {
+export function surprises({ room, play, regs, on, has, hunt = [], mins = 15 }) {
   const rnd = seeded(room + '돌발'), quiz = has('m') || has('t') || has('h'), made = new Map();
   const near = play.filter((p) => p.category !== '섬' && !hunt.includes(p)), known = near.filter((p) => !dull(p));   // nobody is sent over the sea
   const goals = [...shuffle(known.slice(), rnd), ...shuffle(near.filter((p) => !known.includes(p)), rnd)];
   const groups = shuffle(Object.keys(GROUPS).filter((g) => play.filter((p) => groupOf(p) === g).length >= 2), rnd), areas = shuffle(regs.slice(), rnd);
   const kinds = shuffle([quiz && groups.length > 1 && 'group', quiz && areas.length > 1 && 'area', quiz && 'one', (has('z') || on('f')) && 'flag', (on('b') || on('p')) && 'goods', on('c') && on('n') && 'chest', on('v') && 'folk'].filter(Boolean), rnd);
   const goods = [on('b') && '보물 상자', on('p') && '특산물'].filter(Boolean).join('와 ');
+  const homes = startsOf(play, regs).map((p) => p.point), calls = [];
+  const inReach = (p, n, time) => homes.every((h) => Math.hypot(p.point[0] - h[0], p.point[1] - h[1]) <= reachAt(mins, FIRST + n * CYCLE, time));
+  /** The place of the i-th call: each in turn, those too far for now later. Worked out from the first on, so that whoever joins late finds the same. */
+  function call(i) {
+    while (calls.length <= i) {
+      const past = goals.length > 1 ? calls.slice(1 - goals.length) : [], free = goals.filter((p) => !past.includes(p));
+      calls.push(free.find((p) => inReach(p, calls.length * (kinds.length ? 2 : 1), RUSH_TIME)) || free[0]);
+    }
+    return calls[i];
+  }
   function make(n) {
     const turn = Math.floor(n / 2), round = Math.floor(turn / Math.max(1, kinds.length));
     if (goals.length && (n % 2 === 0 || !kinds.length)) {
-      const place = goals[(kinds.length ? turn : n) % goals.length];
+      const place = call(kinds.length ? turn : n);
       return { n, kind: 'rush', k: BOOST, time: RUSH_TIME, place, text: `${place.name}${josa(place.name, 'to')} 오면 얻는 점수 ${BOOST}배` };
     }
     const kind = kinds[turn % kinds.length], of = (k, text, more) => ({ n, kind, k, time: TIME, text, ...more });
     if (kind === 'group') { const group = groups[round % groups.length]; return of(2, `「${GROUPS[group]}」 장소 점수 2배`, { group }); }
-    if (kind === 'area') { const area = areas[round % areas.length]; return of(2, `${area} 장소 점수 2배`, { area }); }
+    if (kind === 'area') { const list = areas.map((a, i) => areas[(round + i) % areas.length]), area = list.find((a) => play.some((p) => areaOf(p) === a && inReach(p, n, TIME))) || list[0]; return of(2, `${area} 장소 점수 2배`, { area }); }
     if (kind === 'one') return of(3, '다음에 맞히는 장소 퀴즈 하나만 3배');
     if (kind === 'flag') return of(2, '깃발을 꽂거나 뺏으면 깃발 점수 2배');
     if (kind === 'goods') return of(3, `${goods} 점수 3배`);

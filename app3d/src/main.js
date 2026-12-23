@@ -623,7 +623,8 @@ function chooseMode(mode) {
   if (!live()) return { ok: false };
   if (!MODES.includes(mode)) return { ok: false };
   if (G.voyage) { const m = '배를 타는 동안에는 탈것을 바꿀 수 없어요'; hud.toast(m); return { ok: false, toast: m }; }
-  const p = G.player, from = p.mode, wasPending = p.pending;
+  const p = G.player, from = p.mode, wasPending = p.pending, locked = G.klass?.locked(mode);
+  if (locked) { hud.toast(locked); hud.setMode(from, wasPending); return { ok: false, toast: locked }; }   // a class's vehicles open one after another
   if (mode === from && !wasPending) return { ok: true };
   const r = setPlayerMode(p, mode, G.services);
   if (!r.ok) { hud.toast(r.toast); hud.setMode(p.mode, p.pending); return r; }

@@ -7,13 +7,14 @@
 // createEngine({link, play, me, room, now, wall, random, emit}) -> E. link: options.js classLink; play: plan.js
 // playPlaces; room: net/room.js (or a stand-in); now() ms that only runs forward; wall() ms of the day.
 // emit(kind, data): say {text} | score | clue (a new treasure clue: show the panel) | flags (E.flags changed) | chest
-// {key, mine} | goal {total, target, reached} | surprise {mission} | last (the last minute) | boost {k, time} (arrived
+// {key, mine} | goal {total, target, reached} | surprise {mission} | last (the last minute) | ride {ride} (a vehicle opened: rides.js) | boost {k, time} (arrived
 // where a mission called) | freeze {on} | gather {area} | pop {question} | title {text} | push (report at once) | over {why}
 import { SERVER_TIME } from '../net/room.js';
 import { AREAS } from './options.js';
 import { GROUPS, buildHunt, buildMissions, progressOf, groupOf, areaOf, hintOf, clueOf, shuffle, plain, seeded } from './plan.js';
 import { EASY, FUNNY } from './riddles.js';
 import { surprises, raises, CYCLE, FIRST, BOOST, BOOST_TIME } from './surprise.js';
+import { rideLeft, openRides } from './rides.js';
 
 export const POINTS = { stamp: 100, visit: 20, mission: 300, treasure: 300, hint: -60, flag: 100, steal: 50, chest: 100, greet: 10, riddle: 20, pick: 10, pop: 40, review: 50, wrong: -20, riddleWrong: -10, rush: 50 };
 export const SHIELD = 60, WAITS = [20, 40, 60];   // s: a new flag is safe; before a quiz answered wrong once, twice, more often can be tried again
@@ -35,12 +36,12 @@ export function createEngine({ link, play, me, room, now = () => performance.now
   const M = link.has('m'), T = link.has('t'), H = link.has('h'), Z = link.has('z'), X = link.on;
   const byIndex = new Map(play.map((p) => [p.index, p])), missions = M ? buildMissions(play, link) : [];
   const hunt = H ? buildHunt(play, { room: link.room, area: link.area, me, regs: link.regs }) : [];
-  const F = !Z && X('f'), missionAt = X('e') ? surprises({ room: link.room, play, regs: link.regs, on: X, has: link.has, hunt }) : () => null;   // F: flags beside another way to play
+  const F = !Z && X('f'), missionAt = X('e') ? surprises({ room: link.room, play, regs: link.regs, on: X, has: link.has, hunt, mins: link.mins }) : () => null;   // F: flags beside another way to play
   const st = { on: false, over: false, name: '', ch: 0, t0: 0, left: link.mins * 60, pausedAt: 0, pts: 0, wrong: 0, hints: 0, got: [], tries: new Map(), hi: 0, missionsDone: 0,
     flags: 0, steals: 0, chests: {}, boxes: 0, duds: 0, picks: 0, riddles: 0, met: new Set(), solved: new Set(), title: -1, titles: new Set(), hintsFor: {}, boostEnd: 0, rushed: new Set(), ones: new Set(), atEnd: null, time: 0, final: null, review: null, reviewed: null, why: '' };
   const land = new Map(), cool = new Map(), folkCool = new Map(), bags = { plain: [], gold: [] };   // land: place index -> {k, o, n, c, t}; cool, folkCool: until when (ms) a quiz waits
   const say = (text) => emit('say', { text });
-  let skew = 0, roomT0 = 0, rankSwitch = '', frozen = false, gatherSeen = null, goalKey = '', goalHit = false, missionN = -1, lastSaid = false, popAt = 0, riddleN = 0, lastPlace = null, lastAt = -1e12;
+  let skew = 0, roomT0 = 0, rankSwitch = '', frozen = false, gatherSeen = null, goalKey = '', goalHit = false, missionN = -1, lastSaid = false, ridesOpen = 0, popAt = 0, riddleN = 0, lastPlace = null, lastAt = -1e12;
   const popAsked = new Set(), retaken = new Set(), riddleOrder = shuffle([...EASY.map((q) => [q, '마을 사람 퀴즈']), ...FUNNY.map((q) => [q, '넌센스 퀴즈'])], seeded(link.room + me));
 
   // ---- the score. Land counts while it is held: a place nobody had is worth more than one taken from a friend
@@ -84,6 +85,8 @@ export function createEngine({ link, play, me, room, now = () => performance.now
   const doneCount = () => (M ? missionsDone() : 0) + (H ? found() : 0) + (T ? st.got.length : 0);
   const parts = () => [M && ['미션', `${missionsDone()}/${missions.length}`], H && ['보물', `${found()}/${hunt.length}`], T && ['도장', `${st.got.length}개`], Z && ['내 땅', `${lands()}개`], F && ['내 깃발', `${held()}개`]].filter(Boolean);
   const used = () => Math.min(link.mins * 60, Math.round(((st.pausedAt || now()) - st.t0) / 1000));
+
+  const spent = () => link.mins * 60 - st.left;
 
   // ---- titles
   function retitle() {
@@ -303,6 +306,8 @@ export function createEngine({ link, play, me, room, now = () => performance.now
     st.left = Math.max(0, link.mins * 60 - (now() - st.t0) / 1000);
     const mission = surprise(), last = lastMinute();
     if ((mission?.n ?? -1) !== missionN) { missionN = mission?.n ?? -1; if (mission) emit('surprise', { mission }); }
+    const open = openRides(link.mins, spent());
+    if (open.length > ridesOpen) { ridesOpen = open.length; emit('ride', { ride: open.at(-1) }); }
     if (last && !lastSaid) { lastSaid = true; emit('last'); }
     if (X('q')) {
       if (!popAt) popAt = now() + POP_FIRST;
@@ -326,7 +331,7 @@ export function createEngine({ link, play, me, room, now = () => performance.now
     if (st.over) { Object.assign(st, { name: String(name).trim().slice(0, 6), ch }); return; }   // opened again after the end: only the result is still to be seen and saved
     Object.assign(st, { name: String(name).trim().slice(0, 6), ch, on: true, t0: now() - (link.mins * 60 - st.left) * 1000 });
     if (frozen) st.pausedAt = now();
-    st.missionsDone = missionsDone();
+    st.missionsDone = missionsDone(); ridesOpen = openRides(link.mins, spent()).length;
     room.put('s/' + me, st.got.length).catch(() => {});
     if (finished() && st.got.length) finish('all');
   }
@@ -376,6 +381,8 @@ export function createEngine({ link, play, me, room, now = () => performance.now
     start, tick, finish, settle, close, reviewed, reviewQuestions, heard, snapshot, restore,
     score, lands, held, parts, times, count: doneCount, surprise, lastMinute, boostLeft, arrive, progress, done, found, missionsDone, clue, askHint,
     offer, question, answer, openBox, pick, greet, riddleFor, riddleWait, riddleAnswer, popAnswer, openChest, ranks, ranksShown, shieldLeft,
+    /** s until `mode` can be ridden (0: now). After the end everyone goes about as they like. */
+    rideLeft: (mode) => (st.over ? 0 : rideLeft(mode, link.mins, spent())),
     get frozen() { return frozen; }, get skew() { return skew; },
     /** The server's clock against this device's, and the room's start (t0), once known. */
     setClock({ skew: s, t0 } = {}) { if (Number.isFinite(s)) skew = s; if (t0 > 0) roomT0 = t0; }, get roomStart() { return roomT0; },

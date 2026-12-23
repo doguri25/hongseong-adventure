@@ -22,6 +22,7 @@ h3 small { margin-left: 4px; font-size: 14px; font-weight: 400; color: var(--sub
 .wide-items { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
 .wide-items button { border-radius: 16px; padding: 10px 14px; }
 .note { margin: 0 0 10px; font-size: 14.5px; color: var(--sub); }
+.seg + .note { margin-top: 10px; }
 #scope { margin: 16px 0 0; }
 .warn { margin: 14px 0 0; padding: 12px 14px; border: 1px solid #f0c36a; border-radius: 12px; background: #fff7e6; color: #5c4200; }
 .foot { margin: 0; text-align: center; }

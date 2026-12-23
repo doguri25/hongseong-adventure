@@ -58,9 +58,12 @@ const HUD = ['.hud-tl .home', '.stats', '.cls-emotes', '#mission', '#minimap', '
 
 async function lesson() {
   const db = await start(), T = await page(db, 'teacher', BASE + 'teacher.html', { viewport: { width: 1280, height: 900 } });
-  check(await T.textContent('#scope').then((t) => t.startsWith('홍성읍 안의 장소만')), 'the teacher page opens with 홍성읍 and 미션 탐방 chosen');
-  await T.click('#r [data-v="홍성읍"]'); check(await T.getAttribute('#r [data-v="홍성읍"]', 'aria-pressed') === 'true', 'the last 읍·면 cannot be switched off');
-  await T.click('#r [data-v="홍북읍"]'); await T.click('#g [data-v="t"]'); await T.click('#x [data-v="q"]'); await T.click('#x [data-v="e"]'); await T.click('#make');   // no 돌발 퀴즈 or 돌발 미션: they come at times of their own
+  const regs = () => T.evaluate(() => [...document.querySelectorAll('#r [aria-pressed="true"]')].map((b) => b.textContent).join());
+  check((await regs()) === '홍성군 전체' && (await T.textContent('#scope')).startsWith('홍성군 전체의 장소가'), 'the teacher page opens with the whole county and 미션 탐방 chosen');
+  check((await T.textContent('#rides')).includes('자전거 1분 30초, 자동차 3분'), 'and tells when the vehicles open'); await T.click('#min [data-v="30"]'); check((await T.textContent('#rides')).includes('자전거 3분, 자동차 6분'), 'later in a longer game'); await T.click('#min [data-v="15"]');
+  await T.click('#r [data-v="홍성읍"]'); const only = await regs(); await T.click('#r [data-v="홍성읍"]'); const again = await regs(); await T.click('#r [data-v="홍성읍"]'); await T.click('#r [data-v="홍북읍"]'); await T.click('#r [data-v=""]'); const all = await regs();
+  check(only === '홍성읍' && again === '홍성군 전체' && all === '홍성군 전체', `one press leaves only that 읍·면, taking the last away or 홍성군 전체 goes back to all (${[only, again, all]})`);
+  await T.click('#r [data-v="홍성읍"]'); await T.click('#r [data-v="홍북읍"]'); await T.click('#g [data-v="t"]'); await T.click('#x [data-v="q"]'); await T.click('#x [data-v="e"]'); await T.click('#make');   // no 돌발 퀴즈 or 돌발 미션: they come at times of their own
   const link = await T.inputValue('#link'), q = new URL(link).searchParams, room = q.get('room');
   check(link.startsWith(BASE + '?') && q.get('g') === 'mt' && q.get('r') === '홍성읍,홍북읍' && /^HS[A-Z2-9]{5}$/.test(room) && !q.get('x').includes('q'), 'QR 만들기 makes the class link ' + decodeURIComponent(link.slice(BASE.length)));
   check(await T.locator('#qr svg path').count() > 0 && (await T.textContent('#sum')) === '홍성읍·홍북읍 · 미션 탐방 + 도장 모으기 · 15분', 'the QR and the summary line stand beside it');
@@ -82,6 +85,13 @@ async function lesson() {
   await A.click('#klass-tab-how'); await shot(A, 'klass-how'); await A.click('#klass-tab-settings'); await shot(A, 'klass-settings');
   await closeKlass(A); await closeKlass(B); await idle(A); await idle(B);
   check(!!(await until(async () => /지금 2명이/.test(await T.textContent('#conn')))), 'the teacher sees two people there: ' + await T.textContent('#conn'));
+
+  // on foot at first: the vehicles open one after another
+  await inGame(A, '(G, K) => { K.E.st.t0 += (895 - K.E.st.left) * 1000; }'); await wait(600);   // however long this machine took to get here
+  await A.click('#vehicle-btn'); const shut = await A.evaluate(() => [...document.querySelectorAll('#travel [data-mode]')].map((b) => [b.dataset.mode, b.getAttribute('aria-disabled'), b.querySelector('small').textContent])); await shot(A, 'rides-shut');
+  check(shut[0][1] === null && shut[0][2] === '×1' && shut.slice(1).every(([, d, t]) => d === 'true' && /^\d+:\d\d 뒤$/.test(t)), 'only walking is open, the others say when: ' + shut.map((s) => s[2]).join(', '));
+  await A.click('#travel [data-mode="plane"]', { force: true }); check(/^비행기는 \d+분( \d+초)? 뒤에 탈 수 있어요$/.test(await A.textContent('#toast')) && await inGame(A, '(G) => G.player.mode === "walk"'), 'a press on one says so and nobody takes off: ' + await A.textContent('#toast'));
+  await A.keyboard.press('4'); check(await inGame(A, '(G) => G.player.mode === "walk"'), 'nor with the keys');
 
   // together
   const at = await inGame(A, '(G) => [G.player.x, G.player.y]'); await inGame(B, '(G, K, a) => window.__hs3d.teleport(a[0] + 45, a[1] - 25)', at);
@@ -123,11 +133,16 @@ async function lesson() {
   // the whole map from the class panel: every pane says something, none of them the word null
   await A.click('#home-btn'); await A.click('#klass-map'); for (const v of ['nearby', 'search', 'map']) { await A.click('#mtab-' + v); const t = await A.innerText('#map-panel'); check(!/\b(null|undefined|NaN)\b|금화/.test(t), `전체 지도 (${v}) in class play has no stray words`); } await A.keyboard.press('Escape'); await idle(A);
 
+  // three minutes and more have gone: 자전거 and 자동차
+  await idle(A); await inGame(A, '(G, K) => { K.E.st.t0 -= (K.E.st.left - 715) * 1000; }'); check(!!(await until(async () => (await A.textContent('#notice')).includes('자동차를 탈 수 있어요!'), 12000)), 'the vehicle just opened is told'); await shot(A, 'ride-open');
+  await A.keyboard.press('2'); const bike = await inGame(A, '(G) => G.player.mode'); await A.click('#vehicle-btn'); const now = await A.evaluate(() => [...document.querySelectorAll('#travel [data-mode]')].map((b) => b.querySelector('small').textContent)); await shot(A, 'rides-open'); await A.keyboard.press('Escape');
+  check(bike === 'bike' && now[1] === '×2' && now[2] === '×4' && / 뒤$/.test(now[3]), 'the bicycle can be ridden, the rest wait: ' + now.join(', ')); await A.keyboard.press('1'); check(await inGame(A, '(G) => G.player.mode === "walk"'), 'and got off again');
+
   // the teacher's signals
   await T.click('#pause'); check(!!(await until(() => A.isVisible('#class-freeze'))) && !!(await until(() => B.isVisible('#class-freeze'))), '모두 멈춤 covers both screens'); await shot(A, 'frozen');
   const left = await inGame(A, '(G, K) => K.E.st.left'); await A.keyboard.down('w'); await wait(1500); await A.keyboard.up('w');
   check(Math.abs((await inGame(A, '(G, K) => K.E.st.left')) - left) < 0.6 && await A.evaluate(() => document.getElementById('app').inert), 'the clock stands and nothing behind can be pressed');
-  await A.keyboard.press('3'); await A.keyboard.press('e'); check(await inGame(A, '(G) => G.player.mode === "walk" && !G.player.pending && !G.ctl.paused()'), 'nor with the keys');
+  await A.keyboard.press('2'); await A.keyboard.press('e'); check(await inGame(A, '(G) => G.player.mode === "walk" && !G.player.pending && !G.ctl.paused()'), 'nor with the keys');
   await T.click('#pause'); check(!!(await until(async () => !(await A.isVisible('#class-freeze')))), '다시 시작 takes it away');
   await T.selectOption('#area', '홍북읍'); await T.click('#gather');
   check(!!(await until(() => inGame(A, '(G) => { const p = G.places.find((p) => p.name === "홍북읍 행정복지센터"); return p && Math.hypot(p.x - G.player.x, p.y - G.player.y) < 400; }'))), '여기로 모여라 brings A to 홍북읍 행정복지센터');
@@ -200,10 +215,16 @@ async function device(name, width, height, others) {   // others: more sizes of 
   {
     const p = await page(db, name, link, { viewport: { width, height }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 }); await ready(p);
     const fit = await p.evaluate(() => { const r = document.getElementById('join-panel').getBoundingClientRect(), b = document.getElementById('join-go').getBoundingClientRect(), body = document.getElementById('join-body'); return { in: r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight + 1 && b.bottom <= innerHeight, wide: body.scrollWidth <= body.clientWidth + 1, small: [...document.querySelectorAll('#join-panel button:not([hidden]), #join-name')].filter((n) => { const q = n.getBoundingClientRect(); return q.width && (q.width < 43.5 || q.height < 43.5); }).length }; });
-    check(fit.in && fit.wide && !fit.small, `${name}: the start fits, every button is 44 px or more ${JSON.stringify(fit)}`); await shot(p, name + '-join'); await join(p, name.slice(0, 6), 2, 8); await wait(700); await shot(p, name + '-klass'); await closeKlass(p); await idle(p); await wait(900);
+    check(fit.in && fit.wide && !fit.small, `${name}: the start fits, every button is 44 px or more ${JSON.stringify(fit)}`); await shot(p, name + '-join'); await join(p, name.slice(0, 6), 2, 8); await wait(700);
+    const from = await inGame(p, `(G) => ['홍성읍 행정복지센터', '충남도서관'].map((n) => { const q = G.places.find((p) => p.name === n); return Math.round(Math.hypot(q.x - G.player.x, q.y - G.player.y)); })`); check(Math.min(...from) < 400, `${name}: the whole county starts in 홍성읍 or 내포 (${from.join(', ')} m)`);
+    await shot(p, name + '-klass'); await closeKlass(p); await idle(p); await wait(900);
     const bad = await overlaps(p, HUD); check(!bad.length, `${name}: nothing of the HUD lies on something else ${bad.join(', ')}`); await shot(p, name + '-hud');
     await inGame(p, '(G, K) => K.E.setClock({ t0: Date.now() - 92000 })'); await p.waitForSelector('#class-event:visible'); await wait(3600);
     const more = await overlaps(p, HUD), tap = await p.evaluate(() => { const r = document.getElementById('event-go').getBoundingClientRect(); return r.width >= 43.5 && r.height >= 43.5; }); check(!more.length && tap, `${name}: a 돌발 미션 fits into the mission card ${more.join(', ')}`); await shot(p, name + '-call');
+    // 탈것 with everything but walking still shut, then all of it open
+    await p.click('#vehicle-btn'); const fits = await p.evaluate(() => { const r = document.getElementById('travel').getBoundingClientRect(); return { in: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight, wide: [...document.querySelectorAll('#travel small')].filter((n) => { const a = n.getBoundingClientRect(), b = n.parentNode.getBoundingClientRect(); return a.left < b.left || a.right > b.right; }).length, shut: document.querySelectorAll('#travel [aria-disabled="true"]').length }; });
+    check(fits.in && !fits.wide && fits.shut === 5, `${name}: 탈것 fits with the waiting times in it ${JSON.stringify(fits)}`); await shot(p, name + '-rides'); await p.click('#vehicle-btn');
+    await inGame(p, '(G, K) => { K.E.st.t0 -= (K.E.st.left - 260) * 1000; }'); await p.waitForFunction(() => !document.querySelector('#travel [aria-disabled="true"]')); await wait(2600);
     // passing a place: 탐방 lights up with its name and nothing stops; in a car and in a plane every button keeps its own room
     for (const [mode, file] of [['walk', 'pass'], ['car', 'car'], ['slowplane', 'plane']]) {
       const lit = await inGame(p, `async (G, K) => { const H = window.__hs3d, q = G.places.find((p) => K.E.offer(p).ok); H.closeDialogs(); H.teleport(q.x, q.y + 12); H.setMode('${mode}'); G.held.clear(); await new Promise((f) => setTimeout(f, ${mode === 'slowplane' ? 2500 : 1200})); return { mode: G.player.mode, tag: document.getElementById('visit-tag').hidden ? '' : document.getElementById('visit-tag').textContent, open: G.dialog.isOpen, paused: G.ctl.paused(), label: document.querySelector('#visit-btn .lbl').textContent }; }`);

@@ -13,7 +13,8 @@ import { createClassHud } from '../ui/class-hud.js';
 import { createEngine, KEEP } from './engine.js';
 import { createPresence } from './presence.js';
 import { encodeAt, characterOf, flagColor, COLORS } from './wire.js';
-import { seeded, scatter, amounts, specialOf, areaOf } from './plan.js';
+import { seeded, scatter, amounts, specialOf, areaOf, officeOf, startsOf, spotBeside } from './plan.js';
+import { spell, RIDES } from './rides.js';
 import { clock } from './options.js';
 import { ARRIVE, BOOST, BOOST_TIME, raises } from './surprise.js';
 
@@ -36,6 +37,7 @@ export function createClassPlay({ G, link, hud, shell, notify, teleport, landed,
   const ui = createClassHud(document, { link, onEmote: emote, onGuide: (id) => { if (begun && !ctl.paused()) ctl.goTo(id); } });
   const quizzes = new Map(), up = { state: '', busy: false };
   let clockKnown = false, clockDue = 0, emo = 0, emoUntil = 0, settleDue = false, clueDue = false, heardDue = 0, savedAt = 0, now = 0, target = null, ranks = new Map(), rankAt = 0, loneAt = -1e9, landAt = -1e9, toldLost = false, begun = false, minimapFriends = [], minimapFlags = new Map(), saidUntil = 0, picksTaken = new Set(kept?.tp || []), boxesTaken = new Set(kept?.tb || []);
+  let newest = null;   // the vehicle opened last
   const said = [];   // what the rules have to say, one at a time and not over a dialog: a line, or {big: [title, line], fits()} for the big notice
   const openedAt = Date.now(), chestTry = new Map(), flagSpots = new Map();
 
@@ -50,6 +52,7 @@ export function createClassPlay({ G, link, hud, shell, notify, teleport, landed,
     else if (kind === 'chest') { const c = things.open(d.key); if (c) G.effects.shine(c.X, c.Y, c.Z, '#ffd45e'); if (d.mine) sound.play('correct'); }
     else if (kind === 'goal') { refreshStats(); if (d.reached && begun) { notify('우리 반 목표 달성!', `도장 ${d.total}개를 함께 모았어요`); if (!reduced()) ui.confetti(); sound.play('discovery'); } }
     else if (kind === 'surprise') { const { n, text } = d.mission; said.unshift({ big: ['돌발 미션!', text], fits: () => E.surprise()?.n === n }); }
+    else if (kind === 'ride') { newest = d.ride; said.push({ big: [`${d.ride.name}를 탈 수 있어요!`, '오른쪽 아래 「탈것」을 눌러요'], fits: () => newest === d.ride }); }
     else if (kind === 'last') { said.push('마지막 1분! 얻는 점수가 두 배예요'); sound.play('discovery'); }
     else if (kind === 'boost') { notify('도착!', `지금부터 1분 30초 동안 얻는 점수 ${d.k}배`); sound.play('correct'); const [X, Z] = toRender(player.x, player.y); G.effects.shine(X, player.h, Z, '#ffd45e'); }
     else if (kind === 'title') { notify('새 칭호!', d.text); sound.play('discovery'); }
@@ -71,26 +74,22 @@ export function createClassPlay({ G, link, hud, shell, notify, teleport, landed,
   }
 
   // ---- coming in
-  const office = (area) => places.find((p) => areaOf(p) === area && p.name.includes('행정복지센터')) || places.find((p) => areaOf(p) === area) || places[0];
-  function goTo(area) {   // beside the 읍·면's office, everyone a few steps apart
-    const p = office(area); let x = 0, y = 0;
-    for (let i = 0; i < 12; i++) {   // not on top of a villager
-      const a = Math.random() * Math.PI * 2, r = 70 + Math.random() * 60; x = p.point[0] + Math.sin(a) * r; y = p.point[1] - Math.cos(a) * r;
-      if (!G.npcLayer.npcs.some((n) => Math.hypot(n.point[0] - x, n.point[1] - y) < 45)) break;
-    }
-    landed(); teleport(x, y);
+  /** (point) -> the ground nearest to it, or null when a wall is less than `room` m from there. */
+  const stand = (room) => (p) => { const q = standable(services, p); return q && !services.collider.blocked(q[0], q[1], room) ? q : null; };
+  function goTo(place) {   // beside it, everyone a few steps apart
+    landed(); teleport(...spotBeside(place.point, stand(8), ([x, y]) => !G.npcLayer.npcs.some((n) => Math.hypot(n.point[0] - x, n.point[1] - y) < 45)));   // not on top of a villager
   }
-  function gather(area) { ctl.close(true); goTo(area); notify('모두 모여요!', '선생님이 불렀어요'); sound.play('discovery'); report(true); }
+  function gather(area) { ctl.close(true); goTo(officeOf(places, area)); notify('모두 모여요!', '선생님이 불렀어요'); sound.play('discovery'); report(true); }
   function start(name, ch) {
     const { kind, color } = characterOf(ch), back = kept && kept.name === name ? kept : null;
     G.actors.setCharacter(kind); G.actors.setOutfit(COLORS[color][0] ?? 'default');
     lay();
     for (const p of st.got) found(p);
     begun = true;
-    if (back?.at2) { landed(); teleport(back.at2[0], back.at2[1]); } else goTo(link.whole ? '홍성읍' : link.regs[0]);
+    if (back?.at2) { landed(); teleport(back.at2[0], back.at2[1]); } else { const from = startsOf(places, link.regs); goTo(from[Math.floor(Math.random() * from.length)]); }
     ctl.close();
     E.start(name, ch);
-    ui.playing(!st.over); drawFlags(); refreshStats(); connect();
+    ui.playing(!st.over); ui.rides(E.rideLeft); drawFlags(); refreshStats(); connect();
     if (E.frozen) freeze(true);
     if (st.on) { if (back) hud.toast('하던 곳에서 이어서 해요', 3200); else ctl.open('klass'); } else if (st.over) ctl.open('end');
     keep();
@@ -111,14 +110,14 @@ export function createClassPlay({ G, link, hud, shell, notify, teleport, landed,
   // ---- what lies about: the same for the whole class
   const inside = (p) => link.whole || link.regs.includes(districtAt(unproject(p), G.world.districts)?.name);
   function lay() {
-    const n = amounts(places.length, link.regs), stand = (p) => { const q = standable(services, p); return q && !services.collider.blocked(q[0], q[1], 4) ? q : null; }, taken = [], chests = [];
+    const n = amounts(places.length, link.regs), taken = [], chests = [];
     if (link.on('c') && link.on('n')) for (const area of link.regs) {
-      const mine = places.filter((p) => areaOf(p) === area), spots = scatter(mine, Math.max(2, Math.ceil(n.chests / link.regs.length)), { rnd: seeded(link.room + area + '상자'), stand, inside, near: 170, far: 900, apart: 260, taken });
+      const mine = places.filter((p) => areaOf(p) === area), spots = scatter(mine, Math.max(2, Math.ceil(n.chests / link.regs.length)), { rnd: seeded(link.room + area + '상자'), stand: stand(4), inside, near: 170, far: 900, apart: 260, taken });
       spots.forEach(([x, y], k) => { chests.push({ key: area + k, area, x, y }); taken.push([x, y, 90]); });
     }
     const rb = seeded(link.room + '보물'), rp = seeded(link.room + '특산물');
-    const boxes = link.on('b') ? scatter(places, n.boxes, { rnd: rb, stand, inside, near: 100, far: 650, apart: 90, taken }).map(([x, y]) => ({ x, y, gold: rb() < 0.18 })) : [];
-    const picks = link.on('p') ? scatter(places, n.picks, { rnd: rp, stand, inside, near: 70, far: 800, apart: 60, taken: [...taken, ...boxes.map((b) => [b.x, b.y, 50])] }).map(([x, y]) => { const [name, color] = specialOf(districtAt(unproject([x, y]), G.world.districts)?.name, rp()); return { x, y, name, color }; }) : [];
+    const boxes = link.on('b') ? scatter(places, n.boxes, { rnd: rb, stand: stand(4), inside, near: 100, far: 650, apart: 90, taken }).map(([x, y]) => ({ x, y, gold: rb() < 0.18 })) : [];
+    const picks = link.on('p') ? scatter(places, n.picks, { rnd: rp, stand: stand(4), inside, near: 70, far: 800, apart: 60, taken: [...taken, ...boxes.map((b) => [b.x, b.y, 50])] }).map(([x, y]) => { const [name, color] = specialOf(districtAt(unproject([x, y]), G.world.districts)?.name, rp()); return { x, y, name, color }; }) : [];
     things.place({ chests, boxes, picks });
     things.boxes.forEach((b, i) => { b.gone = boxesTaken.has(i); }); things.picks.forEach((b, i) => { b.gone = picksTaken.has(i); });
     for (const key of E.opened) things.open(key);
@@ -197,7 +196,7 @@ export function createClassPlay({ G, link, hud, shell, notify, teleport, landed,
     }
     if (t - rankAt > 900) { rankAt = t; ranks = E.ranksShown() ? E.ranks(room.data.p || {}, presence.gone) : new Map(); }
     minimapFriends = [...presence.friends.values()].map((f) => ({ x: f.x, y: f.y, color: css(flagColor(f.c)) }));
-    ui.event(event()); things.setBeacon(beacon());
+    ui.event(event()); ui.rides(E.rideLeft); things.setBeacon(beacon());
     if (minimapGoal) minimapFriends.push(minimapGoal);
     panels.klass.refresh();
   }, 250);
@@ -292,6 +291,8 @@ export function createClassPlay({ G, link, hud, shell, notify, teleport, landed,
     E, room, presence, friends, things, panels, game, link, card, refreshStats, frame, start,
     /** The first screen: the name and the explorer, or straight on after a reload. */
     begin() { if (kept) start(kept.name, kept.ch); else ctl.open('join'); },
+    /** Why `mode` cannot be ridden yet, or ''. */
+    locked(mode) { const s = E.rideLeft(mode); return s ? `${RIDES.find((r) => r.mode === mode).name}는 ${spell(s)} 뒤에 탈 수 있어요` : ''; },
     /** Someone reached `place` on the move: false when its dialog should not open by itself (nothing to try there now). */
     arrive(place) { const o = E.offer(place); if (!st.on || o.ok) return true; hud.toast(`${place.name} · ${o.text}`, 2600); return false; },
     setReduced(v) { friends.reduced = things.reduced = v; }, setShadow(v) { friends.sunShadow = v; },

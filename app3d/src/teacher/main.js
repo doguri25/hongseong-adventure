@@ -3,13 +3,14 @@
 // the page again keeps the same game.
 import qrcode from 'qrcode-generator';
 import { el, refill } from '../ui/dom.js';
-import { MODES, MODE_NOTES, EXTRAS, AREAS, MINUTES, areaName, modeName, roomCode, classSearch, classLink, clock } from '../class/options.js';
+import { MODES, MODE_NOTES, EXTRAS, AREAS, COUNTY, MINUTES, areaName, modeName, roomCode, classSearch, classLink, clock } from '../class/options.js';
+import { ridesLine } from '../class/rides.js';
 import { openRoom } from '../net/room.js';
 import { loadScores, liveRows, rankOf, scoreId } from '../net/scores.js';
 
 const $ = (id) => document.getElementById(id), HERE = 20000, POLL = 10000;   // ms without a report before someone counts as gone; ms between readings of the saved results
 const LOST = '신호를 보내지 못했습니다. 인터넷 연결을 확인해 주세요.';
-const pick = { r: ['홍성읍'], g: ['m'], min: ['15'], x: EXTRAS.map((e) => e[0]) };
+const pick = { r: [], g: ['m'], min: ['15'], x: EXTRAS.map((e) => e[0]) };   // r: no 읍·면 picked is the whole county
 
 for (const [weight, url] of [['400', new URL('#game/assets/NanumSquareRoundR.woff2', import.meta.url)], ['700', new URL('#game/assets/NanumSquareRoundB.woff2', import.meta.url)]]) {
   new FontFace('NanumRound', `url(${url.href})`, { weight }).load().then((f) => document.fonts.add(f), () => { /* the system font stays */ });
@@ -17,22 +18,24 @@ for (const [weight, url] of [['400', new URL('#game/assets/NanumSquareRoundR.wof
 
 // ---- choosing
 const item = (value, name, note) => el('button', { type: 'button', dataset: { v: value } }, name, note ? el('small', {}, note) : null);
-$('r').append(...AREAS.map((n) => item(n, n)));
+$('r').append(item('', COUNTY), ...AREAS.map((n) => item(n, n)));
 $('g').append(...Object.entries(MODES).map(([k, n]) => item(k, n, MODE_NOTES[k])));
 $('min').append(...MINUTES.map((n) => item(String(n), n + '분')));
 $('x').append(...EXTRAS.map(([k, n, d]) => item(k, n, d)));
 for (const k of ['r', 'g', 'min', 'x']) $(k).addEventListener('click', (e) => {
   const b = e.target.closest('button'); if (!b) return;
   const v = b.dataset.v, a = pick[k], i = a.indexOf(v);
-  if (k === 'min') pick.min = [v]; else if (i < 0) a.push(v); else if (a.length > 1 || k === 'x') a.splice(i, 1);   // one area and one way to play stay on
+  if (k === 'min') pick.min = [v]; else if (!v) pick.r = []; else if (i < 0) a.push(v); else if (a.length > 1 || k !== 'g') a.splice(i, 1);   // one way to play stays on
+  if (pick.r.length === AREAS.length) pick.r = [];
   draw();
 });
-const areas = () => AREAS.filter((n) => pick.r.includes(n));
+const areas = () => (pick.r.length ? AREAS.filter((n) => pick.r.includes(n)) : AREAS);
 function draw() {
-  for (const k of ['r', 'g', 'min', 'x']) for (const b of $(k).children) b.setAttribute('aria-pressed', String(pick[k].includes(b.dataset.v)));
+  for (const k of ['r', 'g', 'min', 'x']) for (const b of $(k).children) b.setAttribute('aria-pressed', String(b.dataset.v ? pick[k].includes(b.dataset.v) : !pick.r.length));
+  $('rides').textContent = `학생들은 걸어서 출발하고, 시간이 지나면 탈것이 하나씩 열립니다. ${ridesLine(+pick.min[0])}`;
   const all = areas().length === AREAS.length;
   $('scope').textContent = [
-    all ? '홍성군 전체의 장소가 문제로 나옵니다.' : `${areas().join('·')} 안의 장소만 표지와 퀴즈가 나옵니다. 다른 읍·면은 걸어가 볼 수는 있지만 문제로 나오지 않습니다.`,
+    all ? '홍성군 전체의 장소가 문제로 나옵니다. 학생마다 홍성읍과 내포 중 한 곳에서 출발합니다.' : `${areas().join('·')} 안의 장소만 표지와 퀴즈가 나옵니다. 다른 읍·면은 걸어가 볼 수는 있지만 문제로 나오지 않습니다.`,
     pick.g.length > 1 ? '고른 방식의 점수는 모두 더합니다.' : '',
     pick.g.includes('z') ? '땅 뺏기는 땅을 갖고 있는 동안만 점수가 됩니다. 처음 꽂은 땅은 100점, 뺏은 땅은 50점이고 뺏긴 땅의 점수는 사라집니다. 새로 꽂은 깃발은 60초 동안 지켜집니다.' : '',
   ].filter(Boolean).join(' ');
@@ -148,6 +151,6 @@ const [code, kept] = location.hash.slice(1).split('.');
 if (/^[A-Z0-9]{4,12}$/.test(code || '') && kept) {
   let link = null, search = '';
   try { search = decodeURIComponent(kept); link = classLink(search); } catch { /* a cut-off address: start anew */ }
-  if (link?.room === code) { Object.assign(pick, { r: link.regs.slice(), g: [...link.gs], min: [String(link.mins)], x: link.extras.slice() }); show(search, code); }
+  if (link?.room === code) { Object.assign(pick, { r: link.whole ? [] : link.regs.slice(), g: [...link.gs], min: [String(link.mins)], x: link.extras.slice() }); show(search, code); }
 }
 draw();

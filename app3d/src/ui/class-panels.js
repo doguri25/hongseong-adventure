@@ -9,6 +9,7 @@ import { CHARACTERS, COLORS } from '../class/wire.js';
 import { POINTS, POP_TIME, SHIELD, WAITS } from '../class/engine.js';
 import { BOOST } from '../class/surprise.js';
 import { clock } from '../class/options.js';
+import { ridesLine } from '../class/rides.js';
 import { rankOf } from '../net/scores.js';
 
 const spacer = () => el('span', { className: 'spacer' }), P = (...c) => el('p', {}, ...c);
@@ -86,7 +87,8 @@ export function createClassPanels(doc, ctx) {
     }
     const how = () => [...[...'mhtz'].filter((m) => link.has(m)).map((m) => P(HOW[m])), P(`이야기를 끝까지 읽으면 퀴즈가 나와요. 틀리면 ${WAITS[0]}초를 기다렸다가 다시 풀 수 있고, 같은 곳에서 또 틀리면 기다리는 시간이 길어져요.`), el('ul', { className: 'cls-dots' }, link.extras.filter((k) => EXTRA_HOW[k] && !(('oc'.includes(k)) && !link.on('n'))).map((k) => el('li', {}, EXTRA_HOW[k]))),
       P('장소 앞을 지나가면 「탐방」 단추가 밝아져요. 누르면 멈춰서 이야기가 열리고, 누르지 않으면 그냥 지나가요.'),
-      P('화면 왼쪽을 누른 채 끌면 움직이고, 오른쪽을 끌면 둘러봐요. 땅이나 표지를 누르면 그곳으로 가요. 비행기는 스틱을 민 쪽으로 돌고, 「내리기」를 누르면 땅에 내려요. 오른쪽 아래 「탈것」에서 자전거, 자동차, 비행기로 바꿀 수 있어요.')];
+      P('화면 왼쪽을 누른 채 끌면 움직이고, 오른쪽을 끌면 둘러봐요. 땅이나 표지를 누르면 그곳으로 가요. 비행기는 스틱을 민 쪽으로 돌고, 「내리기」를 누르면 땅에 내려요.'),
+      P(`처음에는 걸어서 다녀요. 시간이 지나면 오른쪽 아래 「탈것」이 하나씩 열려요: ${ridesLine(link.mins)}.`)];
     function settings() {
       const v = ctx.settings();
       const seg = (k, label, options) => el('div', { className: 'opt-row' }, el('span', { className: 'opt-name', id: 'copt-' + k }, label), el('div', { className: 'seg', role: 'group', 'aria-labelledby': 'copt-' + k, dataset: { cset: k } }, options.map(([value, text]) => el('button', {
